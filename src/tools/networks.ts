@@ -38,35 +38,34 @@ export interface NetworkInfo {
   mode: ConnectMode;
   /** Shown in the main grid; the rest sit under "More networks" unless connected or asked for. */
   featured: boolean;
-  color: string;
 }
 
 /** The networks the connection page offers, in its order. */
 export const NETWORKS: NetworkInfo[] = [
-  { id: "tiktok", label: "TikTok", mode: "oauth", featured: true, color: "#111111" },
-  { id: "instagram", label: "Instagram", mode: "oauth", featured: true, color: "#E1306C" },
-  { id: "youtube", label: "YouTube", mode: "oauth", featured: true, color: "#FF0000" },
-  { id: "linkedin", label: "LinkedIn", mode: "oauth", featured: true, color: "#0A66C2" },
-  { id: "facebook", label: "Facebook", mode: "oauth", featured: true, color: "#1877F2" },
-  { id: "x", label: "X", mode: "oauth", featured: true, color: "#111111" },
-  { id: "threads", label: "Threads", mode: "oauth", featured: true, color: "#111111" },
-  { id: "pinterest", label: "Pinterest", mode: "oauth", featured: true, color: "#E60023" },
-  { id: "reddit", label: "Reddit", mode: "oauth", featured: true, color: "#FF4500" },
-  { id: "bluesky", label: "Bluesky", mode: "form", featured: true, color: "#0085FF" },
-  { id: "google_business", label: "Google Business", mode: "oauth", featured: true, color: "#4285F4" },
-  { id: "telegram", label: "Telegram", mode: "form", featured: true, color: "#26A5E4" },
-  { id: "discord", label: "Discord", mode: "form", featured: false, color: "#5865F2" },
-  { id: "mastodon", label: "Mastodon", mode: "form", featured: false, color: "#6364FF" },
-  { id: "wordpress", label: "WordPress", mode: "form", featured: false, color: "#21759B" },
-  { id: "slack", label: "Slack", mode: "form", featured: false, color: "#4A154B" },
-  { id: "nostr", label: "Nostr", mode: "form", featured: false, color: "#8E44AD" },
-  { id: "lemmy", label: "Lemmy", mode: "form", featured: false, color: "#00BC8C" },
-  { id: "devto", label: "Dev.to", mode: "form", featured: false, color: "#0A0A0A" },
-  { id: "hashnode", label: "Hashnode", mode: "form", featured: false, color: "#2962FF" },
-  { id: "whop", label: "Whop", mode: "form", featured: false, color: "#FA4616" },
-  { id: "listmonk", label: "Listmonk", mode: "form", featured: false, color: "#00A98F" },
+  { id: "tiktok", label: "TikTok", mode: "oauth", featured: true },
+  { id: "instagram", label: "Instagram", mode: "oauth", featured: true },
+  { id: "youtube", label: "YouTube", mode: "oauth", featured: true },
+  { id: "linkedin", label: "LinkedIn", mode: "oauth", featured: true },
+  { id: "facebook", label: "Facebook", mode: "oauth", featured: true },
+  { id: "x", label: "X", mode: "oauth", featured: true },
+  { id: "threads", label: "Threads", mode: "oauth", featured: true },
+  { id: "pinterest", label: "Pinterest", mode: "oauth", featured: true },
+  { id: "reddit", label: "Reddit", mode: "oauth", featured: true },
+  { id: "bluesky", label: "Bluesky", mode: "form", featured: true },
+  { id: "google_business", label: "Google Business", mode: "oauth", featured: true },
+  { id: "telegram", label: "Telegram", mode: "form", featured: true },
+  { id: "discord", label: "Discord", mode: "form", featured: false },
+  { id: "mastodon", label: "Mastodon", mode: "form", featured: false },
+  { id: "wordpress", label: "WordPress", mode: "form", featured: false },
+  { id: "slack", label: "Slack", mode: "form", featured: false },
+  { id: "nostr", label: "Nostr", mode: "form", featured: false },
+  { id: "lemmy", label: "Lemmy", mode: "form", featured: false },
+  { id: "devto", label: "Dev.to", mode: "form", featured: false },
+  { id: "hashnode", label: "Hashnode", mode: "form", featured: false },
+  { id: "whop", label: "Whop", mode: "form", featured: false },
+  { id: "listmonk", label: "Listmonk", mode: "form", featured: false },
   // Messaging only (send_dm / list_dm_conversations), never a publishing destination.
-  { id: "whatsapp", label: "WhatsApp", mode: "oauth", featured: false, color: "#25D366" },
+  { id: "whatsapp", label: "WhatsApp", mode: "oauth", featured: false },
 ];
 
 const NETWORK_IDS = NETWORKS.map((n) => n.id) as [string, ...string[]];
@@ -437,7 +436,6 @@ const networksViewHtml = `<!doctype html>
   .card.hl { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
   .card.connected { background: var(--bg2); }
   .row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .logo { flex: none; width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 12px; }
   .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .state { font-size: 12px; color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .state.connected { color: var(--ok); }
@@ -580,9 +578,8 @@ const networksViewHtml = `<!doctype html>
     var st = stateOf(accounts, n.id);
     var c = el("div", "card" + (highlighted ? " hl" : "") + (st === "connected" ? " connected" : ""));
     var row = el("div", "row");
-    var logo = el("div", "logo", n.label.charAt(0));
-    logo.style.background = n.color;
-    logo.setAttribute("aria-hidden", "true");
+    // No home-made logos: a coloured tile with the network's initial (red "Y" for YouTube) is
+    // a modified brand mark (YouTube API branding review III.F.2a). The name is the label.
     var who = el("div");
     who.style.minWidth = "0";
     who.appendChild(el("div", "name", n.label));
@@ -592,7 +589,6 @@ const networksViewHtml = `<!doctype html>
       : st === "unavailable" ? "Unavailable right now"
       : watching[n.id] ? "Waiting for the connection…" : "Not connected";
     who.appendChild(el("div", "state " + st, text));
-    row.appendChild(logo);
     row.appendChild(who);
     c.appendChild(row);
     if (st === "not_connected" || st === "reconnect") {
@@ -640,7 +636,7 @@ const networksViewHtml = `<!doctype html>
     });
     // Networks the account has that this view does not know yet.
     Object.keys(accounts).forEach(function (id) {
-      if (!byId[id]) main.appendChild(card({ id: id, label: id, color: "#78716c", featured: true, mode: "oauth" }, accounts, false));
+      if (!byId[id]) main.appendChild(card({ id: id, label: id, featured: true, mode: "oauth" }, accounts, false));
     });
     $("moreBox").hidden = extra === 0;
     $("moreLabel").textContent = "More networks (" + extra + ")";

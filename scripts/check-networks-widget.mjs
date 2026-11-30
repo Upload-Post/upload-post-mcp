@@ -115,6 +115,8 @@ async function session(clientName, capabilities, account = fakeAccount()) {
   assert.equal(read.contents[0]._meta.ui.domain, undefined, "no ui.domain: each host has its own format");
   assert.match(read.contents[0].text, /ui\/initialize/);
   assert.match(read.contents[0].text, /ui\/open-link/);
+  // YouTube API branding review (III.F.2a): no home-made network logos (coloured tile + initial).
+  assert.doesNotMatch(read.contents[0].text, /class="logo"|"logo",|\.logo\s*\{|#FF0000/i, "the view draws no imitation network logos");
   const withView = [...claude.tools.keys()];
   await claude.close();
 
