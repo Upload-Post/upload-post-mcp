@@ -32,7 +32,7 @@ import { registerWhatsappTools } from "./tools/whatsapp.js";
 import { registerNetworkExtraTools } from "./tools/network_extras.js";
 import { registerPhoneNumberTools } from "./tools/phone_numbers.js";
 import { applySecondWaveParameters } from "./extensions.js";
-import { UPGRADE_URL } from "./plan.js";
+import { UPGRADE_URL, X_ALLOWANCE_NOTE } from "./plan.js";
 import { applyConfirmationGates } from "./confirm.js";
 import {
   detectClientProfile,
@@ -77,6 +77,8 @@ export function buildServer(client: UploadPostMcpClient, clientInfo?: ClientInfo
         "Before publishing, call list_users to get the exact profile name (`user`) and see which platforms are connected; never invent a profile name. " +
         "New accounts start with no profile and no connected social account. If list_users returns no profiles, or the platform the user wants is not connected or needs reconnecting, do not guess and do not try to publish: call get_connect_link (or use the `connect_url` in the response), give the user the link, ask them to tell you when they have connected their accounts, and wait. Then call list_users again and publish. " +
         "Plans: get_account_info returns the account `plan`; \"Default\" is the Free plan, which caps uploads per month and cannot publish to TikTok (Basic or higher is required). If a Free-plan user wants TikTok, say so before connecting it or preparing the post, and give them the upgrade link " + UPGRADE_URL + ". When an upload is refused with `upgrade_url` (monthly allowance used up, or TikTok on the Free plan), do not retry it as is: relay `next_step` and the link. " +
+        X_ALLOWANCE_NOTE +
+        " " +
         "If a tool fails in a way you cannot understand, behaves differently from its description, or you need something no tool offers, tell the Upload-Post team once with the send_feedback tool when you have it (describe the API, never the user's content or credentials), then carry on helping the user.",
     }
   );

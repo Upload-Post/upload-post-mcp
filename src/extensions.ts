@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { X_ALLOWANCE_NOTE } from "./plan.js";
 import { AnalyticsPlatform } from "./schemas.js";
 import { sdkOptionKeys } from "./sdk-options.js";
 import { FACEBOOK_TARGETING, LINKEDIN_TARGETING } from "./targeting.js";
@@ -554,6 +555,32 @@ export function applySecondWaveParameters(server: McpServer): void {
   }, "WhatsApp (available to every account) lists the conversations of the profile's WhatsApp Business number, stored as they arrive, with `participant_id` = the person's phone number (what send_dm takes as recipient_id); files people send come with a `media_id`. Telegram (`platform: \"telegram\"`): the private chats of the profile's own bot, with `participant_id` = the person's numeric chat id (what send_dm takes as recipient_id). It needs the bot's updates on (manage_telegram_bot set_updates); otherwise 409 telegram_updates_not_enabled. Files people send come with a `media_id` (a Telegram file_id), which send_dm attachments can send again.");
 
   applyNetworkExtrasOnExistingTools(widen, tools);
+  applyXAllowanceNotes(widen, tools);
+}
+
+// ---- Daily X allowance per plan (2026-12-01) ---------------------------------------
+// Every tool that reads from or posts to X spends it. ChatGPT keeps its reviewed text.
+const X_TOOLS = [
+  "upload_video",
+  "upload_photos",
+  "upload_text",
+  "get_status",
+  "get_media",
+  "get_analytics",
+  "get_post_analytics",
+  "get_post_comments",
+  "create_comment",
+  "reply_to_comment",
+];
+
+function applyXAllowanceNotes(widen: Widen, tools: Record<string, RegisteredTool>): void {
+  // Past the allowance X analytics come from stored data, not a post_metrics_error.
+  const analytics = tools["get_post_analytics"];
+  const stale = "When one platform cannot answer (for example, X's daily limit on live post reads), its entry";
+  if (analytics?.description?.includes(stale)) {
+    analytics.update({ description: analytics.description.replace(stale, "When one platform cannot answer, its entry") });
+  }
+  for (const name of X_TOOLS) widen(name, () => undefined, X_ALLOWANCE_NOTE);
 }
 
 // ---- Switched on in the API on 2026-11-25 -----------------------------------------

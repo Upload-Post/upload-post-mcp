@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
+import { X_ALLOWANCE_NOTE } from "../plan.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
 import { apiConfirmField, callRoute, paramsField } from "./resource.js";
 
@@ -47,6 +48,8 @@ export function registerPostActionTools(server: McpServer, client: UploadPostMcp
       title: "Edit a published post",
       description:
         "Change a post that is already live, in place. Facebook (Page posts), LinkedIn, X, Google Business, Telegram and YouTube. `text` is the new text (sent as each network's own field; YouTube: the description). " +
+        X_ALLOWANCE_NOTE +
+        " " +
         "Telegram also takes `telegram_action`: pin, unpin, stop_poll, edit_live_location, stop_live_location, and in `params`: telegram_reply_markup (buttons), telegram_parse_mode, telegram_link_preview, telegram_show_caption_above_media, telegram_pin_notify, telegram_media + telegram_media_type (replace the photo/video by URL or file_id), telegram_location. " +
         "Google Business: the text plus call to action, event and offer fields in `params` (cta_type, cta_url, event_title, event_start_date, event_start_time, event_end_date, event_end_time, offer_coupon, offer_redeem_url, offer_terms); its media and schedule cannot be changed. Facebook: is_pinned, facebook_page_id. LinkedIn: linkedin_visibility, linkedin_disable_reshare. " +
         "YouTube (post_id = video id), in `params`: title, tags, privacyStatus, categoryId, publishAt, defaultLanguage, localizations {lang: {title, description}}, localizations_remove, brand_partner (a UC… channel id), embeddable, publicStatsViewable, selfDeclaredMadeForKids, containsSyntheticMedia, license, recordingDate, paid_partnership; editing these spends about 51 units of the account's daily YouTube allowance. " +
@@ -95,6 +98,8 @@ export function registerPostActionTools(server: McpServer, client: UploadPostMcp
       title: "Repost / forward a post",
       description:
         "Reshare a published post. LinkedIn (reshare, optional `commentary`, `target_linkedin_page_id` to reshare as a Page), X (retweet), Threads (repost), Telegram (forward or copy a channel post into another chat). " +
+        X_ALLOWANCE_NOTE +
+        " " +
         "Telegram: `mode` forward (shows the source) or copy (no link back), `target_chat_id` (@username or id) or `target_user` (another Upload-Post profile with Telegram), `post_ids` for several messages, `all_messages` true to include the messages a long post was split into (rest of the caption, first comment). " +
         "More Telegram fields in `params`: telegram_message_thread_id, telegram_disable_notification, telegram_protect_content, caption, telegram_remove_caption, telegram_reply_markup.",
       inputSchema: {

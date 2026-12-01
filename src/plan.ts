@@ -26,6 +26,19 @@ export function tagUpgradeUrl(url: string): string {
   }
 }
 
+/** Guide to the daily X allowance each plan includes (docs.upload-post.com). */
+export const X_LIMITS_DOCS_URL = "https://docs.upload-post.com/guides/x-usage-limits";
+
+/**
+ * One sentence for the X tools (and the server instructions): what happens when
+ * an account passes the daily X allowance of its plan. Not on ChatGPT's
+ * reviewed tools, which keep their text until the next submission.
+ */
+export const X_ALLOWANCE_NOTE =
+  "X usage has a daily allowance per Upload-Post plan: past it, X reads return stored data (`from_snapshot`, `as_of`, `notice`; `quota_exceeded` or 429 `x_daily_read_budget` when nothing is stored) and X posting fails with `x_daily_budget_reached` until 00:00 UTC; tell the user, suggest upgrading the plan and point them to " +
+  X_LIMITS_DOCS_URL +
+  ".";
+
 /** Checkout for the Basic plan, the cheapest one that lifts both limits. */
 export const UPGRADE_URL = tagUpgradeUrl("https://app.upload-post.com/pricing?plan=basic&interval=monthly&autostart=1");
 

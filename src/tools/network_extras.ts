@@ -2,6 +2,7 @@ import { z } from "zod";
 import FormData from "form-data";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { UploadPostMcpClient } from "../client.js";
+import { X_ALLOWANCE_NOTE } from "../plan.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
 import { apiConfirmField, callRoute, mergeArgs, paramsField, type Route } from "./resource.js";
 
@@ -99,7 +100,9 @@ const X_READ_KINDS = [
 ] as const;
 
 const X_PAID =
-  "X bills every post, user or list it returns, so mentions and reads need a paid Upload-Post plan (403 x_read_plan_required on the Free plan) and count toward a daily X spend limit of the account (429 x_daily_read_budget); each answer carries `billing` with what X charges. Answers are cached for a few minutes (`cached: true` costs nothing). ";
+  "X bills every post, user or list it returns, so mentions and reads spend the daily X allowance of the Upload-Post plan (403 x_read_payment_required while the subscription payment is pending). " +
+  X_ALLOWANCE_NOTE +
+  " Each answer carries `billing` with what X charges. Answers are cached for a few minutes (`cached: true` costs nothing). ";
 
 export function registerNetworkExtraTools(server: McpServer, client: UploadPostMcpClient): RegisteredTool[] {
   const facebookRead = server.registerTool(
