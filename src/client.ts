@@ -92,17 +92,38 @@ export class UploadPostMcpClient {
     };
     const res = await this.http.request<T>(config);
     if (res.status < 200 || res.status >= 300) {
-      const data = res.data as unknown;
-      if (data && typeof data === "object" && !Array.isArray(data) && "feedback" in data) {
-        (data as Record<string, unknown>).feedback = MCP_FEEDBACK_HINT;
-      }
-      const body = typeof data === "string" ? data : JSON.stringify(data);
-      throw new Error(
-        `Upload-Post API ${method} ${path} failed (${res.status}): ${body}`
-      );
+      throw apiError(method, path, res.status, res.data);
     }
     return res.data;
   }
+
+  /**
+   * Like `request`, but a non-2xx answer is returned instead of thrown, so a
+   * tool can tell an expected "nothing here" (404 with a known message) from a
+   * real failure. Throw `apiError(...)` for the cases it does not handle.
+   */
+  async requestRaw(
+    method: "GET" | "POST" | "DELETE" | "PATCH" | "PUT",
+    path: string,
+    options: { body?: unknown; query?: Record<string, unknown> } = {}
+  ): Promise<{ status: number; data: unknown }> {
+    const res = await this.http.request({
+      method,
+      url: path,
+      params: options.query,
+      data: options.body,
+    });
+    return { status: res.status, data: res.data };
+  }
+}
+
+/** The Error every tool surfaces for a non-2xx API answer. */
+export function apiError(method: string, path: string, status: number, data: unknown): Error {
+  if (data && typeof data === "object" && !Array.isArray(data) && "feedback" in data) {
+    (data as Record<string, unknown>).feedback = MCP_FEEDBACK_HINT;
+  }
+  const body = typeof data === "string" ? data : JSON.stringify(data);
+  return new Error(`Upload-Post API ${method} ${path} failed (${status}): ${body}`);
 }
 
 /** Strip undefined keys so we don't send `?foo=undefined` upstream. */

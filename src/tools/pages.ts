@@ -1,8 +1,57 @@
 import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { UploadPostMcpClient } from "../client.js";
-import { compact } from "../client.js";
+import { apiError, compact } from "../client.js";
 import { genericResultOutputSchema, REDDIT_UNAVAILABLE, safe } from "../schemas.js";
+
+/**
+ * The page/location listings answer 404 when there is simply nothing to list:
+ * the profile has no account of that network, or the account manages no Page.
+ * For a model that only asked "which Pages are there?" that is an answer, not
+ * a failure, and reporting it as an error sent ~1 in 4 of these calls to the
+ * error column. Other 404s (an unknown profile name) are still errors: the
+ * model has to correct them.
+ */
+const NOT_CONNECTED = /does not have an? .+ account linked|no .+ accounts? connected|is not properly configured/i;
+const NOTHING_LISTED = /^no .+ (pages|locations) found/i;
+
+async function listForProfile(
+  client: UploadPostMcpClient,
+  network: string,
+  path: string,
+  listKey: "pages" | "locations",
+  query: Record<string, unknown>
+): Promise<unknown> {
+  const { status, data } = await client.requestRaw("GET", path, { query: compact(query) });
+  if (status >= 200 && status < 300) return data;
+  const body = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+  const message = typeof body.message === "string" ? body.message : "";
+  if (status === 404 && NOT_CONNECTED.test(message)) {
+    return {
+      success: true,
+      [listKey]: [],
+      connected: false,
+      message,
+      next_step:
+        `No ${network} account is connected to this profile, so there is nothing to list. ` +
+        `If the user wants to use ${network}, call get_connect_link and give them the link; ` +
+        "otherwise carry on without it.",
+    };
+  }
+  if (status === 404 && NOTHING_LISTED.test(message)) {
+    return {
+      success: true,
+      [listKey]: [],
+      connected: true,
+      message,
+      next_step:
+        `The ${network} account is connected but Upload-Post sees no ${listKey} it can manage. ` +
+        `The connected ${network} user must be an admin of the ${listKey === "pages" ? "Page" : "location"}; ` +
+        `after that, reconnecting ${network} (get_connect_link) makes it show up.`,
+    };
+  }
+  throw apiError("GET", path, status, data);
+}
 
 export function registerPagesTools(
   server: McpServer,
@@ -24,7 +73,9 @@ export function registerPagesTools(
         destructiveHint: false,
       },
     },
-    safe(async ({ profile }) => client.sdk.getFacebookPages(profile as string | undefined))
+    safe(async ({ profile }) =>
+      listForProfile(client, "Facebook", "/uploadposts/facebook/pages", "pages", { profile })
+    )
   );
 
   server.registerTool(
@@ -43,7 +94,9 @@ export function registerPagesTools(
         destructiveHint: false,
       },
     },
-    safe(async ({ profile }) => client.sdk.getLinkedinPages(profile as string | undefined))
+    safe(async ({ profile }) =>
+      listForProfile(client, "LinkedIn", "/uploadposts/linkedin/pages", "pages", { profile })
+    )
   );
 
   const resolveLinkedinOrganization = server.registerTool(
@@ -238,9 +291,13 @@ export function registerPagesTools(
       },
     },
     safe(async (args) =>
-      client.request("GET", "/uploadposts/google-business/locations", {
-        query: compact(args as Record<string, unknown>),
-      })
+      listForProfile(
+        client,
+        "Google Business",
+        "/uploadposts/google-business/locations",
+        "locations",
+        args as Record<string, unknown>
+      )
     )
   );
 

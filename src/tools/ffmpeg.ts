@@ -107,9 +107,25 @@ export function registerFfmpegTools(server: McpServer, client: UploadPostMcpClie
           : undefined;
       const encoderUrl = result?.download_url ?? status.download_url;
       const state = String(status.status ?? "").toLowerCase();
-      const finished = ["finished", "completed", "done", "success"].includes(state);
+      const finished = ["finished", "done", "completed", "complete", "succeeded", "success"].includes(state);
       if (!finished && (typeof encoderUrl !== "string" || !encoderUrl)) {
-        throw new Error("FFmpeg result is not ready or has no download URL.");
+        // A job that failed is an error; one still queued or running is just
+        // not ready yet, and saying so as an error sent ~1 in 5 calls of this
+        // tool to the error column.
+        if (["failed", "canceled", "cancelled", "stopped"].includes(state)) {
+          throw new Error(
+            `FFmpeg job ${jobId as string} ${state}; there is no result to download. ` +
+              `Details: ${JSON.stringify(status.error ?? status.message ?? status.result ?? null)}`
+          );
+        }
+        return {
+          job_id: jobId,
+          status: status.status ?? "unknown",
+          ready: false,
+          next_step:
+            "The job has not finished yet. Poll get_ffmpeg_job every few seconds until its status is 'finished', " +
+            "then call download_ffmpeg_result again.",
+        };
       }
       // Never hand back the encoder's own URL: it only answers to Upload-Post's
       // internal key and gives the customer a 401. The documented endpoint

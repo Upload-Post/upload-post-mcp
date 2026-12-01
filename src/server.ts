@@ -1,4 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { logToolErrors } from "./tool_error_log.js";
 import { PACKAGE_VERSION, UploadPostMcpClient } from "./client.js";
 import { registerUploadTools } from "./tools/upload.js";
 import { registerStatusTools } from "./tools/status.js";
@@ -196,6 +197,9 @@ export function buildServer(client: UploadPostMcpClient, clientInfo?: ClientInfo
   // `tools/list` can arrive; stdio (and anything that skips the seed) falls
   // back to the `initialized` notification.
   if (clientInfo) applyProfile(clientInfo);
+  // Only on the hosted server (the HTTP host turns local files off): on stdio
+  // the log would land in the user's own client console.
+  if (!client.allowLocalFiles) logToolErrors(server, () => ctx.profile?.name ?? "unknown");
   server.server.oninitialized = () =>
     applyProfile({ ...server.server.getClientVersion(), capabilities: server.server.getClientCapabilities() });
 
