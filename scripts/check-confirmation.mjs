@@ -267,6 +267,11 @@ for (const clientName of ["claude-ai", "openai-mcp"]) {
     const html = studio.contents[0].text;
     assert.ok(html.includes('["bluesky", "Bluesky"'), "the Studio still lists its platforms");
     assert.ok(!html.includes('"reddit", "Reddit"'), "the Studio must not offer reddit");
+    // The Studio form only carries the common fields: a video goes back to
+    // ChatGPT too, so it publishes with the options asked for in the chat
+    // (TikTok cover frame, privacy, schedule…).
+    assert.match(html, /els\.handoffButton\.hidden = !openai\.sendFollowUpMessage;/, "Send to ChatGPT is offered for video too");
+    assert.ok(html.includes("Publish it with upload_video, passing videoPathOrUrl"), "a staged video is handed back to upload_video");
   }
   await s.close();
 }

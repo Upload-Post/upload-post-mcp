@@ -419,6 +419,11 @@ const uploadStudioHtml = `<!doctype html>
       .status[data-tone="ok"] { color: var(--ok); }
       .status[data-tone="warn"] { color: var(--warn); }
       .status[data-tone="bad"] { color: var(--bad); }
+      .hint {
+        color: var(--muted);
+        font-size: 12px;
+        margin: 10px 0 0;
+      }
       pre {
         display: none;
         white-space: pre-wrap;
@@ -554,6 +559,7 @@ const uploadStudioHtml = `<!doctype html>
               <button id="publishButton" class="primary" type="button">Publish video</button>
             </div>
           </div>
+          <p id="handoffHint" class="hint" hidden>Asked ChatGPT for other settings, such as a TikTok cover frame, privacy or a publish date? Use Send to ChatGPT so it publishes with them.</p>
           <pre id="result"></pre>
           <button id="connectButton" class="primary" type="button" hidden>Connect accounts</button>
         </section>
@@ -612,6 +618,7 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
           caption: document.getElementById("caption"),
           firstComment: document.getElementById("firstComment"),
           handoffButton: document.getElementById("handoffButton"),
+          handoffHint: document.getElementById("handoffHint"),
           publishButton: document.getElementById("publishButton"),
           result: document.getElementById("result"),
           connectButton: document.getElementById("connectButton")
@@ -735,7 +742,10 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
           els.publishButton.textContent = photos
             ? (count > 1 ? "Publish carousel" : "Publish photo")
             : "Publish video";
-          els.handoffButton.hidden = !(photos && openai.sendFollowUpMessage);
+          // Video and photos alike: ChatGPT publishes with every option the user
+          // asked for in the chat, which the Studio form does not show.
+          els.handoffButton.hidden = !openai.sendFollowUpMessage;
+          els.handoffHint.hidden = els.handoffButton.hidden;
         }
 
         function formatBytes(bytes) {
@@ -1247,26 +1257,37 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
           setStatus("Upload queued. You can close this window; request_id is only for optional status checks.", "ok");
         }
 
-        // Stage the images and hand the URLs back to ChatGPT, which then calls
-        // upload_photos itself (e.g. with a different caption per platform).
+        // Stage the media and hand the URLs back to ChatGPT, which then calls
+        // upload_video / upload_photos itself with every option the user asked
+        // for in the chat (TikTok cover frame, privacy, schedule, a caption per
+        // platform…). The Studio form only carries the common fields.
         async function handOff() {
-          if (state.kind !== "photos") return;
-          if (!state.items.length) throw new Error("Select at least one image first.");
+          var photos = state.kind === "photos";
+          if (!state.items.length) {
+            throw new Error(photos ? "Select at least one image first." : "Select a video first.");
+          }
           var form = currentForm();
           var urls = await resolveMediaUrls();
-          var lines = [
-            "The Upload-Post studio staged " + urls.length + (urls.length === 1 ? " image" : " images (a carousel)") + ".",
-            "Publish them with upload_photos, passing photosPathsOrUrls exactly in this order:",
-            JSON.stringify(urls)
-          ];
+          var lines = photos
+            ? [
+                "The Upload-Post studio staged " + urls.length + (urls.length === 1 ? " image" : " images (a carousel)") + ".",
+                "Publish them with upload_photos, passing photosPathsOrUrls exactly in this order:",
+                JSON.stringify(urls)
+              ]
+            : [
+                "The Upload-Post studio staged the video.",
+                "Publish it with upload_video, passing videoPathOrUrl: " + urls[0],
+                "Include every option I asked for in this chat (for example tiktokCoverTimestamp, privacy, scheduledDate) in the call."
+              ];
           if (form.user) lines.push("Profile (user): " + form.user);
           if (form.platforms.length) lines.push("Platforms: " + form.platforms.join(", "));
+          if (form.platforms.indexOf("instagram") >= 0) lines.push("Instagram format (instagramMediaType): " + form.instagramMediaType);
           if (form.title) lines.push("Caption: " + form.title);
           if (form.firstComment) lines.push("First comment: " + form.firstComment);
-          lines.push("The staged URLs stay valid for a few hours. Ask me for anything still missing, such as a different caption per platform, before publishing.");
-          setStatus("Sending the staged images to ChatGPT…", "warn");
+          lines.push("The staged " + (photos ? "URLs stay" : "URL stays") + " valid for a few hours. Ask me for anything still missing, such as a different caption per platform, before publishing.");
+          setStatus(photos ? "Sending the staged images to ChatGPT…" : "Sending the staged video to ChatGPT…", "warn");
           await openai.sendFollowUpMessage({ prompt: lines.join("\\n") });
-          setStatus("Images staged and sent to ChatGPT.", "ok");
+          setStatus(photos ? "Images staged and sent to ChatGPT." : "Video staged and sent to ChatGPT.", "ok");
         }
 
         els.pickButton.addEventListener("click", function () {
