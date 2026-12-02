@@ -4,6 +4,7 @@ import { ignoredPlatformOptions } from "./sdk-options.js";
 import { ok } from "./schemas.js";
 import { describeAdsAction } from "./tools/ads.js";
 import { describeTiktokAdsAction } from "./tools/tiktok_ads.js";
+import { describePinterestAdsAction } from "./tools/pinterest_ads.js";
 import { needsImmediateStartConsent } from "./tools/phone_numbers.js";
 
 /**
@@ -386,6 +387,10 @@ export const GATES: Record<string, Gate> = {
   manage_tiktok_ads: {
     only: "`resume_*`, `delete_*`, `disconnect`, budget changes (`update_*` with a budget) and creating anything with status active",
     describe: describeTiktokAdsAction,
+  },
+  manage_pinterest_ads: {
+    only: "`resume_*`, `archive_*`, `disconnect`, `api_delete`, budget or bid changes, and creating or setting anything ACTIVE",
+    describe: describePinterestAdsAction,
   },
   create_webhook_subscription: {
     describe: (a) =>

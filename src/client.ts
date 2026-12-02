@@ -82,13 +82,14 @@ export class UploadPostMcpClient {
   async request<T = unknown>(
     method: "GET" | "POST" | "DELETE" | "PATCH" | "PUT",
     path: string,
-    options: { body?: unknown; query?: Record<string, unknown> } = {}
+    options: { body?: unknown; query?: Record<string, unknown>; headers?: Record<string, string> } = {}
   ): Promise<T> {
     const config: AxiosRequestConfig = {
       method,
       url: path,
       params: options.query,
       data: options.body,
+      ...(options.headers ? { headers: options.headers } : {}),
     };
     const res = await this.http.request<T>(config);
     if (res.status < 200 || res.status >= 300) {

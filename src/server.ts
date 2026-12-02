@@ -25,6 +25,7 @@ import { registerYoutubeTools } from "./tools/youtube.js";
 import { registerNetworksView } from "./tools/networks.js";
 import { registerAdsTools } from "./tools/ads.js";
 import { registerTiktokAdsTools } from "./tools/tiktok_ads.js";
+import { registerPinterestAdsTools } from "./tools/pinterest_ads.js";
 import { registerWebhookSubscriptionTools } from "./tools/webhook_subscriptions.js";
 import { registerApprovalTools } from "./tools/approvals.js";
 import { registerAccountExtraTools } from "./tools/account_extras.js";
@@ -110,6 +111,7 @@ export function buildServer(client: UploadPostMcpClient, clientInfo?: ClientInfo
   const networksView = registerNetworksView(server, client, ctx);
   const adsTools = registerAdsTools(server, client);
   const tiktokAdsTools = registerTiktokAdsTools(server, client);
+  const pinterestAdsTools = registerPinterestAdsTools(server, client);
   const webhookSubscriptionTools = registerWebhookSubscriptionTools(server, client);
   const approvalTools = registerApprovalTools(server, client);
   const accountExtraTools = registerAccountExtraTools(server, client);
@@ -131,6 +133,7 @@ export function buildServer(client: UploadPostMcpClient, clientInfo?: ClientInfo
     networksView.linkTool,
     ...adsTools,
     ...tiktokAdsTools,
+    ...pinterestAdsTools,
     ...webhookSubscriptionTools,
     ...approvalTools,
     ...accountExtraTools,
