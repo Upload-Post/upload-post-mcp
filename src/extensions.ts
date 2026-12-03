@@ -55,6 +55,14 @@ const platformId = (): z.ZodTypeAny =>
 
 const ID_AS_STRING = "Always pass as a string; IDs above 2^53 lose precision as numbers.";
 
+/** The listings that filtered by `profile` only: `user` is the name every other tool uses. */
+const PROFILE_FILTER_LISTINGS: Record<string, string> = {
+  get_facebook_pages: "Facebook Pages",
+  get_linkedin_pages: "LinkedIn Pages",
+  get_pinterest_boards: "Pinterest boards",
+  get_google_business_locations: "Google Business locations",
+};
+
 // ---- Publishing: sponsored content, Telegram, Bluesky, Google Business --------
 
 const SPONSORED: Shape = {
@@ -704,4 +712,16 @@ function applyNetworkExtrasOnExistingTools(widen: Widen, tools: Record<string, R
     "On WhatsApp each person's participant also carries `user_id` (their WhatsApp user id), `username` and `phone` (null when WhatsApp did not share it); `id` stays what send_dm takes."
   );
 
+  // The listings took the profile as `profile`, while every other tool names it
+  // `user`: a `user` was dropped by validation and the listing came back for the
+  // whole account. Both names are accepted now (pages.ts sends both upstream).
+  for (const [name, what] of Object.entries(PROFILE_FILTER_LISTINGS)) {
+    widen(name, (s) => {
+      s.user = z
+        .string()
+        .optional()
+        .describe(`Upload-Post profile name (from list_users) whose ${what} to list. Omit it to list those of every profile.`);
+      s.profile = z.string().optional().describe("Same as `user` (older name, still accepted).");
+    });
+  }
 }

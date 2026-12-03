@@ -53,6 +53,7 @@ process.stderr.write = (chunk, ...rest) => {
 };
 
 const { client, server } = await connect(fakeClient(false));
+const tools = new Map((await client.listTools()).tools.map((t) => [t.name, t]));
 
 const cases = [
   ["get_facebook_pages", "/uploadposts/facebook/pages", "pages", "Facebook"],
@@ -68,7 +69,14 @@ for (const [tool, path, key, network] of cases) {
   assert.equal(res.isError, undefined, `${tool}: a list is not an error`);
   assert.deepEqual(parse(res)[key], [{ id: "1" }]);
   assert.equal(calls[0].url, path, `${tool}: same endpoint`);
-  assert.deepEqual(calls[0].params, { profile: "brand" }, `${tool}: profile is sent`);
+  // Older API builds read only `profile`: both query params carry the name.
+  assert.deepEqual(calls[0].params, { user: "brand", profile: "brand" }, `${tool}: profile is sent`);
+  // `user`, the name every other tool uses, filters too (it used to be dropped).
+  assert.match(tools.get(tool).inputSchema.properties.user.description, /list_users/, `${tool}: user is described`);
+  calls.length = 0;
+  res = await client.callTool({ name: tool, arguments: { user: "brand" } });
+  assert.equal(res.isError, undefined);
+  assert.deepEqual(calls[0].params, { user: "brand", profile: "brand" }, `${tool}: user is sent as user and profile`);
 
   // Profile with no account of that network.
   answer = {
@@ -99,6 +107,17 @@ for (const [tool, path, key, network] of cases) {
   res = await client.callTool({ name: tool, arguments: { profile: "brand" } });
   assert.equal(res.isError, true, `${tool}: 500 is an error`);
 }
+
+// Pinterest boards: `user` or `profile`, sent upstream as both.
+for (const args of [{ user: "brand" }, { profile: "brand" }]) {
+  answer = { status: 200, data: { success: true, boards: [] } };
+  calls.length = 0;
+  const res = await client.callTool({ name: "get_pinterest_boards", arguments: args });
+  assert.equal(res.isError, undefined, JSON.stringify(res.content));
+  assert.equal(calls[0].url, "/uploadposts/pinterest/boards");
+  assert.deepEqual(calls[0].params, { user: "brand", profile: "brand" }, `get_pinterest_boards ${JSON.stringify(args)}`);
+}
+assert.match(tools.get("get_pinterest_boards").inputSchema.properties.user.description, /list_users/);
 
 // Account connected but no Page.
 for (const [tool, network] of [["get_facebook_pages", "Facebook"], ["get_linkedin_pages", "LinkedIn"]]) {

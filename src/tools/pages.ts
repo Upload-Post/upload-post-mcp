@@ -15,6 +15,17 @@ import { genericResultOutputSchema, REDDIT_UNAVAILABLE, safe } from "../schemas.
 const NOT_CONNECTED = /does not have an? .+ account linked|no .+ accounts? connected|is not properly configured/i;
 const NOTHING_LISTED = /^no .+ (pages|locations) found/i;
 
+/**
+ * The profile filter of the page/board/location listings. The tools take it as
+ * `user` (the name every other tool uses) or `profile` (the original name);
+ * both query params carry it, since older API builds read only `profile`.
+ */
+function profileFilter(args: unknown): Record<string, unknown> {
+  const { user, profile, ...rest } = (args ?? {}) as { user?: string; profile?: string; [k: string]: unknown };
+  const name = user ?? profile;
+  return { ...rest, user: name, profile: name };
+}
+
 async function listForProfile(
   client: UploadPostMcpClient,
   network: string,
@@ -73,8 +84,8 @@ export function registerPagesTools(
         destructiveHint: false,
       },
     },
-    safe(async ({ profile }) =>
-      listForProfile(client, "Facebook", "/uploadposts/facebook/pages", "pages", { profile })
+    safe(async (args) =>
+      listForProfile(client, "Facebook", "/uploadposts/facebook/pages", "pages", profileFilter(args))
     )
   );
 
@@ -94,8 +105,8 @@ export function registerPagesTools(
         destructiveHint: false,
       },
     },
-    safe(async ({ profile }) =>
-      listForProfile(client, "LinkedIn", "/uploadposts/linkedin/pages", "pages", { profile })
+    safe(async (args) =>
+      listForProfile(client, "LinkedIn", "/uploadposts/linkedin/pages", "pages", profileFilter(args))
     )
   );
 
@@ -146,7 +157,9 @@ export function registerPagesTools(
         destructiveHint: false,
       },
     },
-    safe(async ({ profile }) => client.sdk.getPinterestBoards(profile as string | undefined))
+    safe(async (args) =>
+      client.request("GET", "/uploadposts/pinterest/boards", { query: compact(profileFilter(args)) })
+    )
   );
 
   // Shared by the two music tools: same filters, same cached chart slice.
@@ -296,7 +309,7 @@ export function registerPagesTools(
         "Google Business",
         "/uploadposts/google-business/locations",
         "locations",
-        args as Record<string, unknown>
+        profileFilter(args)
       )
     )
   );
