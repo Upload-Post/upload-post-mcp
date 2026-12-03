@@ -83,7 +83,8 @@ r = await s.call("send_dm", { ...dm, confirmed: true });
 assert.ok(!r.isError, JSON.stringify(r.content));
 assert.equal(s.calls[0].method, "POST");
 assert.equal(s.calls[0].url, "/uploadposts/dms/send");
-assert.deepEqual(s.calls[0].data, dm);
+// Ids sent as numbers reach the API as strings (it reads both).
+assert.deepEqual(s.calls[0].data, { ...dm, reply_to: "7" });
 
 // An album of files by file_id.
 s.calls.length = 0;

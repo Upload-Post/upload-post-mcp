@@ -43,6 +43,18 @@ function retype(shape: Shape, key: string, type: z.ZodTypeAny): void {
   shape[key] = description ? type.describe(description) : type;
 }
 
+/**
+ * A platform id the API takes as a string. Clients that send it as a JSON
+ * number round anything above 2^53 (17-digit Instagram ids), so the schema
+ * advertises a string only; a number that is still a safe integer (a Telegram
+ * chat or message id) becomes its string, and a larger one is refused instead
+ * of reaching the network rounded.
+ */
+const platformId = (): z.ZodTypeAny =>
+  z.preprocess((v) => (typeof v === "number" && Number.isSafeInteger(v) ? String(v) : v), z.string());
+
+const ID_AS_STRING = "Always pass as a string; IDs above 2^53 lose precision as numbers.";
+
 // ---- Publishing: sponsored content, Telegram, Bluesky, Google Business --------
 
 const SPONSORED: Shape = {
@@ -382,7 +394,8 @@ export function applySecondWaveParameters(server: McpServer): void {
             "Bluesky: one post to share, { type: 'post', url }. Telegram: up to 10 files [{ type: photo|video|document|audio|voice|animation|sticker|video_note, url or media_id (a Telegram file_id), caption }]; several go as one album (photos and videos together, or only documents, or only audios)."
           )
       );
-      retype(s, "reply_to", z.union([z.string(), z.number().int()]).optional().describe("Bluesky: id of the message this DM replies to. Telegram: message_id in that chat."));
+      // Assigned, not retyped: retype() would keep the old description.
+      s.reply_to = platformId().optional().describe(`Bluesky: id of the message this DM replies to. Telegram: message_id in that chat. ${ID_AS_STRING}`);
       retype(
         s,
         "sender_action",
@@ -398,7 +411,7 @@ export function applySecondWaveParameters(server: McpServer): void {
       s.location = z.record(z.unknown()).optional().describe("Telegram: { latitude, longitude } or a venue with title and address.");
       s.contact = z.record(z.unknown()).optional().describe("Telegram: { phone_number, first_name, last_name?, vcard? }.");
       s.checklist = z.record(z.unknown()).optional().describe("Telegram Business: an InputChecklist { title, tasks: [{ id, text }] } (1-30 tasks); needs business_connection_id.");
-      s.message_ids = z.array(z.union([z.number().int(), z.string()])).min(1).max(100).optional().describe("Telegram: sender_action delete for up to 100 messages.");
+      s.message_ids = z.array(platformId()).min(1).max(100).optional().describe(`Telegram: sender_action delete for up to 100 messages. ${ID_AS_STRING}`);
     },
     "Telegram (the profile's own bot): `recipient_id` is the person's numeric chat id (sender.id of a dm_received event); only private chats (groups and channels: 403 telegram_private_chats_only, publish there with the upload tools); text up to 4096 characters. 403 telegram_recipient_not_started (the person never started the bot) or telegram_recipient_blocked; 504 telegram_send_unconfirmed means it may have been sent: list the conversation before retrying."
   );
@@ -420,16 +433,12 @@ export function applySecondWaveParameters(server: McpServer): void {
           .enum(["instagram", "bluesky", "telegram", "whatsapp"])
           .describe("DM platform: 'instagram', 'bluesky', 'telegram' or 'whatsapp'.")
       );
-      retype(
-        s,
-        "recipient_id",
-        z
-          .union([z.string(), z.number().int()])
-          .optional()
-          .describe(
-            "Who receives the DM. Instagram (required): the recipient/commenter ID. Bluesky: handle, @handle, DID or bsky.app profile link; optional when `conversation_id` is given. Telegram: the person's numeric chat id. WhatsApp (required): the person's phone number in international format, e.g. '+34600111222' (the participant id from list_dm_conversations)."
-          )
-      );
+      s.recipient_id = platformId()
+        .optional()
+        .describe(
+          "Who receives the DM. Instagram (required): the recipient/commenter ID. Bluesky: handle, @handle, DID or bsky.app profile link; optional when `conversation_id` is given. Telegram: the person's numeric chat id. WhatsApp (required): the person's phone number in international format, e.g. '+34600111222' (the participant id from list_dm_conversations). " +
+            ID_AS_STRING
+        );
       retype(
         s,
         "message",
@@ -465,14 +474,11 @@ export function applySecondWaveParameters(server: McpServer): void {
             "Bluesky: one post to share, { type: 'post', url }. Telegram: up to 10 files [{ type: photo|video|document|audio|voice|animation|sticker|video_note, url or media_id (a Telegram file_id), caption }]; several go as one album (photos and videos together, or only documents, or only audios). WhatsApp: up to 10 files [{ type: image|video|audio|document|sticker, url (public https) or media_id, caption (image, video, document), filename (document) }], each sent as its own message. WhatsApp limits: image 5 MB (JPEG/PNG), video 16 MB (MP4/3GPP), audio 16 MB, document 100 MB, sticker 500 KB (WebP)."
           )
       );
-      retype(
-        s,
-        "reply_to",
-        z
-          .union([z.string(), z.number().int()])
-          .optional()
-          .describe("Bluesky: id of the message this DM replies to. Telegram: message_id in that chat. WhatsApp: the message id (wamid) being replied to, shown quoted.")
-      );
+      s.reply_to = platformId()
+        .optional()
+        .describe(
+          `Bluesky: id of the message this DM replies to. Telegram: message_id in that chat. WhatsApp: the message id (wamid) being replied to, shown quoted. ${ID_AS_STRING}`
+        );
       retype(
         s,
         "sender_action",
@@ -697,4 +703,5 @@ function applyNetworkExtrasOnExistingTools(widen: Widen, tools: Record<string, R
     () => undefined,
     "On WhatsApp each person's participant also carries `user_id` (their WhatsApp user id), `username` and `phone` (null when WhatsApp did not share it); `id` stays what send_dm takes."
   );
+
 }
