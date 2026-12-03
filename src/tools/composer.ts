@@ -858,7 +858,9 @@ export function composerViewHtml(origin: string): string {
   // --- size and start ------------------------------------------------------------
   var lastH = 0;
   function reportSize() {
-    var h = Math.ceil(document.documentElement.scrollHeight);
+    // The content's own height (not scrollHeight, which never drops below the
+    // frame the host gave us), so the view also shrinks after publishing.
+    var h = Math.ceil(document.body.getBoundingClientRect().height);
     if (h === lastH) return;
     lastH = h;
     notify("ui/notifications/size-changed", { width: Math.ceil(document.documentElement.scrollWidth), height: h });
