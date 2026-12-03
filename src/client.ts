@@ -36,6 +36,13 @@ export interface UploadPostMcpClientOptions {
   actAsUser?: string;
 }
 
+/** Answer of POST /uploadposts/embed/session. */
+export interface EmbedSession {
+  code: string;
+  /** Seconds until the code expires. */
+  expires_in: number;
+}
+
 /**
  * Single facade used by every MCP tool.
  *
@@ -96,6 +103,25 @@ export class UploadPostMcpClient {
       throw apiError(method, path, res.status, res.data);
     }
     return res.data;
+  }
+
+  /**
+   * One-time code that signs the embedded web composer in as this API key's
+   * account (and as the act-as owner when set). Single use, short-lived; scoped
+   * to `profile` when given. Errors: 401 bad key, 404 `profile_not_found`,
+   * 429 `rate_limited`.
+   */
+  async createEmbedSession(profile?: string): Promise<EmbedSession> {
+    const data = await this.request<Partial<EmbedSession> & { success?: boolean }>(
+      "POST",
+      "/uploadposts/embed/session",
+      { body: profile ? { profile } : {} }
+    );
+    if (!data || typeof data.code !== "string" || !data.code) {
+      throw new Error("Upload-Post API POST /uploadposts/embed/session returned no code.");
+    }
+    const expiresIn = typeof data.expires_in === "number" && data.expires_in > 0 ? data.expires_in : 300;
+    return { code: data.code, expires_in: expiresIn };
   }
 
   /**

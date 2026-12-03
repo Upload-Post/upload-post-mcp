@@ -5,7 +5,7 @@ import { writeFile, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { LOCAL_FILE_GUIDANCE, isChatGpt, type SessionContext } from "../client_profile.js";
+import { isChatGpt, localFileGuidance, showsMcpAppsViews, type SessionContext } from "../client_profile.js";
 import type { UploadPostMcpClient } from "../client.js";
 import { safeUpload } from "../connect.js";
 import { normalizeTargetingOptions } from "../targeting.js";
@@ -651,14 +651,25 @@ const LINKEDIN_MENTIONS =
 const UPLOAD_VIDEO_DESCRIPTION_CHATGPT =
   "Publish a video to one or more platforms. Use `videoPathOrUrl` only for public/signed HTTPS URLs, or for absolute local paths when the MCP server runs on the same machine as the file. A hosted MCP server cannot publish attached files passed as `/mnt/data`, sandbox, or other mounted local paths; for those files, ALWAYS call `open_upload_studio` first so the browser stages the video, then publishes it. `videoBase64` is only for clients that can provide raw bytes directly and is capped by UPLOAD_POST_MAX_INLINE_MB (default 100). Returns a `request_id` you can poll with `get_status`. Supports per-platform overrides (tiktokPrivacyLevel, youtubePrivacyStatus, youtubePlaylistId, youtubeThumbnailUrl, youtubeTags, facebookPageId, instagramMediaType, etc.).";
 
-const UPLOAD_VIDEO_DESCRIPTION_OTHER =
-  "Publish a video to one or more platforms. Use `videoPathOrUrl` only for public/signed HTTPS URLs, or for absolute local paths when the MCP server runs on the same machine as the file. `videoBase64` is only for clients that can provide raw bytes directly and is capped by UPLOAD_POST_MAX_INLINE_MB (default 100). Returns a `request_id` you can poll with `get_status`. Supports per-platform overrides (tiktokPrivacyLevel, youtubePrivacyStatus, youtubePlaylistId, youtubeThumbnailUrl, youtubeTags, facebookPageId, instagramMediaType, etc.). " +
-  "YouTube subtitles: `platformOptions.youtubeSubtitles` = [{ language, name?, url }] with a public URL of the .srt/.vtt file; for a local file, stage it first with create_media_upload (mediaType `subtitle`) and pass the returned media_url. " +
-  LINKEDIN_MENTIONS +
-  " " +
-  LOCAL_FILE_GUIDANCE +
-  " " +
-  REPEATED_CALL_NOTE;
+/**
+ * For hosts that render the composer view: when the direct tool fits and when
+ * the composer does.
+ */
+const COMPOSER_NOTE =
+  "This tool publishes directly, for when every option is known and the media is at a public URL. When the user wants to review or change the options before publishing (for example a TikTok cover frame, privacy, schedule, Pinterest board or Facebook Page), or the media is a file this server cannot read (a chat attachment, or a file on the user's computer when the server is hosted), use open_composer instead.";
+
+function uploadVideoDescriptionOther(ctx: SessionContext): string {
+  return (
+    "Publish a video to one or more platforms. Use `videoPathOrUrl` only for public/signed HTTPS URLs, or for absolute local paths when the MCP server runs on the same machine as the file. `videoBase64` is only for clients that can provide raw bytes directly and is capped by UPLOAD_POST_MAX_INLINE_MB (default 100). Returns a `request_id` you can poll with `get_status`. Supports per-platform overrides (tiktokPrivacyLevel, youtubePrivacyStatus, youtubePlaylistId, youtubeThumbnailUrl, youtubeTags, facebookPageId, instagramMediaType, etc.). " +
+    (showsMcpAppsViews(ctx) ? COMPOSER_NOTE + " " : "") +
+    "YouTube subtitles: `platformOptions.youtubeSubtitles` = [{ language, name?, url }] with a public URL of the .srt/.vtt file; for a local file, stage it first with create_media_upload (mediaType `subtitle`) and pass the returned media_url. " +
+    LINKEDIN_MENTIONS +
+    " " +
+    localFileGuidance(ctx) +
+    " " +
+    REPEATED_CALL_NOTE
+  );
+}
 
 const VIDEO_PATH_OR_URL_DESCRIPTION_CHATGPT =
   "Public/signed HTTPS URL of the video. Absolute local paths are supported only for local/self-hosted MCP clients sharing the same filesystem. Do not pass `/mnt/data`, sandbox, or other mounted attachment paths; use open_upload_studio instead.";
@@ -677,17 +688,24 @@ const UPLOAD_PHOTOS_DESCRIPTION_CHATGPT =
   " " +
   REDDIT_UNAVAILABLE;
 
-const UPLOAD_PHOTOS_DESCRIPTION_OTHER =
-  "Publish one or more photos (single image or carousel; items are published in array order). Each item in `photosPathsOrUrls` must be a public/signed HTTPS URL (a staged `media_url` from complete_media_upload works), or an absolute local path only when the MCP server runs on the same machine as the file. " +
-  PER_PLATFORM_CAPTIONS +
-  " " +
-  BLUESKY_PHOTO_LIMITS +
-  " " +
-  LINKEDIN_MENTIONS +
-  " " +
-  LOCAL_FILE_GUIDANCE +
-  " " +
-  REPEATED_CALL_NOTE;
+function uploadPhotosDescriptionOther(ctx: SessionContext): string {
+  return (
+    "Publish one or more photos (single image or carousel; items are published in array order). Each item in `photosPathsOrUrls` must be a public/signed HTTPS URL (a staged `media_url` from complete_media_upload works), or an absolute local path only when the MCP server runs on the same machine as the file. " +
+    (showsMcpAppsViews(ctx) ? COMPOSER_NOTE + " " : "") +
+    PER_PLATFORM_CAPTIONS +
+    " " +
+    BLUESKY_PHOTO_LIMITS +
+    " " +
+    LINKEDIN_MENTIONS +
+    " " +
+    localFileGuidance(ctx) +
+    " " +
+    REPEATED_CALL_NOTE
+  );
+}
+
+const COMPOSER_NOTE_TEXT =
+  "This tool publishes directly, for when every option is known. When the user wants to review or change the post before it goes out (for example the schedule, a Pinterest board or a Facebook Page), use open_composer instead.";
 
 const UPLOAD_TEXT_DESCRIPTION =
   "Publish a text-only post. `linkUrl` (or platform-specific *LinkUrl) attaches a link preview where supported. " +
@@ -744,7 +762,7 @@ export function registerUploadTools(
         throw new Error(
           isChatGpt(ctx)
             ? "This looks like a hosted attachment path. The MCP server cannot read mounted paths such as /mnt/data. Use open_upload_studio so the user can select the file in the browser and stage it through Upload-Post, then publish from the returned media URL."
-            : "This looks like a hosted attachment path. The MCP server cannot read mounted paths such as /mnt/data. " + LOCAL_FILE_GUIDANCE
+            : "This looks like a hosted attachment path. The MCP server cannot read mounted paths such as /mnt/data. " + localFileGuidance(ctx)
         );
       }
 
@@ -837,7 +855,7 @@ export function registerUploadTools(
           `${which} like a hosted attachment path. ` +
             (isChatGpt(ctx)
               ? HOSTED_PATH_STUDIO_PHOTOS
-              : "The MCP server cannot read mounted paths such as /mnt/data. " + LOCAL_FILE_GUIDANCE)
+              : "The MCP server cannot read mounted paths such as /mnt/data. " + localFileGuidance(ctx))
         );
       }
       const options = {
@@ -946,11 +964,15 @@ export function registerUploadTools(
     applyClientProfile(profileCtx) {
       if (isChatGpt(profileCtx)) return;
       uploadVideoTool.update({
-        description: UPLOAD_VIDEO_DESCRIPTION_OTHER,
+        description: uploadVideoDescriptionOther(profileCtx),
         paramsSchema: uploadVideoShape(VIDEO_PATH_OR_URL_DESCRIPTION_OTHER),
       });
-      uploadPhotosTool.update({ description: UPLOAD_PHOTOS_DESCRIPTION_OTHER });
-      uploadTextTool.update({ description: `${UPLOAD_TEXT_DESCRIPTION} ${REPEATED_CALL_NOTE}` });
+      uploadPhotosTool.update({ description: uploadPhotosDescriptionOther(profileCtx) });
+      uploadTextTool.update({
+        description: showsMcpAppsViews(profileCtx)
+          ? `${UPLOAD_TEXT_DESCRIPTION} ${COMPOSER_NOTE_TEXT} ${REPEATED_CALL_NOTE}`
+          : `${UPLOAD_TEXT_DESCRIPTION} ${REPEATED_CALL_NOTE}`,
+      });
     },
   };
 }

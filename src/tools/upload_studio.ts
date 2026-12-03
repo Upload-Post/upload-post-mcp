@@ -2,6 +2,17 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { RegisteredResource, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { PhotoPlatform, REDDIT_ENABLED, REDDIT_UNAVAILABLE, VideoPlatform } from "../schemas.js";
+import type { UploadPostMcpClient } from "../client.js";
+import {
+  appOrigin,
+  buildPrefill,
+  COMPOSER_META_KEY,
+  COMPOSER_PATH,
+  OPEN_LINK_HOSTS,
+  allowedComposerLink,
+  mintComposerSession,
+  studioEmbedEnabled,
+} from "./composer.js";
 
 // The URI keeps its historical "video" name: ChatGPT caches the template by URI.
 const UPLOAD_STUDIO_URI = "ui://upload-post/video-upload-studio.html";
@@ -56,6 +67,21 @@ const resourceMeta = {
   },
 };
 
+/**
+ * UPLOAD_POST_STUDIO_EMBED on: the widget may also frame the web app's
+ * composer, so both CSP forms (MCP Apps `ui.csp` and `openai/widgetCSP`) list
+ * its origin. Off: the reviewed metadata, untouched.
+ */
+function studioResourceMeta(embed: boolean): typeof resourceMeta {
+  if (!embed) return resourceMeta;
+  const origin = appOrigin();
+  return {
+    ...resourceMeta,
+    ui: { ...resourceMeta.ui, csp: { ...resourceMeta.ui.csp, frameDomains: [origin] } },
+    "openai/widgetCSP": { ...resourceMeta["openai/widgetCSP"], frame_domains: [origin] },
+  } as typeof resourceMeta;
+}
+
 export interface UploadStudioHandles {
   tool: RegisteredTool;
   resource: RegisteredResource;
@@ -65,7 +91,11 @@ export interface UploadStudioHandles {
  * ChatGPT-only. The widget uses the Apps SDK bridge (`window.openai`,
  * `text/html+skybridge`); `buildServer` disables both handles for other hosts.
  */
-export function registerUploadStudio(server: McpServer): UploadStudioHandles {
+export function registerUploadStudio(server: McpServer, client?: UploadPostMcpClient): UploadStudioHandles {
+  // Read per session (buildServer), so the switch needs no code change.
+  const embed = studioEmbedEnabled() && client !== undefined;
+  const meta = studioResourceMeta(embed);
+  const html = embed ? studioEmbedHtml(appOrigin()) : uploadStudioHtml;
   const resource = server.registerResource(
     "upload-post-video-upload-studio",
     UPLOAD_STUDIO_URI,
@@ -73,15 +103,15 @@ export function registerUploadStudio(server: McpServer): UploadStudioHandles {
       title: "Upload-Post Upload Studio",
       description: "Browser UI for uploading and publishing a video, a photo or a photo carousel with Upload-Post.",
       mimeType: "text/html+skybridge",
-      _meta: resourceMeta,
+      _meta: meta,
     },
     async (uri) => ({
       contents: [
         {
           uri: uri.href,
           mimeType: "text/html+skybridge",
-          text: uploadStudioHtml,
-          _meta: resourceMeta,
+          text: html,
+          _meta: meta,
         },
       ],
     })
@@ -155,16 +185,40 @@ export function registerUploadStudio(server: McpServer): UploadStudioHandles {
       // REELS is video-only and IMAGE photo-only; fall back to that kind's default.
       const instagramMediaType =
         !ig || (mediaType === "photos" ? ig === "REELS" : ig === "IMAGE") ? igDefault : ig;
+      const platforms = input.platforms?.length ? input.platforms : ["instagram"];
+      // With the embed switch on, a one-time code for the web composer, for the
+      // widget only (`_meta`). Without one the widget keeps its own form.
+      let composerMeta: Record<string, unknown> | undefined;
+      if (embed && client) {
+        try {
+          const session = await mintComposerSession(client, input.user);
+          const { prefill } = buildPrefill({
+            user: input.user,
+            platforms,
+            mediaType,
+            title,
+            description: input.description ?? title,
+            firstComment: input.firstComment,
+            platformOptions: { instagramMediaType },
+          });
+          composerMeta = { [COMPOSER_META_KEY]: { ...session, prefill } };
+        } catch (err) {
+          process.stderr.write(
+            `[upload-post-mcp] studio composer session failed: ${err instanceof Error ? err.message.slice(0, 200) : "error"}\n`
+          );
+        }
+      }
       return {
         structuredContent: {
           mediaType,
           user: input.user ?? "",
-          platforms: input.platforms?.length ? input.platforms : ["instagram"],
+          platforms,
           title,
           description: input.description ?? title,
           firstComment: input.firstComment ?? "",
           instagramMediaType,
         },
+        ...(composerMeta ? { _meta: composerMeta } : {}),
         content: [
           {
             type: "text",
@@ -1363,3 +1417,176 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
     </script>
   </body>
 </html>`;
+
+
+/**
+ * The Studio with the web composer on top (UPLOAD_POST_STUDIO_EMBED). The
+ * composer replaces the form once it reports `upload-post:ready`; if it does not
+ * (origin not allowed, code refused twice, no answer), the form stays.
+ */
+export function studioEmbedHtml(origin: string): string {
+  const snippet = `    <div id="upComposer" hidden>
+      <div style="display:flex;justify-content:flex-end;padding:6px 10px 0"><button id="upComposerFull" type="button" hidden>Full screen</button></div>
+      <div id="upComposerStatus" class="status"></div>
+      <div id="upComposerFrame"></div>
+      <div id="upComposerDone" class="panel" hidden>
+        <p id="upComposerDoneTitle" class="dropTitle"></p>
+        <p id="upComposerDoneDetail" class="dropHint"></p>
+      </div>
+    </div>
+    <script>
+      (function () {
+        var APP_ORIGIN = ${JSON.stringify(origin)};
+        var COMPOSE_PATH = ${JSON.stringify(COMPOSER_PATH)};
+        var META_KEY = ${JSON.stringify(COMPOSER_META_KEY)};
+        var STUDIO_TOOL = "open_upload_studio";
+        var MAX_HASH_PREFILL = 6000;
+        var READY_TIMEOUT_MS = 15000;
+        var EXPIRY_MARGIN_MS = 30000;
+        var openai = window.openai || {};
+        var shell = document.querySelector(".shell");
+        var box = document.getElementById("upComposer");
+        var frameBox = document.getElementById("upComposerFrame");
+        var statusEl = document.getElementById("upComposerStatus");
+        var frame = null, readySeen = false, started = false, retried = false, timer = null;
+        var MIN_HEIGHT = 640;
+        var OPEN_LINK_HOSTS = ${JSON.stringify(OPEN_LINK_HOSTS)};
+        ${allowedComposerLink.toString()}
+        var pendingPrefill = null, lastHeight = MIN_HEIGHT, done = false;
+
+        function height() {
+          if (!openai.notifyIntrinsicHeight) return;
+          window.requestAnimationFrame(function () { openai.notifyIntrinsicHeight(document.body.scrollHeight); });
+        }
+        function metaOf(m) {
+          var c = m && m[META_KEY];
+          return c && typeof c.code === "string" && c.code ? c : null;
+        }
+        function b64url(s) {
+          var bytes = new TextEncoder().encode(s);
+          var bin = "";
+          for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+          return btoa(bin).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
+        }
+        // Back to the Studio's own form.
+        function useForm() {
+          if (timer) { clearTimeout(timer); timer = null; }
+          if (frame) { frame.remove(); frame = null; }
+          if (!done) { box.hidden = true; shell.hidden = false; }
+          height();
+        }
+        // A new code: the widget calls the Studio tool again (its result carries one).
+        function fresh() {
+          if (typeof openai.callTool !== "function") return Promise.reject(new Error("no callTool"));
+          return Promise.resolve(openai.callTool(STUDIO_TOOL, openai.toolInput || {})).then(function (res) {
+            var m = metaOf(res && (res._meta || res.meta || res.toolResponseMetadata));
+            if (!m) throw new Error("no code");
+            return m;
+          });
+        }
+        function load(m) {
+          if (frame) frame.remove();
+          readySeen = false;
+          var hash = "code=" + encodeURIComponent(m.code);
+          var enc = m.prefill ? b64url(JSON.stringify(m.prefill)) : "";
+          pendingPrefill = null;
+          if (enc && enc.length <= MAX_HASH_PREFILL) hash += "&prefill=" + enc;
+          else if (enc) pendingPrefill = m.prefill;
+          frame = document.createElement("iframe");
+          frame.title = "Upload-Post composer";
+          // Loads out of sight; the form stays until the composer is ready.
+          frame.style.cssText = "display:block;width:100%;height:0;border:0;visibility:hidden";
+          frame.src = APP_ORIGIN + COMPOSE_PATH + "#" + hash;
+          frameBox.appendChild(frame);
+          box.hidden = false;
+          if (timer) clearTimeout(timer);
+          timer = setTimeout(function () { if (!readySeen) useForm(); }, READY_TIMEOUT_MS);
+        }
+        function start() {
+          if (started) return;
+          var persisted = openai.widgetState && openai.widgetState.uploadPostComposer;
+          if (persisted && persisted.published) { started = true; showDone(persisted.published); return; }
+          var m = metaOf(openai.toolResponseMetadata);
+          if (!m) return;
+          started = true;
+          if (m.expires_at && m.expires_at - Date.now() < EXPIRY_MARGIN_MS) fresh().then(load, useForm);
+          else load(m);
+        }
+        function showDone(p) {
+          done = true;
+          if (timer) { clearTimeout(timer); timer = null; }
+          if (frame) { frame.remove(); frame = null; }
+          var where = p.platforms && p.platforms.length ? p.platforms.join(", ") : "the selected platforms";
+          document.getElementById("upComposerDoneTitle").textContent = p.pending_approval
+            ? "Sent for team approval (" + where + ")."
+            : (p.scheduled ? "Scheduled for " : "Sent to ") + where + ".";
+          document.getElementById("upComposerDoneDetail").textContent = p.request_id ? "Request ID: " + p.request_id : "";
+          document.getElementById("upComposerDone").hidden = false;
+          statusEl.textContent = "";
+          box.hidden = false;
+          shell.hidden = true;
+          height();
+        }
+        window.addEventListener("message", function (event) {
+          if (!frame || event.source !== frame.contentWindow || event.origin !== APP_ORIGIN) return;
+          var d = event.data;
+          if (!d || typeof d !== "object" || typeof d.type !== "string") return;
+          if (d.type === "upload-post:ready") {
+            readySeen = true;
+            if (timer) { clearTimeout(timer); timer = null; }
+            frame.style.visibility = "visible";
+            var full = document.getElementById("upComposerFull");
+            if (typeof openai.requestDisplayMode === "function") {
+              full.hidden = false;
+              full.onclick = function () {
+                var mode = openai.displayMode === "fullscreen" ? "inline" : "fullscreen";
+                Promise.resolve(openai.requestDisplayMode({ mode: mode })).catch(function () {});
+              };
+            }
+            frame.style.height = lastHeight + "px";
+            shell.hidden = true;
+            statusEl.textContent = "";
+            if (pendingPrefill) { frame.contentWindow.postMessage({ type: "upload-post:prefill", data: pendingPrefill }, APP_ORIGIN); pendingPrefill = null; }
+            height();
+          } else if (d.type === "upload-post:resize") {
+            var h = Number(d.height);
+            if (isFinite(h) && h > 0) {
+              // At least MIN_HEIGHT: the composer's dialogs are position:fixed and not in its height.
+              lastHeight = Math.min(Math.max(Math.ceil(h), MIN_HEIGHT), 5000);
+              if (readySeen) { frame.style.height = lastHeight + "px"; height(); }
+            }
+          } else if (d.type === "upload-post:published") {
+            var p = {
+              request_id: d.request_id === undefined || d.request_id === null ? "" : String(d.request_id),
+              scheduled: d.scheduled === true,
+              pending_approval: d.pending_approval === true,
+              platforms: Array.isArray(d.platforms) ? d.platforms.map(String) : []
+            };
+            // The widget state is what the model reads of this widget.
+            if (openai.setWidgetState) {
+              openai.setWidgetState(Object.assign({}, openai.widgetState || {}, { uploadPostComposer: { published: p } }));
+            }
+            showDone(p);
+          } else if (d.type === "upload-post:error") {
+            if (!readySeen) {
+              // Before "ready" only the sign-in code fails (used or expired): one new code, then the form.
+              if (!retried) { retried = true; fresh().then(load, useForm); } else useForm();
+              return;
+            }
+            statusEl.textContent = typeof d.message === "string" ? d.message : "Something went wrong in the composer.";
+            statusEl.dataset.tone = "bad";
+            height();
+          } else if (d.type === "upload-post:open-link") {
+            if (typeof d.url === "string" && allowedComposerLink(d.url, APP_ORIGIN)) {
+              if (openai.openExternal) openai.openExternal({ href: d.url });
+              else window.open(d.url, "_blank", "noopener");
+            }
+          }
+        });
+        window.addEventListener("openai:set_globals", start);
+        start();
+      })();
+    </script>
+`;
+  return uploadStudioHtml.replace(/<\/body>\s*<\/html>\s*$/, `${snippet}  </body>\n</html>`);
+}

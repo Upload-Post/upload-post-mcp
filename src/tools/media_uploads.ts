@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { UploadPostMcpClient } from "../client.js";
 import type { RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
-import { LOCAL_FILE_GUIDANCE, type SessionContext } from "../client_profile.js";
+import { showsMcpAppsViews, type SessionContext } from "../client_profile.js";
 
 const MediaType = z.enum(["video", "image", "document"]);
 // Not in the surface OpenAI reviewed: ChatGPT keeps the enum above until the next submission.
@@ -19,6 +19,12 @@ const CREATE_DESCRIPTION_CHATGPT =
 
 const CREATE_DESCRIPTION_OTHER =
   "Step 1 of staging a local file for publishing. Returns `upload_id` and a short-lived `upload_url`; the caller must then PUT the raw file bytes to `upload_url` (same Content-Type and size as declared here) and call `complete_media_upload`. Only useful when this client can perform the HTTP PUT itself (for example a coding agent with a shell); the model cannot read chat attachments or `/mnt/data` paths, so for those ask the user for a public HTTPS URL or send them to https://app.upload-post.com. Staging media is deleted after 24 hours; scheduled posts are safe because upload_video copies the media into durable scheduler storage.";
+
+/** CREATE_DESCRIPTION_OTHER for hosts that render the composer view. */
+const CREATE_DESCRIPTION_COMPOSER = CREATE_DESCRIPTION_OTHER.replace(
+  "so for those ask the user for a public HTTPS URL or send them to https://app.upload-post.com.",
+  "so for those use open_composer, where the user adds the file in the chat."
+);
 
 const COMPLETE_DESCRIPTION_CHATGPT =
   "Internal/app staging helper. Validate a media upload only after the browser/client has successfully PUT the actual file bytes to upload_url. Do NOT call this immediately after create_media_upload from the model; without the intervening PUT, completion will fail or produce no publishable media. Returns a temporary media_url that can be passed to upload_video/upload_photos immediately.";
@@ -181,7 +187,7 @@ export function registerMediaUploadTools(server: McpServer, client: UploadPostMc
     applyClientProfile(ctx) {
       if (ctx.profile?.kind === "chatgpt") return;
       createTool.update({
-        description: CREATE_DESCRIPTION_OTHER,
+        description: showsMcpAppsViews(ctx) ? CREATE_DESCRIPTION_COMPOSER : CREATE_DESCRIPTION_OTHER,
         paramsSchema: createShape(MediaTypeWithSubtitle.default("video").describe(MEDIA_TYPE_DESCRIPTION_OTHER)),
         _meta: modelVisible(createTool._meta),
       });

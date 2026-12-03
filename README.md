@@ -93,7 +93,7 @@ The server exposes Upload-Post API tools plus one ChatGPT App UI launcher.
 
 | Group         | Tools |
 |---------------|-------|
-| Upload        | `upload_video`, `upload_photos`, `upload_text`, `upload_document`, `open_upload_studio` |
+| Upload        | `upload_video`, `upload_photos`, `upload_text`, `upload_document`, `open_upload_studio`, `open_composer` (MCP Apps hosts; not exposed in ChatGPT yet) |
 | Media staging | `create_media_upload`, `complete_media_upload`, `get_media_upload`, `delete_media_upload` |
 | Status        | `get_status`, `get_job_status`, `get_history`, `get_media` |
 | Schedule      | `list_scheduled`, `cancel_scheduled`, `edit_scheduled`, `get_scheduled_post` (one post's options, preview and thumbnail; not exposed in ChatGPT yet) |
@@ -252,6 +252,16 @@ The R2 bucket CORS policy must allow browser uploads. A restrictive policy can i
 - **Who sees it.** Only hosts that declare MCP Apps support in `initialize` (`capabilities.extensions["io.modelcontextprotocol/ui"].mimeTypes` containing `text/html;profile=mcp-app`). Hosts that do not declare it keep the text flow (`list_users` → `get_connect_link`). ChatGPT does not get it yet: its tool surface stays the one OpenAI reviewed until the next app submission. `UPLOAD_POST_MCP_APPS=off` turns the view off for everyone.
 - Expired connections (`reauth_required`) get the same signed link as new ones, in the view and in upload errors.
 
+### Review and publish from the composer in the chat (MCP Apps)
+
+`open_composer` shows Upload-Post's own web composer inside the chat (MCP Apps view `ui://upload-post/composer.html`, `text/html;profile=mcp-app`), prefilled with the post the user asked for: profile (`user`), `platforms`, `mediaType` (`video`, `photos` or `text`), `title`, `description`, `firstComment`, `scheduledDate`, `timezone`, `addToQueue`, optional public `mediaUrls` (sent to the composer as `video` / `photos`, with `mediaType` as `post_type`), and `platformOptions` with the same keys as `upload_video` / `upload_photos` / `upload_text` (for example `tiktokCoverTimestamp`, `tiktokPrivacyLevel`, `youtubePrivacyStatus`, `pinterestBoardId`, `facebookPageId`, `instagramMediaType`). The user sees every option, changes what they want, adds the file from their computer and publishes or schedules from the composer; the tool itself publishes nothing. The direct upload tools remain for posts whose options are all known and whose media is a public URL.
+
+- **Sign-in.** The tool asks the API for a one-time code (`POST /api/uploadposts/embed/session` with the session's key, and `X-Act-As-User` when acting as a team owner) and returns it in the result's `_meta` (`"upload-post/composer"`: `code`, `expires_in`, `expires_at`, `app_origin`, `path`), never in the text or `structuredContent` the model reads. `structuredContent.prefill` holds the prefill. The code is single use and short-lived; when the view opens late, is reloaded, or the composer refuses the code, it asks `create_composer_session` (visible to the view only) for a new one.
+- **Framing.** The resource's content item declares the app origin in `_meta.ui.csp.frameDomains`. On Claude it also sets `_meta.ui.domain` to Claude's sandbox host for this server's URL, so the app can allow exactly that host in its `frame-ancestors`. The view reads what the host granted (`hostCapabilities.sandbox.csp.frameDomains`); when the app's origin is not granted, or the composer does not load, it offers to open the composer in a new tab (`ui/open-link`) with a fresh code.
+- **Talking to the composer.** The view frames `<app>/embed/compose#code=…&prefill=<base64url JSON>` (a long prefill goes by `postMessage` instead) and only accepts messages from that iframe and origin: `upload-post:ready`, `upload-post:resize` (the iframe takes that height and the view reports its size with `ui/notifications/size-changed`), `upload-post:published` (a short confirmation replaces the composer and `ui/update-model-context` tells the model the `request_id` and whether it was scheduled or sent for team approval (`pending_approval`); "Continue in the chat" sends a message only when clicked), `upload-post:error`, and `upload-post:open-link` (opened through the host with `ui/open-link`, only for https pages of Upload-Post and the supported networks). The iframe is at least 640 px tall, since the composer's dialogs do not count in its reported height; where the host offers full screen, a button asks for it (`ui/request-display-mode`).
+- **Who sees it.** The same hosts as the social accounts view; ChatGPT does not get it until the next app submission. Options the composer cannot take in a prefill (nested lists such as `youtubeSubtitles`) are named in the tool's answer so the user sets them there.
+- **ChatGPT, behind a switch.** With `UPLOAD_POST_STUDIO_EMBED=on`, `open_upload_studio` also returns a one-time code in `_meta`, its resource lists the app origin in both CSP forms (`openai/widgetCSP.frame_domains` and `ui.csp.frameDomains`), and the Studio shows the composer in place of its own form, which stays as the fallback when the composer does not load. Off (the default), ChatGPT's tools and Studio are unchanged.
+
 ---
 
 ## Local / development
@@ -297,7 +307,10 @@ npx @modelcontextprotocol/inspector node dist/index.js
 | `UPLOAD_POST_MCP_AUTH_FAIL_PROBE_S` | http | `30`                      | While held, one request per this many seconds goes through the normal auth path. |
 | `UPLOAD_POST_MCP_TRUST_PROXY` | http | `auto`                          | Whether the client IP is the last `X-Forwarded-For` hop: `auto` (only when the peer is a private address, i.e. a local reverse proxy), `true` or `false`. |
 | `UPLOAD_POST_MCP_ALLOW_LOCAL_FILES` | http | `false`                  | Let tools read media from file paths on the server's disk. Off for a shared host (only http(s) URLs are accepted); turn it on only when the HTTP server runs next to your own files. stdio always allows paths. |
-| `UPLOAD_POST_MCP_APPS`    | both    | on                                 | `off` stops advertising MCP Apps views (the social accounts cards) to every host. |
+| `UPLOAD_POST_MCP_APPS`    | both    | on                                 | `off` stops advertising MCP Apps views (the social accounts cards and the composer) to every host. |
+| `UPLOAD_POST_APP_URL`     | both    | `https://app.upload-post.com`      | Web app that serves the embedded composer (`/embed/compose`); its origin goes in the views' `frameDomains`. |
+| `UPLOAD_POST_MCP_PUBLIC_URL` | http | `<OAUTH_ISSUER>/mcp`, else unset   | This server's URL as users add it. Used to compute Claude's sandbox host (`ui.domain`) for the composer view; unset = no `ui.domain`. |
+| `UPLOAD_POST_STUDIO_EMBED` | both   | off                                | `on` makes ChatGPT's upload Studio show the embedded composer (keeping its own form as the fallback). |
 | `OPENAI_APPS_CHALLENGE_TOKEN` | http | Current Upload-Post challenge token | Optional override for ChatGPT Apps domain verification at `/.well-known/openai-apps-challenge`. |
 
 CLI flags:

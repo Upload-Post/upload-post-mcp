@@ -23,6 +23,7 @@ import { registerBlueskyTools } from "./tools/bluesky.js";
 import { registerGoogleBusinessTools } from "./tools/google_business.js";
 import { registerYoutubeTools } from "./tools/youtube.js";
 import { registerNetworksView } from "./tools/networks.js";
+import { registerComposerView } from "./tools/composer.js";
 import { registerAdsTools } from "./tools/ads.js";
 import { registerTiktokAdsTools } from "./tools/tiktok_ads.js";
 import { registerPinterestAdsTools } from "./tools/pinterest_ads.js";
@@ -109,6 +110,7 @@ export function buildServer(client: UploadPostMcpClient, clientInfo?: ClientInfo
   const googleBusinessTools = registerGoogleBusinessTools(server, client);
   const youtubeTools = registerYoutubeTools(server, client);
   const networksView = registerNetworksView(server, client, ctx);
+  const composerView = registerComposerView(server, client, ctx);
   const adsTools = registerAdsTools(server, client);
   const tiktokAdsTools = registerTiktokAdsTools(server, client);
   const pinterestAdsTools = registerPinterestAdsTools(server, client);
@@ -131,6 +133,8 @@ export function buildServer(client: UploadPostMcpClient, clientInfo?: ClientInfo
     ...youtubeTools,
     networksView.tool,
     networksView.linkTool,
+    composerView.tool,
+    composerView.sessionTool,
     ...adsTools,
     ...tiktokAdsTools,
     ...pinterestAdsTools,
@@ -141,7 +145,7 @@ export function buildServer(client: UploadPostMcpClient, clientInfo?: ClientInfo
     ...networkExtraTools,
     ...phoneNumberTools,
   ];
-  const studio = registerUploadStudio(server);
+  const studio = registerUploadStudio(server, client);
 
   // Tools are registered before we know who is on the other end. Once the
   // client has introduced itself, shape the surface for that host: ChatGPT keeps
@@ -170,19 +174,24 @@ export function buildServer(client: UploadPostMcpClient, clientInfo?: ClientInfo
       feedbackTool.disable();
       for (const tool of notYetReviewedForChatGpt) tool.disable();
       networksView.resource.disable();
+      composerView.resource.disable();
       return;
     }
-    // The social accounts view speaks the MCP Apps standard, so it goes only
-    // to hosts that declared they render it; to the rest it would be a tool
-    // that shows nothing and an app-only helper they would list to the model.
-    if (showsMcpAppsViews(ctx)) {
-      networksView.tool.enable();
-      networksView.linkTool.enable();
-      networksView.resource.enable();
-    } else {
-      networksView.tool.disable();
-      networksView.linkTool.disable();
-      networksView.resource.disable();
+    // The social accounts view and the composer speak the MCP Apps standard,
+    // so they go only to hosts that declared they render it; to the rest they
+    // would be tools that show nothing and app-only helpers they would list to
+    // the model.
+    const views = [
+      networksView.tool,
+      networksView.linkTool,
+      networksView.resource,
+      composerView.tool,
+      composerView.sessionTool,
+      composerView.resource,
+    ];
+    for (const handle of views) {
+      if (showsMcpAppsViews(ctx)) handle.enable();
+      else handle.disable();
     }
     studio.tool.disable();
     studio.resource.disable();

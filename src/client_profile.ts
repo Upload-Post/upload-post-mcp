@@ -108,3 +108,18 @@ export const LOCAL_FILE_GUIDANCE =
   "stage it with `create_media_upload` (returns `upload_id` + `upload_url`), PUT the raw file bytes to `upload_url` with the same Content-Type, " +
   "call `complete_media_upload` and pass the returned `media_url` as the media URL; (2) otherwise ask the user for a public HTTPS URL of the file, " +
   "or tell them to publish it from the dashboard at https://app.upload-post.com. Staged media is deleted after 24 hours.";
+
+/**
+ * The same guidance for hosts that render MCP Apps views, where the composer
+ * view (`open_composer`) lets the user add the file in the chat itself.
+ */
+export const LOCAL_FILE_GUIDANCE_COMPOSER =
+  "A hosted MCP server cannot read files on the user's machine or chat attachments (`/mnt/data`, sandbox paths). " +
+  "To publish a local or attached file, call `open_composer`: Upload-Post's composer opens in the chat, prefilled with the post, and the user adds the file there and publishes. " +
+  "A client that can run HTTP requests itself (for example a coding agent with a shell) can instead stage the file with `create_media_upload` (returns `upload_id` + `upload_url`), PUT the raw file bytes to `upload_url` with the same Content-Type, " +
+  "call `complete_media_upload` and pass the returned `media_url` as the media URL. Staged media is deleted after 24 hours.";
+
+/** Local-file guidance for this client: with the composer where it renders. */
+export function localFileGuidance(ctx: SessionContext): string {
+  return showsMcpAppsViews(ctx) ? LOCAL_FILE_GUIDANCE_COMPOSER : LOCAL_FILE_GUIDANCE;
+}

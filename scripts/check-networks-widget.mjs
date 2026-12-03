@@ -107,8 +107,11 @@ async function session(clientName, capabilities, account = fakeAccount()) {
   assert.deepEqual(link._meta.ui.visibility, ["app"], "the click helper is for the view only, not the model");
   assert.deepEqual(
     claude.resources.map((r) => [r.uri, r.mimeType]),
-    [[NETWORKS_VIEW_URI, MCP_APP_MIME]],
-    "only the standard view is listed; the ChatGPT-only Studio stays hidden"
+    [
+      [NETWORKS_VIEW_URI, MCP_APP_MIME],
+      ["ui://upload-post/composer.html", MCP_APP_MIME],
+    ],
+    "only the standard views are listed; the ChatGPT-only Studio stays hidden"
   );
   const read = await claude.client.readResource({ uri: NETWORKS_VIEW_URI });
   assert.equal(read.contents[0].mimeType, MCP_APP_MIME);
@@ -131,7 +134,8 @@ async function session(clientName, capabilities, account = fakeAccount()) {
     assert.equal(s.resources.length, 0, `${name} without MCP Apps lists no ui:// resource`);
     assert.deepEqual(
       [...s.tools.keys()],
-      withView.filter((t) => t !== NETWORKS_TOOL && t !== NETWORK_LINK_TOOL),
+      // The composer view (check-composer-view.mjs) goes with it.
+      withView.filter((t) => ![NETWORKS_TOOL, NETWORK_LINK_TOOL, "open_composer", "create_composer_session"].includes(t)),
       `${name} keeps exactly the tools it had`
     );
     await s.close();
