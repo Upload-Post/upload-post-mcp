@@ -724,4 +724,31 @@ function applyNetworkExtrasOnExistingTools(widen: Widen, tools: Record<string, R
       s.profile = z.string().optional().describe("Same as `user` (older name, still accepted).");
     });
   }
+
+  // Facebook resolves the Page from the post id ('{pageId}_{postId}'); a comment
+  // id carries no Page, so without postId the profile's default Page is used.
+  const FACEBOOK_POST_ID =
+    "Facebook: the post id `{pageId}_{postId}` the comment belongs to (the one get_post_comments was called with); pass it so Upload-Post acts with the right Page.";
+  widen(
+    "delete_comment",
+    (s) => {
+      s.postId = z
+        .string()
+        .optional()
+        .describe(`Post the comment belongs to. LinkedIn (required): the post urn. ${FACEBOOK_POST_ID} Sent as \`post_id\`.`);
+    },
+    "Facebook: also pass `postId` (the `{pageId}_{postId}` post id from get_post_comments), so the comment is deleted with the Page that owns the post."
+  );
+  widen(
+    "hide_comment",
+    (s) => {
+      s.postId = z
+        .string()
+        .optional()
+        .describe(
+          `Post the comment belongs to (TikTok: the video id; YouTube: the videoId; required on both). ${FACEBOOK_POST_ID} Sent as \`post_id\`.`
+        );
+    },
+    "Facebook: also pass `postId` (the `{pageId}_{postId}` post id from get_post_comments), so the comment is hidden with the Page that owns the post."
+  );
 }

@@ -5,7 +5,9 @@
  *     (a 17-digit Instagram id sent as a JSON number is rounded above 2^53);
  *   - a string id reaches the API intact, a safe-integer number (a Telegram
  *     chat id) becomes its string, and a number past 2^53 is refused before
- *     the API instead of going out rounded.
+ *     the API instead of going out rounded;
+ *   - delete_comment and hide_comment describe postId for Facebook and send it
+ *     as `post_id`, which is how the API finds the Page.
  * The HTTP layer is replaced by an in-memory fake. Run after `npm run build`.
  */
 import assert from "node:assert/strict";
@@ -84,6 +86,19 @@ r = await s.call("send_dm", { user: "brand", platform: "telegram", recipient_id:
 assert.ok(!r.isError, JSON.stringify(r.content));
 assert.equal(s.calls.at(-1).data.reply_to, "7");
 
+// Facebook comment moderation: postId is documented and sent as post_id.
+for (const tool of ["delete_comment", "hide_comment"]) {
+  const t = s.tools.get(tool);
+  assert.match(t.inputSchema.properties.postId.description, /Facebook: the post id `\{pageId\}_\{postId\}`/, `${tool}: postId on Facebook`);
+  assert.match(t.description, /Facebook: also pass `postId`/, `${tool}: description`);
+  s.calls.length = 0;
+  r = await s.call(tool, { user: "brand", platform: "facebook", commentId: "111_222", postId: "999_111", confirmed: true });
+  assert.ok(!r.isError, JSON.stringify(r.content));
+  assert.equal(s.calls.length, 1, `${tool}: one API call`);
+  assert.equal(s.calls[0].data.post_id, "999_111", `${tool}: post_id reaches the API`);
+  assert.equal(s.calls[0].data.comment_id, "111_222");
+}
+assert.equal(s.calls.at(-1).url, "/uploadposts/comments/action");
 await s.close();
 
 console.log("check-platform-ids: ok");
