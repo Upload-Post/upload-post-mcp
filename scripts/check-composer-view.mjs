@@ -171,6 +171,8 @@ async function session(clientName, capabilities, { api = fakeApi(), actAsUser, s
     "upload-post:published",
     "upload-post:error",
     "upload-post:prefill",
+    "upload-post:theme",
+    '&theme=" + theme',
     "upload-post:open-link",
     "allowedComposerLink(d.url, APP_ORIGIN)",
     "pending_approval",
@@ -351,6 +353,7 @@ async function studioCapture() {
   );
   assert.ok(item.text.includes('id="upComposer"') && item.text.includes("openai:set_globals"), "the widget frames the composer");
   assert.ok(item.text.includes('id="publishButton"'), "the Studio form stays as the fallback");
+  assert.ok(item.text.includes('hash += "&theme=" + openai.theme'), "the composer follows ChatGPT's theme");
   for (const sc of item.text.matchAll(/<script>([\s\S]*?)<\/script>/g)) new Function(sc[1]);
   assert.deepEqual(on.call.structuredContent, STUDIO_FIXTURE.call.structuredContent, "same structuredContent");
   assert.deepEqual(on.call.content, STUDIO_FIXTURE.call.content, "same text for the model");

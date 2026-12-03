@@ -1492,6 +1492,7 @@ export function studioEmbedHtml(origin: string): string {
           pendingPrefill = null;
           if (enc && enc.length <= MAX_HASH_PREFILL) hash += "&prefill=" + enc;
           else if (enc) pendingPrefill = m.prefill;
+          if (openai.theme === "dark" || openai.theme === "light") hash += "&theme=" + openai.theme;
           frame = document.createElement("iframe");
           frame.title = "Upload-Post composer";
           // Loads out of sight; the form stays until the composer is ready.

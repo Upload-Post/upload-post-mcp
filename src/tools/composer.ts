@@ -560,7 +560,11 @@ export function composerViewHtml(origin: string): string {
   function applyContext(ctx) {
     Object.keys(ctx).forEach(function (k) { hostContext[k] = ctx[k]; });
     renderFullscreen();
-    if (ctx.theme === "dark" || ctx.theme === "light") document.documentElement.setAttribute("data-theme", ctx.theme);
+    if (ctx.theme === "dark" || ctx.theme === "light") {
+      document.documentElement.setAttribute("data-theme", ctx.theme);
+      // The composer follows the chat's theme, also when it changes while open.
+      if (frame && frame.contentWindow) frame.contentWindow.postMessage({ type: "upload-post:theme", theme: ctx.theme }, APP_ORIGIN);
+    }
     var vars = ctx.styles && ctx.styles.variables;
     if (vars) Object.keys(vars).forEach(function (k) { if (vars[k]) document.documentElement.style.setProperty(k, vars[k]); });
   }
@@ -622,11 +626,17 @@ export function composerViewHtml(origin: string): string {
     for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
     return btoa(bin).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
   }
+  // The chat's theme (MCP Apps hostContext.theme), for the composer to match it.
+  function hostTheme() {
+    return hostContext.theme === "dark" || hostContext.theme === "light" ? hostContext.theme : "";
+  }
   function buildUrl(code, maxPrefill) {
     var hash = "code=" + encodeURIComponent(code);
     var enc = prefill && Object.keys(prefill).length ? b64url(JSON.stringify(prefill)) : "";
     var inHash = !!enc && enc.length <= maxPrefill;
     if (inHash) hash += "&prefill=" + enc;
+    var theme = hostTheme();
+    if (theme) hash += "&theme=" + theme;
     return { url: APP_ORIGIN + COMPOSE_PATH + "#" + hash, prefillLeft: enc && !inHash };
   }
 
