@@ -211,6 +211,25 @@ const TELEGRAM_PAID_BROADCAST: Shape = {
     ),
 };
 
+/**
+ * Facebook Reels over 90 s (API, 2026-12-04): Meta's Reels take 3-90 s. A longer
+ * Reel is no longer trimmed: it goes out whole as a Page video unless
+ * facebook_long_reel=trim. The SDK sends the field from 2.30.2.
+ */
+const FACEBOOK_LONG_REEL: Shape = {
+  facebookLongReel: z
+    .enum(["video", "trim"])
+    .optional()
+    .describe(
+      "Facebook Reel longer than 90 s (Meta's Reels limit): 'video' (the API default) publishes it whole as a regular Page video, with a warning in the Facebook result (facebookCollaborators and facebookIsAiGenerated are then ignored); 'trim' cuts it to 90 s and keeps it a Reel."
+    ),
+};
+
+const FACEBOOK_LONG_REEL_NOTE =
+  "Facebook Reels longer than 90 s are not trimmed: they are published whole as a regular Page video (facebook_media_type VIDEO) and the Facebook result says so in `warnings` and `changes`.";
+const FACEBOOK_LONG_REEL_TRIM_NOTE =
+  " Pass platformOptions.facebookLongReel 'trim' to cut the video to 90 s and keep it a Reel instead.";
+
 function whenSdkSends(shape: Shape): Shape {
   const known = sdkOptionKeys();
   return Object.fromEntries(Object.entries(shape).filter(([key]) => known.has(key)));
@@ -278,6 +297,16 @@ export function applySecondWaveParameters(server: McpServer): void {
   if (Object.keys(documentTargeting).length) {
     widen("upload_document", (s) => Object.assign(s, documentTargeting));
   }
+  // Facebook Reels over 90 s: the behavior always, the option when the SDK sends it.
+  const longReel = whenSdkSends(FACEBOOK_LONG_REEL);
+  const hasLongReel = Object.keys(longReel).length > 0;
+  widen(
+    "upload_video",
+    (s) => {
+      if (hasLongReel) widenObjectField(s, "platformOptions", longReel);
+    },
+    FACEBOOK_LONG_REEL_NOTE + (hasLongReel ? FACEBOOK_LONG_REEL_TRIM_NOTE : "")
+  );
   const paidBroadcast = whenSdkSends(TELEGRAM_PAID_BROADCAST);
   if (Object.keys(paidBroadcast).length) {
     for (const name of ["upload_video", "upload_photos", "upload_text"]) {

@@ -419,6 +419,19 @@ await s.close();
     assert.equal("telegramAllowPaidBroadcast" in opts, sdkKeys.has("telegramAllowPaidBroadcast"), `${name} telegramAllowPaidBroadcast follows the SDK`);
   }
   assert.equal("clientApproval" in s.tools.get("generate_jwt").inputSchema.properties, sdkKeys.has("clientApproval"), "generate_jwt clientApproval follows the SDK");
+  // Facebook Reels over 90 s: the behavior is always described; the option
+  // (and the hint to use it) only when the SDK sends it (2.30.2+).
+  const video = s.tools.get("upload_video");
+  assert.match(video.description, /Facebook Reels longer than 90 s are not trimmed/);
+  const longReel = sdkKeys.has("facebookLongReel");
+  assert.equal("facebookLongReel" in video.inputSchema.properties.platformOptions.properties, longReel, "upload_video facebookLongReel follows the SDK");
+  assert.equal(/facebookLongReel 'trim'/.test(video.description), longReel, "the trim hint follows the SDK");
+  if (longReel) {
+    assert.deepEqual(video.inputSchema.properties.platformOptions.properties.facebookLongReel.enum, ["video", "trim"]);
+  }
+  for (const name of ["upload_photos", "upload_text"]) {
+    assert.ok(!("facebookLongReel" in s.tools.get(name).inputSchema.properties.platformOptions.properties), `${name} has no facebookLongReel`);
+  }
   await s.close();
 }
 
