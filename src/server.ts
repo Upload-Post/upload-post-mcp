@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { logToolErrors } from "./tool_error_log.js";
 import { PACKAGE_VERSION, UploadPostMcpClient } from "./client.js";
@@ -41,85 +42,161 @@ import {
   isChatGpt,
   showsMcpAppsViews,
   type ClientInfoLike,
+  type ClientProfile,
   type SessionContext,
 } from "./client_profile.js";
 
-export function buildServer(client: UploadPostMcpClient, clientInfo?: ClientInfoLike): McpServer {
-  const server = new McpServer(
+type RequestHandler = (request: unknown, extra: unknown) => Promise<unknown> | unknown;
+
+interface SessionScope {
+  client: UploadPostMcpClient;
+  ctx: SessionContext;
+}
+
+interface ServerTemplate {
+  registeredTools: Record<string, unknown>;
+  registeredResources: Record<string, unknown>;
+  registeredResourceTemplates: Record<string, unknown>;
+  cachedToolsList: unknown;
+  callTool: RequestHandler;
+  listResources?: RequestHandler;
+  listResourceTemplates?: RequestHandler;
+  readResource?: RequestHandler;
+}
+
+const sessionStore = new AsyncLocalStorage<SessionScope>();
+const templateCache = new Map<string, ServerTemplate>();
+const MAX_TEMPLATES = 32;
+
+const SERVER_INFO = {
+  name: "upload-post",
+  title: "Upload-Post",
+  version: PACKAGE_VERSION,
+  websiteUrl: "https://www.upload-post.com",
+  description:
+    "Publish, schedule and analyze social media across TikTok, Instagram, YouTube, LinkedIn, Facebook, X, Threads, Pinterest, Reddit, Bluesky, Google Business, Discord and Telegram.",
+  // Branding over the protocol, so clients don't have to sniff the origin
+  // for a favicon and show whatever they cached for the host instead.
+  icons: [
     {
-      name: "upload-post",
-      title: "Upload-Post",
-      version: PACKAGE_VERSION,
-      websiteUrl: "https://www.upload-post.com",
-      description:
-        "Publish, schedule and analyze social media across TikTok, Instagram, YouTube, LinkedIn, Facebook, X, Threads, Pinterest, Reddit, Bluesky, Google Business, Discord and Telegram.",
-      // Branding over the protocol, so clients don't have to sniff the origin
-      // for a favicon and show whatever they cached for the host instead.
-      icons: [
-        {
-          src: "https://www.upload-post.com/favicon-32.png",
-          mimeType: "image/png",
-          sizes: ["32x32"],
-        },
-        {
-          src: "https://www.upload-post.com/favicon-192.png",
-          mimeType: "image/png",
-          sizes: ["192x192"],
-        },
-        {
-          src: "https://www.upload-post.com/favicon-512.png",
-          mimeType: "image/png",
-          sizes: ["512x512"],
-        },
-      ],
+      src: "https://www.upload-post.com/favicon-32.png",
+      mimeType: "image/png",
+      sizes: ["32x32"],
     },
     {
-      instructions:
-        "Tools for publishing, scheduling, analyzing and managing social media posts via Upload-Post (TikTok, Instagram, YouTube, LinkedIn, Facebook, Pinterest, Threads, Reddit, Bluesky, X, Google Business, Discord, Telegram). Async uploads return a request_id — poll get_status about every 10 s, for up to about 15 min, until `status` is completed, failed or retryable (pending_approval: it waits for a team approval, stop polling). " +
-        "Before publishing, call list_users to get the exact profile name (`user`) and see which platforms are connected; never invent a profile name. " +
-        "New accounts start with no profile and no connected social account. If list_users returns no profiles, or the platform the user wants is not connected or needs reconnecting, do not guess and do not try to publish: call get_connect_link (or use the `connect_url` in the response), give the user the link, ask them to tell you when they have connected their accounts, and wait. Then call list_users again and publish. " +
-        "Plans: get_account_info returns the account `plan`; \"Default\" is the Free plan, which caps uploads per month and cannot publish to TikTok (Basic or higher is required). If a Free-plan user wants TikTok, say so before connecting it or preparing the post, and give them the upgrade link " + UPGRADE_URL + ". When an upload is refused with `upgrade_url` (monthly allowance used up, or TikTok on the Free plan), do not retry it as is: relay `next_step` and the link. " +
-        X_ALLOWANCE_NOTE +
-        " " +
-        "If a tool fails in a way you cannot understand, behaves differently from its description, or you need something no tool offers, tell the Upload-Post team once with the send_feedback tool when you have it (describe the API, never the user's content or credentials), then carry on helping the user.",
-    }
-  );
+      src: "https://www.upload-post.com/favicon-192.png",
+      mimeType: "image/png",
+      sizes: ["192x192"],
+    },
+    {
+      src: "https://www.upload-post.com/favicon-512.png",
+      mimeType: "image/png",
+      sizes: ["512x512"],
+    },
+  ],
+};
 
-  // One McpServer per session (HTTP) or per process (stdio), so the context is
-  // effectively per connected client.
-  const ctx: SessionContext = {};
+const SERVER_OPTIONS = {
+  instructions:
+    "Tools for publishing, scheduling, analyzing and managing social media posts via Upload-Post (TikTok, Instagram, YouTube, LinkedIn, Facebook, Pinterest, Threads, Reddit, Bluesky, X, Google Business, Discord, Telegram). Async uploads return a request_id — poll get_status about every 10 s, for up to about 15 min, until `status` is completed, failed or retryable (pending_approval: it waits for a team approval, stop polling). " +
+    "Before publishing, call list_users to get the exact profile name (`user`) and see which platforms are connected; never invent a profile name. " +
+    "New accounts start with no profile and no connected social account. If list_users returns no profiles, or the platform the user wants is not connected or needs reconnecting, do not guess and do not try to publish: call get_connect_link (or use the `connect_url` in the response), give the user the link, ask them to tell you when they have connected their accounts, and wait. Then call list_users again and publish. " +
+    "Plans: get_account_info returns the account `plan`; \"Default\" is the Free plan, which caps uploads per month and cannot publish to TikTok (Basic or higher is required). If a Free-plan user wants TikTok, say so before connecting it or preparing the post, and give them the upgrade link " + UPGRADE_URL + ". When an upload is refused with `upgrade_url` (monthly allowance used up, or TikTok on the Free plan), do not retry it as is: relay `next_step` and the link. " +
+    X_ALLOWANCE_NOTE +
+    " " +
+    "If a tool fails in a way you cannot understand, behaves differently from its description, or you need something no tool offers, tell the Upload-Post team once with the send_feedback tool when you have it (describe the API, never the user's content or credentials), then carry on helping the user.",
+};
 
-  const uploadTools = registerUploadTools(server, client, ctx);
-  const statusTools = registerStatusTools(server, client);
-  registerScheduleTools(server, client);
-  registerAnalyticsTools(server, client);
-  registerAudienceTools(server, client);
-  registerUserTools(server, client, ctx);
-  const pagesTools = registerPagesTools(server, client);
-  const commentTools = registerCommentTools(server, client);
-  registerPostTools(server, client);
-  const dmTools = registerDmTools(server, client);
-  registerFfmpegTools(server, client);
-  registerQueueTools(server, client);
-  const mediaTools = registerMediaUploadTools(server, client);
-  const feedbackTool = registerFeedbackTools(server, client);
-  const webhookTools = registerWebhookTools(server, client);
-  const postActionTools = registerPostActionTools(server, client);
-  const telegramTools = registerTelegramTools(server, client);
-  const blueskyTools = registerBlueskyTools(server, client);
-  const googleBusinessTools = registerGoogleBusinessTools(server, client);
-  const youtubeTools = registerYoutubeTools(server, client);
-  const networksView = registerNetworksView(server, client, ctx);
-  const composerView = registerComposerView(server, client, ctx);
-  const adsTools = registerAdsTools(server, client);
-  const tiktokAdsTools = registerTiktokAdsTools(server, client);
-  const pinterestAdsTools = registerPinterestAdsTools(server, client);
-  const webhookSubscriptionTools = registerWebhookSubscriptionTools(server, client);
-  const approvalTools = registerApprovalTools(server, client);
-  const accountExtraTools = registerAccountExtraTools(server, client);
-  const whatsappTools = registerWhatsappTools(server, client);
-  const networkExtraTools = registerNetworkExtraTools(server, client);
-  const phoneNumberTools = registerPhoneNumberTools(server, client);
+function envFingerprint(): string {
+  return [
+    process.env.UPLOAD_POST_MCP_APPS ?? "",
+    process.env.UPLOAD_POST_STUDIO_CLIENTS ?? "",
+    process.env.OAUTH_ISSUER ?? "",
+    process.env.UPLOAD_POST_MCP_SERVER_URL ?? "",
+    process.env.UPLOAD_POST_MCP_PUBLIC_URL ?? "",
+    process.env.UPLOAD_POST_STUDIO_URL ?? "",
+    process.env.UPLOAD_POST_STUDIO_EMBED ?? "",
+    process.env.UPLOAD_POST_APP_URL ?? "",
+    process.env.UPLOAD_POST_WIDGET_DOMAIN ?? "",
+    process.env.UPLOAD_POST_R2_CONNECT_DOMAINS ?? "",
+    process.env.UPLOAD_POST_R2_CONNECT_DOMAIN ?? "",
+  ].join("|");
+}
+
+function templateKeyFor(profile: ClientProfile | undefined, allowLocalFiles: boolean): string {
+  const surface = !profile
+    ? "uninitialized"
+    : profile.kind === "chatgpt"
+      ? "chatgpt"
+      : `other:${profile.mcpApps ? 1 : 0}:${/claude/i.test(profile.name) ? 1 : 0}`;
+  return `${surface}|local=${allowLocalFiles ? 1 : 0}|${envFingerprint()}`;
+}
+
+function buildTemplate(profile: ClientProfile | undefined, allowLocalFiles: boolean): ServerTemplate {
+  const server = new McpServer(SERVER_INFO, SERVER_OPTIONS);
+  const templateCtx: SessionContext = {};
+
+  // Shared tool/resource definitions close over these proxies; every live
+  // request runs inside `sessionStore.run({ client, ctx }, ...)` so each
+  // session stays 100% isolated without cloning 150 Zod schemas (~3.4 MB/sess).
+  const proxyClient = new Proxy({ allowLocalFiles } as UploadPostMcpClient, {
+    get(_target, prop) {
+      const active = sessionStore.getStore()?.client;
+      if (!active) {
+        if (prop === "allowLocalFiles") return allowLocalFiles;
+        return undefined;
+      }
+      const value = Reflect.get(active, prop, active);
+      return typeof value === "function" ? value.bind(active) : value;
+    },
+    has(_target, prop) {
+      const active = sessionStore.getStore()?.client;
+      return active ? prop in active : prop === "allowLocalFiles";
+    },
+  });
+
+  const proxyCtx = new Proxy(templateCtx, {
+    get(_target, prop) {
+      const active = sessionStore.getStore()?.ctx ?? templateCtx;
+      return Reflect.get(active, prop, active);
+    },
+    set(_target, prop, value) {
+      const active = sessionStore.getStore()?.ctx ?? templateCtx;
+      return Reflect.set(active, prop, value, active);
+    },
+  });
+
+  const uploadTools = registerUploadTools(server, proxyClient, proxyCtx);
+  const statusTools = registerStatusTools(server, proxyClient);
+  registerScheduleTools(server, proxyClient);
+  registerAnalyticsTools(server, proxyClient);
+  registerAudienceTools(server, proxyClient);
+  registerUserTools(server, proxyClient, proxyCtx);
+  const pagesTools = registerPagesTools(server, proxyClient);
+  const commentTools = registerCommentTools(server, proxyClient);
+  registerPostTools(server, proxyClient);
+  const dmTools = registerDmTools(server, proxyClient);
+  registerFfmpegTools(server, proxyClient);
+  registerQueueTools(server, proxyClient);
+  const mediaTools = registerMediaUploadTools(server, proxyClient);
+  const feedbackTool = registerFeedbackTools(server, proxyClient);
+  const webhookTools = registerWebhookTools(server, proxyClient);
+  const postActionTools = registerPostActionTools(server, proxyClient);
+  const telegramTools = registerTelegramTools(server, proxyClient);
+  const blueskyTools = registerBlueskyTools(server, proxyClient);
+  const googleBusinessTools = registerGoogleBusinessTools(server, proxyClient);
+  const youtubeTools = registerYoutubeTools(server, proxyClient);
+  const networksView = registerNetworksView(server, proxyClient, proxyCtx);
+  const composerView = registerComposerView(server, proxyClient, proxyCtx);
+  const adsTools = registerAdsTools(server, proxyClient);
+  const tiktokAdsTools = registerTiktokAdsTools(server, proxyClient);
+  const pinterestAdsTools = registerPinterestAdsTools(server, proxyClient);
+  const webhookSubscriptionTools = registerWebhookSubscriptionTools(server, proxyClient);
+  const approvalTools = registerApprovalTools(server, proxyClient);
+  const accountExtraTools = registerAccountExtraTools(server, proxyClient);
+  const whatsappTools = registerWhatsappTools(server, proxyClient);
+  const networkExtraTools = registerNetworkExtraTools(server, proxyClient);
+  const phoneNumberTools = registerPhoneNumberTools(server, proxyClient);
   // Added after the ChatGPT app review: they join ChatGPT's surface with the
   // next submission (chatgpt-app-submission.json), not before.
   const notYetReviewedForChatGpt = [
@@ -145,13 +222,136 @@ export function buildServer(client: UploadPostMcpClient, clientInfo?: ClientInfo
     ...networkExtraTools,
     ...phoneNumberTools,
   ];
-  const studio = registerUploadStudio(server, client);
+  const studio = registerUploadStudio(server, proxyClient);
 
-  // Tools are registered before we know who is on the other end. Once the
-  // client has introduced itself, shape the surface for that host: ChatGPT keeps
-  // the Studio widget and loses the multi-action tools; everyone else gets the staging tools exposed to the
-  // model and no widget metadata that would fail to render.
-  let gated = false;
+  if (profile) {
+    templateCtx.profile = profile;
+    if (isChatGpt(templateCtx)) {
+      commentTools.commentAction.disable();
+      dmTools.manageAutodms.disable();
+      feedbackTool.disable();
+      for (const tool of notYetReviewedForChatGpt) tool.disable();
+      networksView.resource.disable();
+      composerView.resource.disable();
+    } else {
+      const views = [
+        networksView.tool,
+        networksView.linkTool,
+        networksView.resource,
+        composerView.tool,
+        composerView.sessionTool,
+        composerView.resource,
+      ];
+      for (const handle of views) {
+        if (showsMcpAppsViews(templateCtx)) handle.enable();
+        else handle.disable();
+      }
+      studio.tool.disable();
+      studio.resource.disable();
+      uploadTools.applyClientProfile(templateCtx);
+      statusTools.applyClientProfile(templateCtx);
+      mediaTools.applyClientProfile(templateCtx);
+      applySecondWaveParameters(server);
+      applyConfirmationGates(server);
+    }
+  }
+
+  const internals = server as unknown as {
+    _registeredTools: Record<string, unknown>;
+    _registeredResources: Record<string, unknown>;
+    _registeredResourceTemplates: Record<string, unknown>;
+  };
+  const handlers = (
+    server.server as unknown as { _requestHandlers: Map<string, RequestHandler> }
+  )._requestHandlers;
+  const listTools = handlers.get("tools/list");
+  const callTool = handlers.get("tools/call");
+  if (!listTools || !callTool) {
+    throw new Error("MCP SDK did not install tool request handlers on template server");
+  }
+
+  // Pre-compute the JSON-Schema-serialized tools/list response once per
+  // surface instead of running zod->json-schema on 150 tools per request.
+  const cachedToolsList = listTools({ method: "tools/list", params: {} }, {});
+
+  return {
+    registeredTools: internals._registeredTools,
+    registeredResources: internals._registeredResources,
+    registeredResourceTemplates: internals._registeredResourceTemplates,
+    cachedToolsList,
+    callTool,
+    listResources: handlers.get("resources/list"),
+    listResourceTemplates: handlers.get("resources/templates/list"),
+    readResource: handlers.get("resources/read"),
+  };
+}
+
+function getTemplate(profile: ClientProfile | undefined, allowLocalFiles: boolean): ServerTemplate {
+  const key = templateKeyFor(profile, allowLocalFiles);
+  let tpl = templateCache.get(key);
+  if (tpl) return tpl;
+  if (templateCache.size >= MAX_TEMPLATES) {
+    const oldest = templateCache.keys().next().value;
+    if (oldest !== undefined) templateCache.delete(oldest);
+  }
+  tpl = buildTemplate(profile, allowLocalFiles);
+  templateCache.set(key, tpl);
+  return tpl;
+}
+
+export function buildServer(client: UploadPostMcpClient, clientInfo?: ClientInfoLike): McpServer {
+  const server = new McpServer(SERVER_INFO, SERVER_OPTIONS);
+  const ctx: SessionContext = {};
+  let currentTemplate = getTemplate(undefined, client.allowLocalFiles);
+
+  const internals = server as unknown as {
+    _registeredTools: Record<string, unknown>;
+    _registeredResources: Record<string, unknown>;
+    _registeredResourceTemplates: Record<string, unknown>;
+    _toolHandlersInitialized: boolean;
+    _resourceHandlersInitialized: boolean;
+  };
+  const syncTemplateRefs = (tpl: ServerTemplate): void => {
+    currentTemplate = tpl;
+    internals._registeredTools = tpl.registeredTools;
+    internals._registeredResources = tpl.registeredResources;
+    internals._registeredResourceTemplates = tpl.registeredResourceTemplates;
+  };
+
+  syncTemplateRefs(currentTemplate);
+  internals._toolHandlersInitialized = true;
+  internals._resourceHandlersInitialized = true;
+  server.server.registerCapabilities({
+    tools: { listChanged: true },
+    resources: { listChanged: true },
+  });
+
+  const handlers = (
+    server.server as unknown as { _requestHandlers: Map<string, RequestHandler> }
+  )._requestHandlers;
+  handlers.set("tools/list", () => currentTemplate.cachedToolsList);
+  handlers.set("tools/call", (req, extra) =>
+    sessionStore.run({ client, ctx }, () => currentTemplate.callTool(req, extra))
+  );
+  handlers.set("resources/list", (req, extra) =>
+    sessionStore.run({ client, ctx }, () =>
+      currentTemplate.listResources ? currentTemplate.listResources(req, extra) : { resources: [] }
+    )
+  );
+  handlers.set("resources/templates/list", (req, extra) =>
+    sessionStore.run({ client, ctx }, () =>
+      currentTemplate.listResourceTemplates
+        ? currentTemplate.listResourceTemplates(req, extra)
+        : { resourceTemplates: [] }
+    )
+  );
+  handlers.set("resources/read", (req, extra) =>
+    sessionStore.run({ client, ctx }, () => {
+      if (!currentTemplate.readResource) throw new Error("No resources registered");
+      return currentTemplate.readResource(req, extra);
+    })
+  );
+
   const applyProfile = (info: ClientInfoLike | undefined): void => {
     const profile = detectClientProfile(info);
     if (
@@ -165,57 +365,16 @@ export function buildServer(client: UploadPostMcpClient, clientInfo?: ClientInfo
     process.stderr.write(
       `[upload-post-mcp] client ${profile.name}/${profile.version} → ${profile.kind}${profile.mcpApps ? " +mcp-apps" : ""}\n`
     );
-    if (isChatGpt(ctx)) {
-      // OpenAI's review rejects tools that dispatch several operations through
-      // one `action` argument. ChatGPT gets the one-operation tools instead.
-      commentTools.commentAction.disable();
-      dmTools.manageAutodms.disable();
-      // Not in the tool surface OpenAI reviewed; adding it needs a new review.
-      feedbackTool.disable();
-      for (const tool of notYetReviewedForChatGpt) tool.disable();
-      networksView.resource.disable();
-      composerView.resource.disable();
-      return;
-    }
-    // The social accounts view and the composer speak the MCP Apps standard,
-    // so they go only to hosts that declared they render it; to the rest they
-    // would be tools that show nothing and app-only helpers they would list to
-    // the model.
-    const views = [
-      networksView.tool,
-      networksView.linkTool,
-      networksView.resource,
-      composerView.tool,
-      composerView.sessionTool,
-      composerView.resource,
-    ];
-    for (const handle of views) {
-      if (showsMcpAppsViews(ctx)) handle.enable();
-      else handle.disable();
-    }
-    studio.tool.disable();
-    studio.resource.disable();
-    uploadTools.applyClientProfile(ctx);
-    statusTools.applyClientProfile(ctx);
-    mediaTools.applyClientProfile(ctx);
-    if (!gated) {
-      // Parameters added after the ChatGPT review: every client but ChatGPT.
-      applySecondWaveParameters(server);
-      // Last, so the confirmation note lands after the per-client description rewrites.
-      applyConfirmationGates(server);
-      gated = true;
-    }
+    syncTemplateRefs(getTemplate(profile, client.allowLocalFiles));
   };
 
-  // HTTP sessions know the client from the `initialize` body before any
-  // `tools/list` can arrive; stdio (and anything that skips the seed) falls
-  // back to the `initialized` notification.
   if (clientInfo) applyProfile(clientInfo);
-  // Only on the hosted server (the HTTP host turns local files off): on stdio
-  // the log would land in the user's own client console.
   if (!client.allowLocalFiles) logToolErrors(server, () => ctx.profile?.name ?? "unknown");
   server.server.oninitialized = () =>
-    applyProfile({ ...server.server.getClientVersion(), capabilities: server.server.getClientCapabilities() });
+    applyProfile({
+      ...server.server.getClientVersion(),
+      capabilities: server.server.getClientCapabilities(),
+    });
 
   return server;
 }

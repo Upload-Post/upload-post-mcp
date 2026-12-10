@@ -75,7 +75,7 @@ const SESSION_IDLE_TTL_MS = Number(
 const SESSION_SWEEP_INTERVAL_MS = 60 * 1000;
 const ENDED_SESSION_MS = 60 * 60 * 1000;
 const ENDED_SESSIONS_KEPT = 20000;
-const MAX_SESSIONS = Number(process.env.UPLOAD_POST_MCP_MAX_SESSIONS ?? 2000);
+const MAX_SESSIONS = Number(process.env.UPLOAD_POST_MCP_MAX_SESSIONS ?? 5000);
 // One credential cannot keep more than this many sessions in memory: past it,
 // its own longest-idle one leaves the cache, so no single key can fill it and
 // push other users' sessions out.
@@ -155,6 +155,39 @@ const FAVICON_REDIRECTS: Record<string, string> = {
  */
 export async function runHttp(opts: HttpOptions): Promise<void> {
   const sessions = new Map<string, Session>();
+  // Secondary O(1) index of session IDs per keyId (in LRU order via Set).
+  const sessionsByKey = new Map<string, Set<string>>();
+  const trackSession = (id: string, s: Session): void => {
+    sessions.delete(id);
+    sessions.set(id, s);
+    let bucket = sessionsByKey.get(s.keyId);
+    if (!bucket) {
+      bucket = new Set();
+      sessionsByKey.set(s.keyId, bucket);
+    }
+    bucket.delete(id);
+    bucket.add(id);
+  };
+  const untrackSession = (id: string, s: Session): void => {
+    if (sessions.get(id) === s) sessions.delete(id);
+    const bucket = sessionsByKey.get(s.keyId);
+    if (bucket) {
+      bucket.delete(id);
+      if (bucket.size === 0) sessionsByKey.delete(s.keyId);
+    }
+  };
+  const touchSession = (id: string, s: Session): void => {
+    s.lastSeenAt = Date.now();
+    trackSession(id, s);
+  };
+  const dropSession = (id: string): void => {
+    const s = sessions.get(id);
+    if (!s) return;
+    untrackSession(id, s);
+    void s.transport.close().catch(() => {
+      /* already closed or client gone — nothing to do */
+    });
+  };
   // Sessions being rebuilt, so two requests of one session do not build two.
   const rebuilding = new Map<string, Promise<Session | undefined>>();
   const sessionTokens = new SessionTokens(process.env.UPLOAD_POST_MCP_SESSION_SECRET);
@@ -466,7 +499,7 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
       process.stderr.write(
         `[upload-post-mcp] session-without-credential ${req.method ?? "?"} ua="${agent}"\n`
       );
-      session.lastSeenAt = Date.now();
+      if (sessionId) touchSession(sessionId, session);
     } else if (session && header !== undefined) {
       let current: Awaited<ReturnType<typeof resolveAuth>> | undefined;
       try {
@@ -485,7 +518,7 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
         return sendSessionNotFound(res);
       }
       if (current) session.authHash = credentialHash(header);
-      session.lastSeenAt = Date.now();
+      if (sessionId) touchSession(sessionId, session);
     }
 
     if (!session) {
@@ -552,27 +585,27 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
         const ready = sessions.get(sessionId);
         if (ready) {
           if (ready.keyId !== keyId) return sendSessionNotFound(res);
-          ready.lastSeenAt = Date.now();
+          touchSession(sessionId, ready);
           session = ready;
         }
       }
 
       if (!session) {
-        // Per-key cap: recycle this key's own longest-idle session.
-        evictOldest(sessions, (s) => s.keyId === keyId, MAX_SESSIONS_PER_KEY);
-
-        // Cap enforcement: evict the longest-idle session rather than refusing
-        // the new one — the evicted client can always re-initialize.
-        if (sessions.size >= MAX_SESSIONS) {
-          let oldestId: string | undefined;
-          let oldestSeen = Infinity;
-          for (const [id, s] of sessions) {
-            if (s.lastSeenAt < oldestSeen) {
-              oldestSeen = s.lastSeenAt;
-              oldestId = id;
-            }
+        // Per-key cap: recycle this key's own longest-idle session in O(1).
+        const keyBucket = sessionsByKey.get(keyId);
+        if (keyBucket) {
+          while (keyBucket.size >= MAX_SESSIONS_PER_KEY) {
+            const oldestForKey = keyBucket.values().next().value;
+            if (oldestForKey === undefined) break;
+            dropSession(oldestForKey);
           }
-          if (oldestId) closeSession(sessions, oldestId);
+        }
+
+        // Global cap: evict the longest-idle session in O(1) using Map LRU order.
+        while (sessions.size >= MAX_SESSIONS) {
+          const oldestId = sessions.keys().next().value;
+          if (oldestId === undefined) break;
+          dropSession(oldestId);
         }
 
         const client = new UploadPostMcpClient({
@@ -596,10 +629,11 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
                 : sessionTokens.issue(seedFromInitialize(body, req.headers["user-agent"]), keyId),
             onsessioninitialized: (id) => {
               const previous = sessions.get(id);
-              sessions.set(id, built);
               if (previous && previous !== built) {
+                untrackSession(id, previous);
                 void previous.transport.close().catch(() => undefined);
               }
+              trackSession(id, built);
             },
           })
         );
@@ -612,7 +646,7 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
         };
         transport.onclose = () => {
           const id = transport.sessionId;
-          if (id && sessions.get(id) === built) sessions.delete(id);
+          if (id) untrackSession(id, built);
         };
         if (seed && sessionId) {
           // Replay the client's own `initialize`, then serve this request.
@@ -626,7 +660,7 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
               process.stderr.write(
                 `[upload-post-mcp] session rebuild failed: ${(err as Error)?.message ?? err}\n`
               );
-              if (sessions.get(sessionId) === built) sessions.delete(sessionId);
+              untrackSession(sessionId, built);
               void transport.close().catch(() => undefined);
               return undefined;
             }
@@ -689,8 +723,11 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
     let swept = 0;
     for (const [id, s] of sessions) {
       if (s.lastSeenAt < cutoff) {
-        closeSession(sessions, id);
+        dropSession(id);
         swept++;
+      } else {
+        // Map is maintained in LRU order, so remaining entries are newer.
+        break;
       }
     }
     if (swept > 0) {
@@ -707,7 +744,7 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
   const shutdown = (signal: string) => {
     process.stderr.write(`[upload-post-mcp] ${signal} received, shutting down\n`);
     clearInterval(sweeper);
-    for (const id of [...sessions.keys()]) closeSession(sessions, id);
+    for (const id of [...sessions.keys()]) dropSession(id);
     httpServer.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 5000).unref();
   };
@@ -723,35 +760,6 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
       resolve();
     });
   });
-}
-
-/**
- * Close a session's transport and drop it from the map. `transport.onclose`
- * already deletes the map entry, but delete explicitly too in case close()
- * rejects before the callback fires.
- */
-function closeSession(sessions: Map<string, Session>, id: string): void {
-  const session = sessions.get(id);
-  if (!session) return;
-  sessions.delete(id);
-  void session.transport.close().catch(() => {
-    /* already closed or client gone — nothing to do */
-  });
-}
-
-/**
- * When `match` sessions number `cap` or more, close the longest-idle of them
- * until there is room for one more.
- */
-function evictOldest(
-  sessions: Map<string, Session>,
-  match: (s: Session) => boolean,
-  cap: number
-): void {
-  const owned = [...sessions].filter(([, s]) => match(s));
-  if (owned.length < cap) return;
-  owned.sort((a, b) => a[1].lastSeenAt - b[1].lastSeenAt);
-  for (const [id] of owned.slice(0, owned.length - cap + 1)) closeSession(sessions, id);
 }
 
 function sendBodyTooLarge(req: IncomingMessage, res: ServerResponse): void {
