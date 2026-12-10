@@ -151,7 +151,10 @@ export function registerUserTools(server: McpServer, client: UploadPostMcpClient
         connectTitle: z.string().optional(),
         connectDescription: z.string().optional(),
         language: z
-          .enum(["en", "es", "de", "fr", "pt", "pl", "tr"])
+          .enum([
+            "en", "es", "pt", "fr", "de", "it", "ja", "ko",
+            "hi", "vi", "id", "tr", "nl", "pl", "ar", "th",
+          ])
           .optional()
           .describe(
             "Force the connection page language for this profile. When omitted, the page auto-detects the visitor's browser language and falls back to English."
