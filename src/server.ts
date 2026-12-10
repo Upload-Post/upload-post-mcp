@@ -299,9 +299,24 @@ function getTemplate(profile: ClientProfile | undefined, allowLocalFiles: boolea
   return tpl;
 }
 
-export function buildServer(client: UploadPostMcpClient, clientInfo?: ClientInfoLike): McpServer {
+export interface ServerTelemetryHooks {
+  onToolCall?: (event: {
+    toolName: string;
+    isError: boolean;
+    profile?: ClientProfile;
+    userAgent?: string;
+  }) => void;
+  onProfileChange?: (profile: ClientProfile) => void;
+}
+
+export function buildServer(
+  client: UploadPostMcpClient,
+  clientInfo?: ClientInfoLike,
+  hooks?: ServerTelemetryHooks
+): McpServer {
   const server = new McpServer(SERVER_INFO, SERVER_OPTIONS);
   const ctx: SessionContext = {};
+  const initialUserAgent = typeof clientInfo?.userAgent === "string" ? clientInfo.userAgent : undefined;
   let currentTemplate = getTemplate(undefined, client.allowLocalFiles);
 
   const internals = server as unknown as {
@@ -330,8 +345,37 @@ export function buildServer(client: UploadPostMcpClient, clientInfo?: ClientInfo
     server.server as unknown as { _requestHandlers: Map<string, RequestHandler> }
   )._requestHandlers;
   handlers.set("tools/list", () => currentTemplate.cachedToolsList);
-  handlers.set("tools/call", (req, extra) =>
-    sessionStore.run({ client, ctx }, () => currentTemplate.callTool(req, extra))
+  handlers.set(
+    "tools/call",
+    hooks?.onToolCall
+      ? async (req, extra) => {
+          let isError = false;
+          try {
+            const result = await sessionStore.run({ client, ctx }, () =>
+              currentTemplate.callTool(req, extra)
+            );
+            isError = Boolean((result as { isError?: boolean } | null | undefined)?.isError);
+            return result;
+          } catch (err) {
+            isError = true;
+            throw err;
+          } finally {
+            try {
+              const toolName = String(
+                (req as { params?: { name?: unknown } } | null | undefined)?.params?.name ?? "unknown"
+              ).slice(0, 80);
+              hooks.onToolCall?.({
+                toolName,
+                isError,
+                profile: ctx.profile,
+                userAgent: initialUserAgent,
+              });
+            } catch {
+              // Telemetry must never interfere with MCP tool execution.
+            }
+          }
+        }
+      : (req, extra) => sessionStore.run({ client, ctx }, () => currentTemplate.callTool(req, extra))
   );
   handlers.set("resources/list", (req, extra) =>
     sessionStore.run({ client, ctx }, () =>
@@ -362,6 +406,11 @@ export function buildServer(client: UploadPostMcpClient, clientInfo?: ClientInfo
       return;
     }
     ctx.profile = profile;
+    try {
+      hooks?.onProfileChange?.(profile);
+    } catch {
+      // Telemetry hook must never interfere with profile detection.
+    }
     process.stderr.write(
       `[upload-post-mcp] client ${profile.name}/${profile.version} → ${profile.kind}${profile.mcpApps ? " +mcp-apps" : ""}\n`
     );

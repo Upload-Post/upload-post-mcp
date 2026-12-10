@@ -2,8 +2,16 @@ import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { ClientInfoLike } from "../client_profile.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { ServerTelemetryHooks } from "../server.js";
 import { JSONRPCMessageSchema } from "@modelcontextprotocol/sdk/types.js";
 import { UploadPostMcpClient } from "../client.js";
+import {
+  UsageTelemetry,
+  classifyClient,
+  normalizeAuthType,
+  type AuthType,
+  type ClientFamily,
+} from "../telemetry.js";
 
 import { loadOAuthConfig } from "../oauth/config.js";
 import {
@@ -40,7 +48,11 @@ export interface HttpOptions {
    * an `McpServer` with the tools registered. Injected so transport stays
    * unaware of which tools exist.
    */
-  buildServer: (client: UploadPostMcpClient, clientInfo?: ClientInfoLike) => McpServer;
+  buildServer: (
+    client: UploadPostMcpClient,
+    clientInfo?: ClientInfoLike,
+    hooks?: ServerTelemetryHooks
+  ) => McpServer;
 }
 
 interface Session {
@@ -55,6 +67,12 @@ interface Session {
    * is unreachable.
    */
   authHash: string;
+  /** Normalized client family for /health breakdown and usage telemetry. */
+  clientFamily: ClientFamily;
+  /** Raw client name (trimmed, no version) for usage telemetry. */
+  clientRaw: string;
+  /** OAuth vs direct API key. */
+  authType: AuthType;
 }
 
 function credentialHash(header: string): string {
@@ -213,6 +231,16 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
   const upstream = new UpstreamOAuthClient(oauthCfg);
   const introspectCache = new IntrospectCache(oauthCfg.introspectCacheTtlMs);
   const authDeps = { cfg: oauthCfg, upstream, cache: introspectCache };
+  const telemetry = new UsageTelemetry({
+    endpointUrl: oauthCfg.upstreamBaseUrl
+      ? `${oauthCfg.upstreamBaseUrl}/api/internal/mcp/usage`
+      : undefined,
+    internalSecret: oauthCfg.internalSecret || undefined,
+    flushIntervalMs: process.env.UPLOAD_POST_MCP_USAGE_FLUSH_MS
+      ? Number(process.env.UPLOAD_POST_MCP_USAGE_FLUSH_MS)
+      : undefined,
+  });
+  telemetry.start();
   const keyChecker = new ApiKeyChecker({
     baseUrl: opts.baseUrl || DEFAULT_BASE_URL,
     validTtlMs: KEY_CHECK_TTL_MS,
@@ -305,6 +333,10 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
 
     // ----- Liveness ------------------------------------------------------
     if (method === "GET" && (url === "/healthz" || url === "/health")) {
+      const clients: Record<string, number> = {};
+      for (const s of sessions.values()) {
+        clients[s.clientFamily] = (clients[s.clientFamily] ?? 0) + 1;
+      }
       res.statusCode = 200;
       res.setHeader("content-type", "application/json");
       res.end(
@@ -312,6 +344,8 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
           ok: true,
           oauth: oauthCfg.enabled,
           sessions: sessions.size,
+          uniqueKeys: sessionsByKey.size,
+          clients,
           rebuilt,
           durableSessions: sessionTokens.durable,
         })
@@ -613,13 +647,43 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
           baseUrl: opts.baseUrl,
           allowLocalFiles: ALLOW_LOCAL_FILES,
         });
-        const server = opts.buildServer(client, {
+        const initialClientInfo: ClientInfoLike = {
           ...(seed
             ? { ...seed.clientInfo, capabilities: seed.capabilities }
             : clientInfoFromInitialize(body)),
           // The surface a session had depends on the User-Agent it was opened
           // with, not on the one of the request that happens to rebuild it.
           userAgent: seed ? seed.userAgent : req.headers["user-agent"],
+        };
+        const initialClassified = classifyClient(initialClientInfo.name, initialClientInfo.userAgent);
+        const authType = normalizeAuthType(resolution.source);
+        const telemetryKeyId = keyId.slice(0, 32);
+        let sessionRef: Session | undefined;
+        const server = opts.buildServer(client, initialClientInfo, {
+          onProfileChange: (profile) => {
+            const updated = classifyClient(profile.name, initialClientInfo.userAgent);
+            if (sessionRef) {
+              sessionRef.clientFamily = updated.family;
+              sessionRef.clientRaw = updated.raw;
+            }
+          },
+          onToolCall: ({ toolName, isError, profile, userAgent }) => {
+            const live =
+              profile?.name && profile.name !== "unknown"
+                ? classifyClient(profile.name, userAgent)
+                : {
+                    family: sessionRef?.clientFamily ?? initialClassified.family,
+                    raw: sessionRef?.clientRaw ?? initialClassified.raw,
+                  };
+            telemetry.recordToolCall({
+              keyId: telemetryKeyId,
+              clientFamily: live.family,
+              clientRaw: live.raw,
+              authType,
+              toolName,
+              isError,
+            });
+          },
         });
         const transport = stripSchemaDialect(
           new StreamableHTTPServerTransport({
@@ -634,6 +698,14 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
                 void previous.transport.close().catch(() => undefined);
               }
               trackSession(id, built);
+              if (!seed) {
+                telemetry.recordSession({
+                  keyId: telemetryKeyId,
+                  clientFamily: built.clientFamily,
+                  clientRaw: built.clientRaw,
+                  authType,
+                });
+              }
             },
           })
         );
@@ -643,7 +715,11 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
           lastSeenAt: Date.now(),
           keyId,
           authHash,
+          clientFamily: initialClassified.family,
+          clientRaw: initialClassified.raw,
+          authType,
         };
+        sessionRef = built;
         transport.onclose = () => {
           const id = transport.sessionId;
           if (id) untrackSession(id, built);
@@ -741,11 +817,16 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
   // Node runs as PID 1 in the container, where the kernel does not apply
   // default signal dispositions — without an explicit handler `docker stop`
   // hangs for its full grace period and ends in SIGKILL.
+  let shuttingDown = false;
   const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     process.stderr.write(`[upload-post-mcp] ${signal} received, shutting down\n`);
     clearInterval(sweeper);
     for (const id of [...sessions.keys()]) dropSession(id);
-    httpServer.close(() => process.exit(0));
+    const flushDone = telemetry.stop(3000);
+    const closeDone = new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    void Promise.allSettled([flushDone, closeDone]).then(() => process.exit(0));
     setTimeout(() => process.exit(0), 5000).unref();
   };
   process.on("SIGTERM", () => shutdown("SIGTERM"));
