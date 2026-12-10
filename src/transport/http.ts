@@ -75,11 +75,11 @@ const SESSION_IDLE_TTL_MS = Number(
 const SESSION_SWEEP_INTERVAL_MS = 60 * 1000;
 const ENDED_SESSION_MS = 60 * 60 * 1000;
 const ENDED_SESSIONS_KEPT = 20000;
-const MAX_SESSIONS = Number(process.env.UPLOAD_POST_MCP_MAX_SESSIONS ?? 5000);
+const MAX_SESSIONS = Number(process.env.UPLOAD_POST_MCP_MAX_SESSIONS ?? 50000);
 // One credential cannot keep more than this many sessions in memory: past it,
 // its own longest-idle one leaves the cache, so no single key can fill it and
 // push other users' sessions out.
-const MAX_SESSIONS_PER_KEY = Number(process.env.UPLOAD_POST_MCP_MAX_SESSIONS_PER_KEY ?? 200);
+const MAX_SESSIONS_PER_KEY = Number(process.env.UPLOAD_POST_MCP_MAX_SESSIONS_PER_KEY ?? 1000);
 // Largest JSON-RPC request accepted on /mcp. Media belongs in a URL; inline
 // bytes over this size are refused with a 413 instead of being buffered.
 const MAX_BODY_BYTES = Math.floor(Number(process.env.UPLOAD_POST_MCP_MAX_BODY_MB ?? 10) * 1024 * 1024);
