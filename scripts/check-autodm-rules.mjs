@@ -97,16 +97,22 @@ const fbRule = {
   reply_message: "Here is the guide",
   reply_mode: "both",
   public_reply_message: "Sent you a DM!",
+  page_id: "1234567890",
 };
 s.calls.length = 0;
 r = await s.call("create_autodm_rule", fbRule);
 assert.equal(r.structuredContent.result.status, "confirmation_required");
-assert.match(r.structuredContent.result.action, /account-wide Facebook rule.*private Messenger message.*Sent you a DM!/);
+assert.match(r.structuredContent.result.action, /account-wide Facebook rule.*Page 1234567890.*private Messenger message.*Sent you a DM!/);
 assert.equal(s.calls.length, 0);
 r = await s.call("create_autodm_rule", { ...fbRule, confirmed: true });
 assert.ok(!r.isError, JSON.stringify(r.content));
 assert.deepEqual(s.calls[0].data, fbRule);
 assert.deepEqual(create.inputSchema.properties.reply_mode.enum, ["private_reply", "public_reply", "both"]);
+assert.ok(create.inputSchema.properties.page_id, "create_autodm_rule takes page_id for connections with several Pages");
+s.calls.length = 0;
+r = await s.call("create_autodm_rule", { ...fbRule, page_id: "PatriciaPage", confirmed: true });
+assert.ok(r.isError, "a non-numeric page_id is refused before any call");
+assert.equal(s.calls.length, 0);
 assert.match(create.description, /Facebook/);
 
 // The API takes whole hours only: 1.5 is refused before any call.

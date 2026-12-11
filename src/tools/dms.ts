@@ -595,7 +595,7 @@ function registerAutodmRuleTools(server: McpServer, client: UploadPostMcpClient)
         "`triggers`: 'comment' (default), 'story_reply', 'story_mention', 'dm_keyword' (needs `trigger_keywords`, otherwise every DM would be answered). `trigger_keywords` limit comment, story-reply and DM triggers to messages containing them (case and accents ignored); a story mention has no text, so keywords do not apply to it. " +
         "Limits: up to 10 rules per Instagram account; up to 150 DMs per account every 15 minutes and the plan's daily DM allowance (what does not fit is queued and sent later, within Instagram's reply windows; `dm_quota` in the list says how much of the allowance is left); one DM per comment; each person gets at most one DM per rule every `per_user_cooldown_hours` (default 24; story and DM triggers never less than 24). Replies inside a thread, the account's own comments and live-video comments are not answered. A post with its own active start_autodm monitor is handled by that monitor, not by the rule. " +
         "Works only through Instagram webhooks (no polling): creating a rule subscribes the account to them, and if Instagram refuses, no rule is created and the call returns 502 `webhook_subscription_failed` (the user must reconnect Instagram). Other errors: 409 `duplicate_rule`, `rule_limit_reached` or `rule_creation_in_progress`; 503 `account_rules_disabled`. " +
-        "Facebook (`platform` 'facebook'): the rule watches every post of the profile's Facebook Page and answers each new top-level comment (only the 'comment' trigger) by `reply_mode`: 'private_reply' (default; ONE private Messenger message from the Page per comment, within 7 days, never to the Page's own comments), 'public_reply' (a reply under the comment) or 'both' (the private message, then `public_reply_message` in public, skipped if Facebook refuses the private one). Up to 2000 characters (640 with `buttons`, which only ride on the private message). 403 `messenger_reconnect_required` means the Facebook connection lacks the Messenger permissions: the user must reconnect Facebook. Up to 10 rules per Page.",
+        "Facebook (`platform` 'facebook'): the rule watches every post of the profile's Facebook Page and answers each new top-level comment (only the 'comment' trigger) by `reply_mode`: 'private_reply' (default; ONE private Messenger message from the Page per comment, within 7 days, never to the Page's own comments), 'public_reply' (a reply under the comment) or 'both' (the private message, then `public_reply_message` in public, skipped if Facebook refuses the private one). Up to 2000 characters (640 with `buttons`, which only ride on the private message). If the Facebook connection manages several Pages, pass `page_id` (from get_facebook_pages); otherwise the call fails with `messenger_page_unresolved`. 403 `messenger_reconnect_required` means the Facebook connection lacks the Messenger permissions: the user must reconnect Facebook. Up to 10 rules per Page.",
       inputSchema: {
         profile_username: z.string().describe("Upload-Post profile name that owns the connected Instagram account or Facebook Page."),
         platform: z
@@ -615,6 +615,11 @@ function registerAutodmRuleTools(server: McpServer, client: UploadPostMcpClient)
           .string()
           .optional()
           .describe("Facebook with reply_mode 'both': the public reply posted under the comment (e.g. 'Sent you the link by DM!')."),
+        page_id: z
+          .string()
+          .regex(/^\d+$/)
+          .optional()
+          .describe("Facebook only: numeric id of the Page the rule watches (from get_facebook_pages). Needed when the profile's Facebook connection manages several Pages and none is pinned to the profile."),
         triggers: z
           .array(z.enum(["comment", "story_reply", "story_mention", "dm_keyword"]))
           .min(1)

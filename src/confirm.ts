@@ -175,7 +175,7 @@ const autodmRule = (a: Args): string => {
           ? `one private Messenger message and the public reply "${str(a.public_reply_message)}"`
           : "one private Messenger message from the Page";
     return (
-      `Creates an account-wide Facebook rule on profile "${str(a.profile_username)}" that answers each new comment with ${answer}, ${keywords}, ` +
+      `Creates an account-wide Facebook rule on profile "${str(a.profile_username)}"${a.page_id ? ` (Page ${str(a.page_id)})` : ""} that answers each new comment with ${answer}, ${keywords}, ` +
       `on every post of the Page, present and future, with no end date and nobody reviewing each message.`
     );
   }
