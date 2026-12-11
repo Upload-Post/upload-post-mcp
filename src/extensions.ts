@@ -235,10 +235,20 @@ function whenSdkSends(shape: Shape): Shape {
   return Object.fromEntries(Object.entries(shape).filter(([key]) => known.has(key)));
 }
 
-// ChatGPT keeps the help OpenAI reviewed (which still names Messenger); every
-// other client gets the networks that work today. Messenger is off until Meta
-// approves it (FACEBOOK_MESSAGING_ALLOWLIST in the API); see branch messenger-launch.
-const DM_PLATFORM_HELP = "'instagram', 'whatsapp', 'bluesky' or 'telegram'. Required by the Upload-Post API.";
+// ChatGPT keeps the help OpenAI reviewed; every other client gets the networks
+// that work today, Messenger included since Meta approved it (2026-12-11).
+const DM_PLATFORM_HELP =
+  "'instagram', 'whatsapp', 'facebook' (Messenger), 'bluesky' or 'telegram'. Required by the Upload-Post API.";
+
+const MESSENGER_RECONNECT_HELP =
+  "A Facebook account connected before Messenger was available answers 403 messenger_reconnect_required with a `reconnect_url`: give that link to the user so they reconnect Facebook once (it grants the Messenger permissions), then try again.";
+
+/** Append to a field's description, keeping its type. */
+function describeMore(shape: Shape, key: string, extra: string): void {
+  const field = shape[key];
+  if (!field) return;
+  shape[key] = field.describe(`${field.description ?? ""} ${extra}`.trim());
+}
 
 export function applySecondWaveParameters(server: McpServer): void {
   const tools = registered(server);
@@ -579,6 +589,34 @@ export function applySecondWaveParameters(server: McpServer): void {
     "WhatsApp (`platform: \"whatsapp\"`, available to every account): the profile's own WhatsApp Business number, connected from the connection page (get_connect_link with platforms ['whatsapp']); WhatsApp is a messaging channel only, posts are never published to it. `recipient_id` is the phone number in international format. Free text, media, buttons, lists, location and contacts only reach someone within 24 h of their last message to the number (the customer-service window); outside it send an approved `template` (other sends fail with meta_error_code 131047). Meta bills template conversations to the customer's own WhatsApp Business account. Other errors: 401 whatsapp_reauth_required (reconnect WhatsApp), meta_error_code 131026 (the number is not on WhatsApp or cannot receive it). Incoming messages (with a `media_id` for files) show up in list_dm_conversations and in the dm_received webhook."
   );
 
+  // Messenger DMs (`platform: "facebook"`): the Facebook Page connected to the profile.
+  widen(
+    "send_dm",
+    (s) => {
+      const platforms = ((s.platform as z.ZodEnum<[string, ...string[]]>).options ?? []).filter((p) => p !== "facebook");
+      retype(s, "platform", z.enum([...platforms, "facebook"] as unknown as [string, ...string[]]).describe("DM platform: 'instagram', 'bluesky', 'telegram', 'whatsapp' or 'facebook' (Messenger)."));
+      describeMore(s, "recipient_id", "Messenger (required): the person's PSID (sender.id of a dm_received event, or the participant id in list_dm_conversations).");
+      describeMore(s, "message", "Messenger: up to 2000 characters, up to 640 with buttons; optional with attachments or a sender_action.");
+      describeMore(s, "buttons", "Messenger: up to 3 buttons { title, url } or { title, payload } (a postback), with `message` as the text.");
+      describeMore(s, "attachments", "Messenger: files [{ type: image|video|audio|file, url (public https) or attachment_id (from POST /api/uploadposts/dms/media, up to 25 MB) }].");
+      describeMore(s, "reply_to", "Messenger: the id of the message being replied to, shown quoted.");
+      describeMore(s, "sender_action", "Messenger: typing_on, typing_off or mark_seen.");
+      s.quick_replies = z
+        .array(z.union([z.string(), z.record(z.unknown())]))
+        .min(1)
+        .max(13)
+        .optional()
+        .describe("Messenger only: up to 13 quick replies shown under the message, as strings or { title, payload }; the person's tap arrives as their reply.");
+      s.page_id = z
+        .string()
+        .optional()
+        .describe("Messenger only: send from this connected Facebook Page instead of the profile's (when the account manages several).");
+    },
+    "Facebook Messenger (`platform: \"facebook\"`, available to every account): sent from the Facebook Page connected to the profile (or `page_id`). `recipient_id` is the person's PSID; they must have written to the Page first. Text up to 2000 characters, attachments, up to 3 buttons, up to 13 quick_replies, reply_to, and sender_action typing_on / typing_off / mark_seen. Messages only reach someone within 24 h of their last message to the Page; outside that window the call fails with 400 dm_window_blocked until they write again. " +
+      MESSENGER_RECONNECT_HELP +
+      " 401 messenger_reauth_required: the Page has to be reconnected. Incoming messages show up in list_dm_conversations (`platform: \"facebook\"`) and in the dm_received webhook."
+  );
+
   widen("list_dm_conversations", (s) => {
     s.kind = z.literal("direct").optional().describe("Bluesky only: only direct (1:1) conversations.");
     s.view = z
@@ -590,12 +628,16 @@ export function applySecondWaveParameters(server: McpServer): void {
       .optional()
       .describe("Bluesky only: add `unread_counts` {accepted, request} to the answer.");
     s.platform = z.string().optional().describe(DM_PLATFORM_HELP);
+    s.page_id = z
+      .string()
+      .optional()
+      .describe("Messenger only: read this connected Facebook Page instead of the profile's (when the account manages several).");
     s.business_connection_id = z
       .string()
       .optional()
       .describe("Telegram only: the chats of this connected Telegram Business account instead of the bot's.");
     s.include_profile_photos = z.boolean().optional().describe("Telegram only: add each participant's profile photo.");
-  }, "WhatsApp (available to every account) lists the conversations of the profile's WhatsApp Business number, stored as they arrive, with `participant_id` = the person's phone number (what send_dm takes as recipient_id); files people send come with a `media_id`. Telegram (`platform: \"telegram\"`): the private chats of the profile's own bot, with `participant_id` = the person's numeric chat id (what send_dm takes as recipient_id). It needs the bot's updates on (manage_telegram_bot set_updates); otherwise 409 telegram_updates_not_enabled. Files people send come with a `media_id` (a Telegram file_id), which send_dm attachments can send again.");
+  }, "WhatsApp (available to every account) lists the conversations of the profile's WhatsApp Business number, stored as they arrive, with `participant_id` = the person's phone number (what send_dm takes as recipient_id); files people send come with a `media_id`. Telegram (`platform: \"telegram\"`): the private chats of the profile's own bot, with `participant_id` = the person's numeric chat id (what send_dm takes as recipient_id). It needs the bot's updates on (manage_telegram_bot set_updates); otherwise 409 telegram_updates_not_enabled. Files people send come with a `media_id` (a Telegram file_id), which send_dm attachments can send again. Messenger (`platform: \"facebook\"`): the conversations of the profile's Facebook Page (or `page_id`), with each person's name and picture; `participant_id` is their PSID, what send_dm takes as recipient_id. " + MESSENGER_RECONNECT_HELP);
 
   applyNetworkExtrasOnExistingTools(widen, tools);
   applyXAllowanceNotes(widen, tools);

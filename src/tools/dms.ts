@@ -90,7 +90,14 @@ export function registerDmTools(
       if (whatsappOnly.length) {
         throw new Error(`${whatsappOnly.join(", ")}: WhatsApp only in this tool.`);
       }
-      if (a.platform === "whatsapp") {
+      const messengerOnly = a.platform === "facebook" ? [] : MESSENGER_ONLY_DM_FIELDS.filter((k) => a[k] !== undefined);
+      if (messengerOnly.length) {
+        throw new Error(`${messengerOnly.join(", ")}: Messenger (platform 'facebook') only in this tool.`);
+      }
+      if (a.platform === "facebook") {
+        // Only offered outside ChatGPT (extensions.ts widens the platform list).
+        validateMessengerDm(a);
+      } else if (a.platform === "whatsapp") {
         // Only offered outside ChatGPT (extensions.ts widens the platform list).
         validateWhatsappDm(a);
       } else if (a.platform === "bluesky") {
@@ -288,6 +295,37 @@ const BLUESKY_ONLY_DM_FIELDS = ["conversation_id", "attachments", "reply_to", "s
 const TELEGRAM_ONLY_DM_FIELDS = ["business_connection_id", "parse_mode", "location", "contact", "checklist", "message_ids"];
 const WHATSAPP_ONLY_DM_FIELDS = ["template", "contacts", "list", "cta_url", "header", "footer", "typing", "flow", "carousel", "location_request", "call_button"];
 const WHATSAPP_SENDER_ACTIONS = ["mark_read", "typing_on"];
+const MESSENGER_ONLY_DM_FIELDS = ["quick_replies", "page_id"];
+const MESSENGER_SENDER_ACTIONS = ["typing_on", "typing_off", "mark_seen"];
+
+/** What the API would refuse on Messenger (platform 'facebook'), refused before the call with the reason. */
+function validateMessengerDm(a: Record<string, unknown>): void {
+  if (a.recipient_id === undefined) {
+    throw new Error("Messenger DMs need `recipient_id`: the person's PSID (sender.id of a dm_received event, or the participant id in list_dm_conversations).");
+  }
+  if (a.conversation_id !== undefined) {
+    throw new Error("`conversation_id` is Bluesky only: on Messenger the chat is `recipient_id` (the person's PSID).");
+  }
+  for (const key of ["message_id", "reaction"]) {
+    if (a[key] !== undefined) throw new Error(`\`${key}\` is not available on Messenger: sender_action takes typing_on, typing_off or mark_seen.`);
+  }
+  if (a.sender_action !== undefined && !MESSENGER_SENDER_ACTIONS.includes(String(a.sender_action))) {
+    throw new Error("sender_action on Messenger is typing_on, typing_off or mark_seen.");
+  }
+  const text = typeof a.message === "string" ? a.message : "";
+  if (a.buttons !== undefined && !text) {
+    throw new Error("Messenger buttons need `message`: the text shown above them (up to 640 characters).");
+  }
+  if (a.buttons !== undefined && text.length > 640) {
+    throw new Error("Messenger text with buttons is limited to 640 characters.");
+  }
+  if (text.length > 2000) {
+    throw new Error("Messenger text is limited to 2000 characters: split it into several messages.");
+  }
+  if (!text && a.attachments === undefined && a.sender_action === undefined) {
+    throw new Error("Messenger DMs need `message`, `attachments` or a `sender_action`.");
+  }
+}
 
 /** What the API would refuse on WhatsApp, refused before the call with the reason. */
 function validateWhatsappDm(a: Record<string, unknown>): void {

@@ -112,11 +112,21 @@ const SILENT_SENDER_ACTIONS = new Set(["mark_seen", "mark_read", "mute", "unmute
 const sendDm = (a: Args): string | undefined => {
   const platform = str(a.platform ?? "instagram");
   const network =
-    platform === "bluesky" ? "Bluesky" : platform === "telegram" ? "Telegram" : platform === "whatsapp" ? "WhatsApp" : "Instagram";
+    platform === "bluesky"
+      ? "Bluesky"
+      : platform === "telegram"
+        ? "Telegram"
+        : platform === "whatsapp"
+          ? "WhatsApp"
+          : platform === "facebook"
+            ? "Messenger"
+            : "Instagram";
   const to = a.recipient_id !== undefined ? `recipient ${str(a.recipient_id)}` : `conversation ${str(a.conversation_id)}`;
   const action = typeof a.sender_action === "string" ? a.sender_action : undefined;
   // WhatsApp read receipts and typing change nothing the person reads.
   if (platform === "whatsapp" && (action === "mark_read" || action === "typing_on")) return undefined;
+  // So do Messenger's typing indicator and read receipt.
+  if (platform === "facebook" && (action === "typing_on" || action === "typing_off" || action === "mark_seen")) return undefined;
   if (platform === "whatsapp" && !action && a.reaction !== undefined) {
     const r = (typeof a.reaction === "object" && a.reaction ? a.reaction : {}) as Args;
     const emoji = typeof a.reaction === "string" ? a.reaction : str(r.emoji ?? "");
