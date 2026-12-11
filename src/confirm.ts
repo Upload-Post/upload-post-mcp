@@ -166,6 +166,19 @@ const sendDm = (a: Args): string | undefined => {
 const autodmRule = (a: Args): string => {
   const triggers = a.triggers ? list(a.triggers) : "comment";
   const keywords = a.trigger_keywords ? `only when the text contains ${list(a.trigger_keywords)}` : "to EVERYONE who triggers it";
+  if (str(a.platform) === "facebook") {
+    const mode = str(a.reply_mode ?? "private_reply");
+    const answer =
+      mode === "public_reply"
+        ? "a PUBLIC reply under the comment"
+        : mode === "both"
+          ? `one private Messenger message and the public reply "${str(a.public_reply_message)}"`
+          : "one private Messenger message from the Page";
+    return (
+      `Creates an account-wide Facebook rule on profile "${str(a.profile_username)}" that answers each new comment with ${answer}, ${keywords}, ` +
+      `on every post of the Page, present and future, with no end date and nobody reviewing each message.`
+    );
+  }
   return (
     `Creates an account-wide Instagram rule on profile "${str(a.profile_username)}" that sends a private DM, ${keywords}, ` +
     `for these triggers: ${triggers}, on every post and story of the account, present and future, with no end date and nobody reviewing each message.`

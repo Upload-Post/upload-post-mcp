@@ -90,6 +90,25 @@ assert.equal(s.calls[0].method, "POST");
 assert.equal(s.calls[0].url, "/uploadposts/autodms/rules");
 assert.deepEqual(s.calls[0].data, rule, "the body carries the API's names and no `confirmed`");
 
+// Facebook Page rules: platform, reply_mode and the public text reach the API; the preview says Messenger.
+const fbRule = {
+  profile_username: "brand",
+  platform: "facebook",
+  reply_message: "Here is the guide",
+  reply_mode: "both",
+  public_reply_message: "Sent you a DM!",
+};
+s.calls.length = 0;
+r = await s.call("create_autodm_rule", fbRule);
+assert.equal(r.structuredContent.result.status, "confirmation_required");
+assert.match(r.structuredContent.result.action, /account-wide Facebook rule.*private Messenger message.*Sent you a DM!/);
+assert.equal(s.calls.length, 0);
+r = await s.call("create_autodm_rule", { ...fbRule, confirmed: true });
+assert.ok(!r.isError, JSON.stringify(r.content));
+assert.deepEqual(s.calls[0].data, fbRule);
+assert.deepEqual(create.inputSchema.properties.reply_mode.enum, ["private_reply", "public_reply", "both"]);
+assert.match(create.description, /Facebook/);
+
 // The API takes whole hours only: 1.5 is refused before any call.
 s.calls.length = 0;
 r = await s.call("create_autodm_rule", { ...rule, per_user_cooldown_hours: 1.5, confirmed: true });
