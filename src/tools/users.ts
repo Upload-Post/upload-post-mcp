@@ -151,10 +151,9 @@ export function registerUserTools(server: McpServer, client: UploadPostMcpClient
         connectTitle: z.string().optional(),
         connectDescription: z.string().optional(),
         language: z
-          .enum([
-            "en", "es", "pt", "fr", "de", "it", "ja", "ko",
-            "hi", "vi", "id", "tr", "nl", "pl", "ar", "th",
-          ])
+          // The 7 languages of the surface OpenAI reviewed; every other client gets
+          // the 16 the connect page ships (applySecondWaveParameters).
+          .enum(["en", "es", "de", "fr", "pt", "pl", "tr"])
           .optional()
           .describe(
             "Force the connection page language for this profile. When omitted, the page auto-detects the visitor's browser language and falls back to English."

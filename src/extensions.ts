@@ -349,6 +349,19 @@ export function applySecondWaveParameters(server: McpServer): void {
       ),
   });
   if (Object.keys(clientApproval).length) widen("generate_jwt", (s) => Object.assign(s, clientApproval));
+  // The connect page ships 16 languages; ChatGPT keeps the reviewed 7.
+  widen("generate_jwt", (s) =>
+    retype(
+      s,
+      "language",
+      z
+        .enum([
+          "en", "es", "pt", "fr", "de", "it", "ja", "ko",
+          "hi", "vi", "id", "tr", "nl", "pl", "ar", "th",
+        ])
+        .optional()
+    )
+  );
 
   widen(
     "update_queue_settings",
