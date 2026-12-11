@@ -92,7 +92,15 @@ const upload = (what: string): Gate => ({
 
 const autodmStart = (a: Args): string => {
   const platform = str(a.platform ?? "instagram");
-  const answer = platform === "instagram" ? "a private Instagram DM" : `a PUBLIC reply on ${platform}`;
+  const mode = str(a.reply_mode ?? "public_reply");
+  const answer =
+    platform === "instagram"
+      ? "a private Instagram DM"
+      : platform === "facebook" && mode === "private_reply"
+        ? "a private Messenger message from the Facebook Page"
+        : platform === "facebook" && mode === "both"
+          ? "a private Messenger message from the Facebook Page plus a PUBLIC reply"
+          : `a PUBLIC reply on ${platform}`;
   const keywords = a.trigger_keywords ? `comments containing ${list(a.trigger_keywords)}` : "EVERY comment";
   // Instagram and TikTok comments arrive by webhook and are answered within
   // seconds; the other networks are checked every `monitoring_interval` minutes.

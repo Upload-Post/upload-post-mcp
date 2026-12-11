@@ -363,6 +363,39 @@ export function applySecondWaveParameters(server: McpServer): void {
     )
   );
 
+  // Facebook AutoDM by private Messenger reply (Meta approved pages_messaging on 2026-12-11).
+  // ChatGPT keeps the reviewed start_autodm (public replies only on Facebook).
+  widen(
+    "start_autodm",
+    (s) => {
+      s.reply_mode = z
+        .enum(["public_reply", "private_reply", "both"])
+        .optional()
+        .describe(
+          "Facebook only. public_reply (default): a public reply under each matching comment. private_reply: ONE private Messenger message from the Page to the commenter (Meta's Private Replies: one per comment, within 7 days of it, never to the Page's own comments). both: the private message plus a public reply (`public_reply_message`)."
+        );
+      s.public_reply_message = z
+        .string()
+        .optional()
+        .describe("Facebook reply_mode both: text of the public reply (reply_message is the private Messenger one). Required with both.");
+      s.public_reply_messages = z
+        .array(z.string())
+        .max(5)
+        .optional()
+        .describe("Facebook reply_mode both: alternative public texts, rotated.");
+      retype(
+        s,
+        "buttons",
+        z
+          .array(z.object({ title: z.string(), url: z.string().url() }))
+          .max(3)
+          .optional()
+          .describe("Instagram, and Facebook private replies (reply_mode private_reply or both): up to 3 web_url buttons ({ title, url }) under each private message.")
+      );
+    },
+    "On facebook, `reply_mode` private_reply answers by private Messenger message instead (or both). A Facebook connection made before Messenger was available logs `messenger_reconnect_required` in get_autodm_logs (a private-only monitor stops): ask the user to reconnect Facebook on the profile."
+  );
+
   widen(
     "update_queue_settings",
     (s) => {
