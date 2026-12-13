@@ -179,6 +179,16 @@ const autodmRule = (a: Args): string => {
       `on every post of the Page, present and future, with no end date and nobody reviewing each message.`
     );
   }
+  const polled: Record<string, string> = { tiktok: "TikTok", youtube: "YouTube", threads: "Threads", bluesky: "Bluesky" };
+  const net = polled[str(a.platform)];
+  if (net) {
+    const texts = [a.reply_message, ...(Array.isArray(a.reply_messages) ? a.reply_messages : [])].map((t) => `"${str(t)}"`);
+    const every = a.monitoring_interval ? ` checked every ${str(a.monitoring_interval)} minutes` : "";
+    return (
+      `Creates an account-wide ${net} rule on profile "${str(a.profile_username)}" that answers each new comment with a PUBLIC reply (${texts.length > 1 ? `rotating ${texts.join(", ")}` : texts[0]}), ${keywords}, ` +
+      `on the account's recent posts${every}, with no end date and nobody reviewing each reply.`
+    );
+  }
   return (
     `Creates an account-wide Instagram rule on profile "${str(a.profile_username)}" that sends a private DM, ${keywords}, ` +
     `for these triggers: ${triggers}, on every post and story of the account, present and future, with no end date and nobody reviewing each message.`

@@ -580,37 +580,52 @@ function runAutodmRule(
 }
 
 /**
- * Account-wide Instagram AutoDM rules: one rule answers comments on every post
- * and reel of the account (present and future), story replies, story mentions
- * and DMs with a keyword. They never expire and run only on Instagram webhooks.
+ * Account-wide AutoDM rules: one rule answers comments on every post of the
+ * account (present and future). Instagram also covers story replies, story
+ * mentions and DM keywords; Instagram and Facebook run on Meta webhooks, while
+ * TikTok, YouTube, Threads and Bluesky rules poll the account and answer with a
+ * public reply. They never expire.
  */
 function registerAutodmRuleTools(server: McpServer, client: UploadPostMcpClient): RegisteredTool[] {
   const create = server.registerTool(
     "create_autodm_rule",
     {
-      title: "Create an account-wide Instagram or Facebook AutoDM rule",
+      title: "Create an account-wide AutoDM rule (Instagram, Facebook, TikTok, YouTube, Threads, Bluesky)",
       description:
         "Create a rule that AUTOMATICALLY sends private Instagram DMs as the user, with nobody reviewing each message, to everyone who triggers it on the whole Instagram account: comments on ANY post or reel (present and future), and optionally replies to the account's stories, mentions of the account in other people's stories, and DMs containing a keyword. " +
         "Unlike start_autodm (one post, stops after 15 days), a rule never expires: it runs until paused or deleted. Use it when the user wants 'every post', stories or DM keywords; use start_autodm for a single post. " +
         "`triggers`: 'comment' (default), 'story_reply', 'story_mention', 'dm_keyword' (needs `trigger_keywords`, otherwise every DM would be answered). `trigger_keywords` limit comment, story-reply and DM triggers to messages containing them (case and accents ignored); a story mention has no text, so keywords do not apply to it. " +
         "Limits: up to 10 rules per Instagram account; up to 150 DMs per account every 15 minutes and the plan's daily DM allowance (what does not fit is queued and sent later, within Instagram's reply windows; `dm_quota` in the list says how much of the allowance is left); one DM per comment; each person gets at most one DM per rule every `per_user_cooldown_hours` (default 24; story and DM triggers never less than 24). Replies inside a thread, the account's own comments and live-video comments are not answered. A post with its own active start_autodm monitor is handled by that monitor, not by the rule. " +
         "Works only through Instagram webhooks (no polling): creating a rule subscribes the account to them, and if Instagram refuses, no rule is created and the call returns 502 `webhook_subscription_failed` (the user must reconnect Instagram). Other errors: 409 `duplicate_rule`, `rule_limit_reached` or `rule_creation_in_progress`; 503 `account_rules_disabled`. " +
-        "Facebook (`platform` 'facebook'): the rule watches every post of the profile's Facebook Page and answers each new top-level comment (only the 'comment' trigger) by `reply_mode`: 'private_reply' (default; ONE private Messenger message from the Page per comment, within 7 days, never to the Page's own comments), 'public_reply' (a reply under the comment) or 'both' (the private message, then `public_reply_message` in public, skipped if Facebook refuses the private one). Up to 2000 characters (640 with `buttons`, which only ride on the private message). If the Facebook connection manages several Pages, pass `page_id` (from get_facebook_pages); otherwise the call fails with `messenger_page_unresolved`. 403 `messenger_reconnect_required` means the Facebook connection lacks the Messenger permissions: the user must reconnect Facebook. Up to 10 rules per Page.",
+        "Facebook (`platform` 'facebook'): the rule watches every post of the profile's Facebook Page and answers each new top-level comment (only the 'comment' trigger) by `reply_mode`: 'private_reply' (default; ONE private Messenger message from the Page per comment, within 7 days, never to the Page's own comments), 'public_reply' (a reply under the comment) or 'both' (the private message, then `public_reply_message` in public, skipped if Facebook refuses the private one). Up to 2000 characters (640 with `buttons`, which only ride on the private message). If the Facebook connection manages several Pages, pass `page_id` (from get_facebook_pages); otherwise the call fails with `messenger_page_unresolved`. 403 `messenger_reconnect_required` means the Facebook connection lacks the Messenger permissions: the user must reconnect Facebook. Up to 10 rules per Page. " +
+        "TikTok, YouTube, Threads and Bluesky (`platform` 'tiktok', 'youtube', 'threads', 'bluesky'): these networks have no comment webhooks, so the rule checks the account every `monitoring_interval` minutes (default and minimum 15; YouTube 30; up to 1440) and answers each new comment with a PUBLIC reply under it (only the 'comment' trigger and reply_mode 'public_reply'; no `buttons`). TikTok, Threads and Bluesky watch the account's own posts of the last 7 days (the newest 10; posts older than 48 h at most hourly); YouTube reads the newest comment threads of the whole channel. Only comments written after the rule was created (or resumed) and less than 7 days old are answered; the account's own comments are skipped; same per-person cooldown and daily allowance as Instagram. Reply length: TikTok 150, YouTube 1000, Threads 500, Bluesky 300 characters; `reply_messages` adds more texts (up to 5 in total with `reply_message`) that are rotated so the account does not post the same reply over and over. TikTok needs a TikTok Business connection with comment access and Threads needs permission to read replies: otherwise the call returns 400 `reconnect_required` or `threads_read_replies_required` and the user must reconnect that network. The rule's `polling` block in list_autodm_rules shows `last_poll_at`, `next_poll_at` and `last_error`. X and LinkedIn are not supported.",
       inputSchema: {
-        profile_username: z.string().describe("Upload-Post profile name that owns the connected Instagram account or Facebook Page."),
+        profile_username: z.string().describe("Upload-Post profile name that owns the connected account (Instagram, Facebook Page, TikTok, YouTube, Threads or Bluesky)."),
         platform: z
-          .enum(["instagram", "facebook"])
+          .enum(["instagram", "facebook", "tiktok", "youtube", "threads", "bluesky"])
           .optional()
-          .describe("Network of the rule. Default 'instagram'. 'facebook' watches every post of the profile's Facebook Page."),
+          .describe("Network of the rule. Default 'instagram'. 'facebook' watches every post of the profile's Facebook Page; 'tiktok', 'youtube', 'threads' and 'bluesky' answer new comments with a public reply."),
         reply_message: z
           .string()
           .min(1)
           .max(2000)
-          .describe("DM text sent to whoever triggers the rule. Instagram: up to 1000 characters, or 640 when `buttons` are set. Facebook: the private Messenger message (or the public reply with reply_mode 'public_reply'), up to 2000 characters, 640 with `buttons`."),
+          .describe("DM text sent to whoever triggers the rule. Instagram: up to 1000 characters, or 640 when `buttons` are set. Facebook: the private Messenger message (or the public reply with reply_mode 'public_reply'), up to 2000 characters, 640 with `buttons`. TikTok, YouTube, Threads, Bluesky: the public reply under the comment, up to 150 (TikTok), 1000 (YouTube), 500 (Threads) or 300 (Bluesky) characters."),
+        reply_messages: z
+          .array(z.string().min(1))
+          .max(5)
+          .optional()
+          .describe("TikTok, YouTube, Threads, Bluesky: extra public reply texts; each comment gets one of `reply_message` + `reply_messages` (up to 5 in total), rotated so the account does not repeat the same text."),
+        monitoring_interval: z
+          .number()
+          .int()
+          .min(1)
+          .max(1440)
+          .optional()
+          .describe("TikTok, YouTube, Threads, Bluesky: minutes between two checks of the account, up to 1440. Default and minimum 15 (YouTube 30); lower values are raised to the minimum."),
         reply_mode: z
           .enum(["private_reply", "public_reply", "both"])
           .optional()
-          .describe("Facebook only. 'private_reply' (default): one private Messenger message per comment; 'public_reply': a public reply under the comment; 'both': the private message plus `public_reply_message`."),
+          .describe("Facebook: 'private_reply' (default): one private Messenger message per comment; 'public_reply': a public reply under the comment; 'both': the private message plus `public_reply_message`. TikTok, YouTube, Threads, Bluesky: only 'public_reply' (their default)."),
         public_reply_message: z
           .string()
           .optional()
@@ -624,7 +639,7 @@ function registerAutodmRuleTools(server: McpServer, client: UploadPostMcpClient)
           .array(z.enum(["comment", "story_reply", "story_mention", "dm_keyword"]))
           .min(1)
           .optional()
-          .describe("What starts a DM. Default ['comment']. 'dm_keyword' requires trigger_keywords. Facebook rules accept only 'comment'."),
+          .describe("What starts a DM. Default ['comment']. 'dm_keyword' requires trigger_keywords. Facebook, TikTok, YouTube, Threads and Bluesky rules accept only 'comment'."),
         trigger_keywords: z
           .union([z.string(), z.array(z.string())])
           .optional()
@@ -633,7 +648,7 @@ function registerAutodmRuleTools(server: McpServer, client: UploadPostMcpClient)
           .array(z.object({ title: z.string(), url: z.string().url() }))
           .max(3)
           .optional()
-          .describe("Up to 3 web_url buttons ({ title, url }) added to each DM (Facebook: private messages only)."),
+          .describe("Up to 3 web_url buttons ({ title, url }) added to each DM (Facebook: private messages only; not on TikTok, YouTube, Threads or Bluesky)."),
         per_user_cooldown_hours: z
           .number()
           .int()
@@ -644,7 +659,7 @@ function registerAutodmRuleTools(server: McpServer, client: UploadPostMcpClient)
       },
       outputSchema: genericResultOutputSchema,
       annotations: {
-        title: "Create an account-wide Instagram or Facebook AutoDM rule",
+        title: "Create an account-wide AutoDM rule (Instagram, Facebook, TikTok, YouTube, Threads, Bluesky)",
         readOnlyHint: false,
         openWorldHint: true,
         destructiveHint: false,
@@ -659,7 +674,7 @@ function registerAutodmRuleTools(server: McpServer, client: UploadPostMcpClient)
     {
       title: "List account-wide AutoDM rules",
       description:
-        "List the account's Instagram and Facebook AutoDM rules (the account-wide ones from create_autodm_rule; per-post monitors are in list_autodms). Each rule carries `status` (active, paused, reconnect_required, disabled, or stopped with a `stop_reason` such as account_disconnected), its triggers and keywords, `stats` per trigger (replies sent, skipped by cooldown, failed), DMs still `pending` in the queue, and a `webhook` block: `subscribed`, `receiving_events`, `last_event_at`, `error` and a `hint`. If `receiving_events` is false or `error` is set, Instagram is not delivering events and the rule cannot answer: tell the user, usually to reconnect Instagram.",
+        "List the account's AutoDM rules (Instagram, Facebook, TikTok, YouTube, Threads, Bluesky) (the account-wide ones from create_autodm_rule; per-post monitors are in list_autodms). Each rule carries `status` (active, paused, reconnect_required, disabled, or stopped with a `stop_reason` such as account_disconnected), its triggers and keywords, `stats` per trigger (replies sent, skipped by cooldown, failed), DMs still `pending` in the queue, and a `webhook` block: `subscribed`, `receiving_events`, `last_event_at`, `error` and a `hint`. If `receiving_events` is false or `error` is set, Instagram is not delivering events and the rule cannot answer: tell the user, usually to reconnect Instagram. TikTok, YouTube, Threads and Bluesky rules carry a `polling` block instead (`mode` recent_posts or channel, `interval_minutes`, `lookback_days`, `max_posts`, `watched_posts`, `last_poll_at`, `next_poll_at`, `last_error`), plus `reply_messages` and `monitoring_interval`; `stop_reason` reconnect_required means the user must reconnect that network.",
       inputSchema: {
         profile_username: z.string().optional().describe("Only the rules of this Upload-Post profile."),
       },

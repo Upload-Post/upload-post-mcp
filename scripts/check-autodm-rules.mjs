@@ -115,6 +115,34 @@ assert.ok(r.isError, "a non-numeric page_id is refused before any call");
 assert.equal(s.calls.length, 0);
 assert.match(create.description, /Facebook/);
 
+// TikTok, YouTube, Threads and Bluesky rules: public replies, rotated texts and the check interval reach the API.
+assert.deepEqual(create.inputSchema.properties.platform.enum, ["instagram", "facebook", "tiktok", "youtube", "threads", "bluesky"]);
+assert.ok(create.inputSchema.properties.reply_messages, "create_autodm_rule takes reply_messages");
+assert.equal(create.inputSchema.properties.monitoring_interval.type, "integer");
+assert.match(create.description, /TikTok, YouTube, Threads and Bluesky/);
+assert.match(create.description, /threads_read_replies_required/);
+const ttRule = {
+  profile_username: "brand",
+  platform: "tiktok",
+  reply_message: "Link in bio!",
+  reply_messages: ["Check the bio", "Bio has it"],
+  reply_mode: "public_reply",
+  trigger_keywords: ["link"],
+  monitoring_interval: 30,
+};
+s.calls.length = 0;
+r = await s.call("create_autodm_rule", ttRule);
+assert.equal(r.structuredContent.result.status, "confirmation_required");
+assert.match(r.structuredContent.result.action, /account-wide TikTok rule.*PUBLIC reply.*Check the bio.*every 30 minutes/);
+assert.equal(s.calls.length, 0);
+r = await s.call("create_autodm_rule", { ...ttRule, confirmed: true });
+assert.ok(!r.isError, JSON.stringify(r.content));
+assert.deepEqual(s.calls[0].data, ttRule);
+s.calls.length = 0;
+r = await s.call("create_autodm_rule", { ...ttRule, platform: "x", confirmed: true });
+assert.ok(r.isError, "X is not a rule network");
+assert.equal(s.calls.length, 0);
+
 // The API takes whole hours only: 1.5 is refused before any call.
 s.calls.length = 0;
 r = await s.call("create_autodm_rule", { ...rule, per_user_cooldown_hours: 1.5, confirmed: true });
