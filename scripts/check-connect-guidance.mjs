@@ -402,7 +402,7 @@ const called = (account, method) => account.calls.filter((c) => c[0] === method)
   await other.close();
 }
 
-// --- open_upload_studio: photos mode -----------------------------------------
+// --- open_upload_studio: photos mode & default profile prefill ---------------
 {
   const s = await connect(fakeAccount(), "openai-mcp");
   const photos = await s.client.callTool({
@@ -413,18 +413,86 @@ const called = (account, method) => account.calls.filter((c) => c[0] === method)
   assert.equal(photos.structuredContent.mediaType, "photos");
   assert.equal(photos.structuredContent.instagramMediaType, "IMAGE", "REELS is video-only");
   assert.deepEqual(photos.structuredContent.platforms, ["instagram", "lemmy"]);
+  assert.equal(photos.structuredContent.user, "", "empty account leaves user empty");
   const video = await s.client.callTool({ name: "open_upload_studio", arguments: {} });
   assert.equal(video.structuredContent.mediaType, "video");
   assert.equal(video.structuredContent.instagramMediaType, "REELS");
   await s.close();
+
+  // Prefills "default" when present even with multiple profiles.
+  const withDefault = fakeAccount({
+    profiles: [
+      { username: "brand", social_accounts: { linkedin: { display_name: "B" } } },
+      { username: "default", social_accounts: { instagram: { display_name: "D" } } },
+    ],
+  });
+  const sDef = await connect(withDefault, "openai-mcp");
+  const defRes = await sDef.client.callTool({ name: "open_upload_studio", arguments: {} });
+  assert.equal(defRes.structuredContent.user, "default");
+  // Explicit user skips listUsers lookup.
+  const callsBefore = called(withDefault, "listUsers").length;
+  const expRes = await sDef.client.callTool({ name: "open_upload_studio", arguments: { user: "brand" } });
+  assert.equal(expRes.structuredContent.user, "brand");
+  assert.equal(called(withDefault, "listUsers").length, callsBefore, "explicit user does not look up profiles");
+  await sDef.close();
+
+  // Prefills the sole profile when there is exactly one.
+  const single = fakeAccount({
+    profiles: [{ username: "solo_creator", social_accounts: { tiktok: { display_name: "S" } } }],
+  });
+  const sSingle = await connect(single, "openai-mcp");
+  const singleRes = await sSingle.client.callTool({ name: "open_upload_studio", arguments: {} });
+  assert.equal(singleRes.structuredContent.user, "solo_creator");
+  await sSingle.close();
+
+  // Ambiguous multi-profile account without "default" leaves user empty.
+  const multi = fakeAccount({
+    profiles: [
+      { username: "alpha", social_accounts: {} },
+      { username: "beta", social_accounts: {} },
+    ],
+  });
+  const sMulti = await connect(multi, "openai-mcp");
+  const multiRes = await sMulti.client.callTool({ name: "open_upload_studio", arguments: {} });
+  assert.equal(multiRes.structuredContent.user, "");
+  await sMulti.close();
+
+  // Failing listUsers never breaks open_upload_studio.
+  const broken = fakeAccount();
+  broken.sdk.listUsers = async () => {
+    throw new Error("upstream 503");
+  };
+  const sBroken = await connect(broken, "openai-mcp");
+  const brokenRes = await sBroken.client.callTool({ name: "open_upload_studio", arguments: {} });
+  assert.equal(brokenRes.isError, undefined);
+  assert.equal(brokenRes.structuredContent.user, "");
+  await sBroken.close();
 }
 
-// --- Upload Studio: image / carousel staging ---------------------------------
+// --- upload_document: hosted attachment path points to Upload Studio ---------
+{
+  const account = fakeAccount();
+  const s = await connect(account, "openai-mcp");
+  const r = await s.call("upload_document", {
+    user: "marca",
+    title: "Deck",
+    documentPathOrUrl: "/mnt/data/deck.pdf",
+  });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /open_upload_studio/);
+  assert.match(r.text, /upload_document/);
+  assert.equal(called(account, "uploadDocument").length, 0);
+  await s.close();
+}
+
+// --- Upload Studio: image / carousel / video / PDF staging & globals sync ----
 {
   const s = await connect(fakeAccount(), "openai-mcp");
   const res = await s.client.readResource({ uri: "ui://upload-post/video-upload-studio.html" });
   const html = res.contents[0].text;
-  assert.match(html, /accept="video\/\*,image\/jpeg,image\/png,image\/webp,image\/gif" multiple/);
+  assert.match(html, /accept="video\/\*,image\/jpeg,image\/png,image\/webp,image\/gif,\.pdf,application\/pdf" multiple/);
+  assert.match(html, /placeholder="default"/);
+  assert.doesNotMatch(html, /automated-tests/, "no dev placeholder in Studio HTML");
   const script = html.slice(html.indexOf("<script>") + 8, html.lastIndexOf("</script>"));
   const block = script.slice(script.indexOf("var MAX_PHOTOS"), script.indexOf("// --- end media selection ---"));
 
@@ -462,6 +530,7 @@ const called = (account, method) => account.calls.filter((c) => c[0] === method)
     };
     // Retry pauses are recorded, not waited for.
     const win = {
+      openai,
       location: { origin: "https://widget.example" },
       setTimeout: (fn, ms) => {
         waits.push(ms);
@@ -470,9 +539,9 @@ const called = (account, method) => account.calls.filter((c) => c[0] === method)
     };
     const state = { kind: "video", items: [], stagedMediaUrls: [] };
     const api = new Function(
-      "openai", "state", "setStatus", "saveState", "fetch", "window",
+      "oa", "state", "setStatus", "saveState", "fetch", "window",
       `${block}; return { classifySelection, resolveMediaUrls, guessImageMime };`
-    )(openai, state, () => {}, () => {}, fetch, win);
+    )(() => win.openai || {}, state, () => {}, () => {}, fetch, win);
     return { api, state, calls, puts, waits };
   }
 
@@ -483,10 +552,20 @@ const called = (account, method) => account.calls.filter((c) => c[0] === method)
     api.classifySelection([{ name: "a.png", type: "" }, { name: "b.webp", type: "image/webp" }]),
     { kind: "photos" }
   );
+  assert.deepEqual(api.classifySelection([{ name: "doc.pdf", type: "application/pdf" }]), { kind: "document" });
+  assert.deepEqual(api.classifySelection([{ name: "DECK.PDF", type: "" }]), { kind: "document" });
+  assert.match(
+    api.classifySelection([{ name: "a.pdf", type: "application/pdf" }, { name: "b.pdf", type: "application/pdf" }]).error,
+    /one PDF/
+  );
+  assert.match(
+    api.classifySelection([{ name: "a.pdf", type: "application/pdf" }, { name: "b.jpg", type: "image/jpeg" }]).error,
+    /can't be mixed/
+  );
   assert.match(api.classifySelection([{ name: "a.mp4", type: "video/mp4" }, { name: "b.jpg", type: "image/jpeg" }]).error, /can't be mixed/);
   assert.match(api.classifySelection([{ name: "a.mp4", type: "video/mp4" }, { name: "b.mp4", type: "video/mp4" }]).error, /one video/);
   assert.match(api.classifySelection([{ name: "IMG.HEIC", type: "image/heic" }]).error, /HEIC/);
-  assert.match(api.classifySelection([{ name: "doc.pdf", type: "application/pdf" }]).error, /Only videos and images/);
+  assert.match(api.classifySelection([{ name: "archive.zip", type: "application/zip" }]).error, /Only videos, images.*PDF/);
   const eleven = Array.from({ length: 11 }, (_, i) => ({ name: `${i}.jpg`, type: "image/jpeg" }));
   assert.match(api.classifySelection(eleven).error, /up to 10 images/);
   assert.equal(api.guessImageMime("x.PNG", ""), "image/png");
@@ -518,14 +597,28 @@ const called = (account, method) => account.calls.filter((c) => c[0] === method)
   assert.deepEqual(again, urls);
   assert.equal(c.calls.length, 6, "no re-staging on retry");
 
-  // Video keeps its single-file flow.
+  // Video stages and preserves stagedMediaUrls (and reuses on retry within 5h).
   const v = studio();
   v.state.kind = "video";
   v.state.items = [{ file: { size: 5, type: "video/mp4" }, fileName: "clip.mp4", mimeType: "video/mp4" }];
   assert.deepEqual(await v.api.resolveMediaUrls(), ["https://r2.example/get/up_1"]);
   assert.equal(v.calls[0][1].mediaType, "video");
   assert.equal(v.calls[0][1].contentType, "video/mp4");
-  assert.deepEqual(v.state.stagedMediaUrls, []);
+  assert.deepEqual(v.state.stagedMediaUrls, ["https://r2.example/get/up_1"], "video URL preserved in widgetState");
+  assert.deepEqual(await v.api.resolveMediaUrls(), ["https://r2.example/get/up_1"]);
+  assert.equal(v.calls.length, 2, "video reuses staged URL on retry");
+
+  // PDF stages with mediaType "document" and preserves stagedMediaUrls.
+  const d = studio();
+  d.state.kind = "document";
+  d.state.items = [{ file: { size: 42, type: "application/pdf" }, fileName: "slides.pdf", mimeType: "application/pdf" }];
+  assert.deepEqual(await d.api.resolveMediaUrls(), ["https://r2.example/get/up_1"]);
+  assert.equal(d.calls[0][1].mediaType, "document");
+  assert.equal(d.calls[0][1].contentType, "application/pdf");
+  assert.equal(d.calls[0][1].filename, "slides.pdf");
+  assert.deepEqual(d.state.stagedMediaUrls, ["https://r2.example/get/up_1"]);
+  assert.deepEqual(await d.api.resolveMediaUrls(), ["https://r2.example/get/up_1"]);
+  assert.equal(d.calls.length, 2, "document reuses staged URL on retry");
 
   // A local file is read into memory before the PUT: some mobile pickers hand
   // over files the browser cannot stream into a request.
@@ -598,6 +691,291 @@ const called = (account, method) => account.calls.filter((c) => c[0] === method)
   // The failure reaches the widget state the model reads.
   assert.match(script, /lastError: state\.lastError \|\| undefined/);
   assert.doesNotMatch(script, /usually R2 CORS or widget CSP/);
+
+  // --- Full Studio DOM simulation: async openai:set_globals, dirty fields,
+  //     video handoff failure fallback, and PDF publish/handoff ---
+  function mountStudio({ fetchImpl } = {}) {
+    function makeEl(tag, id = "") {
+      const listeners = new Map();
+      const el = {
+        tagName: tag.toUpperCase(),
+        id,
+        className: "",
+        textContent: "",
+        value: "",
+        type: "",
+        checked: false,
+        disabled: false,
+        hidden: false,
+        src: "",
+        alt: "",
+        title: "",
+        style: {},
+        dataset: {},
+        children: [],
+        classList: {
+          _set: new Set(),
+          add(c) { this._set.add(c); },
+          remove(c) { this._set.delete(c); },
+        },
+        get options() {
+          return this.children;
+        },
+        set innerHTML(_v) {
+          this.children = [];
+        },
+        appendChild(child) {
+          this.children.push(child);
+          return child;
+        },
+        removeAttribute(name) {
+          delete this[name];
+        },
+        addEventListener(type, fn) {
+          if (!listeners.has(type)) listeners.set(type, []);
+          listeners.get(type).push(fn);
+        },
+        dispatch(type, event = {}) {
+          const ev = Object.assign({ target: this, preventDefault() {} }, event);
+          for (const fn of listeners.get(type) ?? []) fn(ev);
+        },
+        click() {
+          this.dispatch("click");
+        },
+        querySelectorAll(sel) {
+          const out = [];
+          const walk = (node) => {
+            for (const ch of node.children ?? []) {
+              if (sel === "input:checked" && ch.tagName === "INPUT" && ch.checked) out.push(ch);
+              if (sel === "input" && ch.tagName === "INPUT") out.push(ch);
+              walk(ch);
+            }
+          };
+          walk(this);
+          return out;
+        },
+      };
+      return el;
+    }
+
+    const ids = [
+      "studioTitle", "statusChip", "statusText", "fileInput", "pickButton",
+      "libraryButton", "dropTarget", "fileMeta", "preview", "thumbs", "profile",
+      "instagramFormatField", "instagramFormat", "platforms", "caption",
+      "firstComment", "handoffButton", "handoffHint", "publishButton", "result",
+      "connectButton",
+    ];
+    const byId = Object.fromEntries(ids.map((id) => [id, makeEl("div", id)]));
+    const winListeners = new Map();
+    const win = {
+      openai: undefined,
+      addEventListener(type, fn) {
+        if (!winListeners.has(type)) winListeners.set(type, []);
+        winListeners.get(type).push(fn);
+      },
+      dispatch(type, ev = {}) {
+        for (const fn of winListeners.get(type) ?? []) fn(ev);
+      },
+      requestAnimationFrame(fn) { fn(); },
+      setTimeout(fn) { fn(); },
+      open() {},
+    };
+    const doc = {
+      body: { scrollHeight: 500 },
+      getElementById(id) { return byId[id] ?? null; },
+      createElement(tag) { return makeEl(tag); },
+    };
+    const fakeURL = {
+      createObjectURL() { return "blob:fake-preview"; },
+      revokeObjectURL() {},
+    };
+    const fetchFn = fetchImpl ?? (async () => ({ ok: true, status: 200 }));
+    new Function("window", "document", "URL", "fetch", script)(win, doc, fakeURL, fetchFn);
+    return { win, byId };
+  }
+
+  const flush = () => new Promise((r) => setTimeout(r, 15));
+
+  // 1) ChatGPT iOS async openai:set_globals populates empty form and restores buttons,
+  //    while preserving fields the user manually edited.
+  {
+    const { win, byId } = mountStudio();
+    assert.equal(byId.publishButton.disabled, true, "disabled before window.openai exists");
+    assert.equal(byId.handoffButton.hidden, true, "hidden before sendFollowUpMessage exists");
+    assert.equal(byId.libraryButton.hidden, true, "hidden before selectFiles exists");
+
+    const widgetStates = [];
+    win.openai = {
+      toolInput: { platforms: ["tiktok"], title: "Hello iOS" },
+      toolOutput: {
+        mediaType: "video",
+        user: "default",
+        platforms: ["tiktok"],
+        title: "Hello iOS",
+        description: "Hello iOS",
+        firstComment: "Link in bio",
+        instagramMediaType: "STORIES",
+      },
+      callTool: async () => ({ structuredContent: { result: { success: true } } }),
+      sendFollowUpMessage: async () => {},
+      selectFiles: async () => [],
+      setWidgetState: (st) => widgetStates.push(st),
+      notifyIntrinsicHeight: () => {},
+    };
+    win.dispatch("openai:set_globals");
+
+    assert.equal(byId.profile.value, "default", "profile populated asynchronously");
+    assert.equal(byId.caption.value, "Hello iOS", "caption populated asynchronously");
+    assert.equal(byId.firstComment.value, "Link in bio", "firstComment populated asynchronously");
+    assert.equal(byId.instagramFormat.value, "STORIES", "instagramFormat populated asynchronously");
+    assert.deepEqual(
+      byId.platforms.querySelectorAll("input:checked").map((i) => i.value),
+      ["tiktok"],
+      "platforms populated asynchronously"
+    );
+    assert.equal(byId.publishButton.disabled, false, "publishButton re-enabled once callTool arrives");
+    assert.equal(byId.handoffButton.disabled, false, "handoffButton re-enabled once callTool arrives");
+    assert.equal(byId.handoffButton.hidden, false, "handoffButton shown once sendFollowUpMessage arrives");
+    assert.equal(byId.libraryButton.hidden, false, "libraryButton shown once selectFiles arrives");
+    assert.equal(byId.statusChip.textContent, "Ready");
+
+    // User manually edits profile, caption, and checks YouTube.
+    byId.profile.value = "my-brand";
+    byId.profile.dispatch("input");
+    byId.caption.value = "Edited by user";
+    byId.caption.dispatch("input");
+    const ytBox = byId.platforms.querySelectorAll("input").find((i) => i.value === "youtube");
+    ytBox.checked = true;
+    ytBox.dispatch("change");
+
+    // Another openai:set_globals arrives with different values -> edited fields stay untouched!
+    win.openai.toolOutput = {
+      ...win.openai.toolOutput,
+      user: "other-profile",
+      title: "Overwritten?",
+      platforms: ["instagram"],
+    };
+    win.openai.toolInput = { user: "other-profile", title: "Overwritten?", platforms: ["instagram"] };
+    win.dispatch("openai:set_globals");
+
+    assert.equal(byId.profile.value, "my-brand", "dirty profile preserved");
+    assert.equal(byId.caption.value, "Edited by user", "dirty caption preserved");
+    assert.deepEqual(
+      byId.platforms.querySelectorAll("input:checked").map((i) => i.value),
+      ["tiktok", "youtube"],
+      "dirty platforms preserved"
+    );
+  }
+
+  // 2) Video Send to ChatGPT failure displays staged URL in #result AND keeps it in widgetState.
+  {
+    const { win, byId } = mountStudio();
+    const states = [];
+    win.openai = {
+      toolOutput: { user: "default", platforms: ["tiktok"], title: "Clip" },
+      callTool: async (name, args) => {
+        if (name === "create_media_upload") {
+          return { structuredContent: { result: { success: true, upload_id: "up_vid", upload_url: "https://r2.example/put/vid", headers: { "Content-Type": args.contentType } } } };
+        }
+        if (name === "complete_media_upload") {
+          return { structuredContent: { result: { success: true, media_url: "https://r2.example/get/up_vid.mp4" } } };
+        }
+        throw new Error(`unexpected ${name}`);
+      },
+      sendFollowUpMessage: async () => {
+        throw new Error("iOS bridge timeout");
+      },
+      setWidgetState: (st) => states.push(st),
+      notifyIntrinsicHeight: () => {},
+    };
+    win.dispatch("openai:set_globals");
+
+    byId.fileInput.dispatch("change", {
+      target: { files: [localFile([1, 2, 3], { type: "video/mp4" })], value: "" },
+    });
+    byId.handoffButton.click();
+    await flush();
+
+    assert.equal(byId.result.style.display, "block");
+    assert.match(byId.result.textContent, /https:\/\/r2\.example\/get\/up_vid\.mp4/, "staged video URL displayed on handoff error");
+    assert.match(byId.result.textContent, /Copy and paste/, "copy-paste guidance shown");
+    const lastState = states[states.length - 1];
+    assert.deepEqual(lastState.uploadPostStudio.stagedMediaUrls, ["https://r2.example/get/up_vid.mp4"], "video URL kept in widgetState");
+  }
+
+  // 3) PDF publish via upload_document + fallback to handoff + direct handOff.
+  {
+    const { win, byId } = mountStudio();
+    const calls = [];
+    const followUps = [];
+    win.openai = {
+      toolOutput: { user: "default", platforms: ["instagram"], title: "Q4 Pitch Deck", firstComment: "Download link" },
+      callTool: async (name, args) => {
+        calls.push([name, args]);
+        if (name === "create_media_upload") {
+          return { structuredContent: { result: { success: true, upload_id: "up_pdf", upload_url: "https://r2.example/put/pdf", headers: { "Content-Type": args.contentType } } } };
+        }
+        if (name === "complete_media_upload") {
+          return { structuredContent: { result: { success: true, media_url: "https://r2.example/get/up_pdf.pdf" } } };
+        }
+        if (name === "upload_document") {
+          return { content: [{ type: "text", text: '{"success":true,"request_id":"req_pdf"}' }] };
+        }
+        throw new Error(`unexpected ${name}`);
+      },
+      sendFollowUpMessage: async (msg) => { followUps.push(msg); },
+      setWidgetState: () => {},
+      notifyIntrinsicHeight: () => {},
+    };
+    win.dispatch("openai:set_globals");
+
+    const pdfFile = Object.assign(localFile([37, 80, 68, 70], { type: "application/pdf" }), { name: "pitch.pdf" });
+    byId.fileInput.dispatch("change", { target: { files: [pdfFile], value: "" } });
+
+    assert.equal(byId.studioTitle.textContent, "Document upload studio");
+    assert.equal(byId.publishButton.textContent, "Publish document");
+    assert.equal(byId.instagramFormatField.hidden, true, "Instagram format hidden for PDF");
+    assert.deepEqual(
+      byId.platforms.querySelectorAll("input").map((i) => [i.value, i.checked]),
+      [["linkedin", true]],
+      "PDF mode shows LinkedIn only and selects it"
+    );
+
+    byId.publishButton.click();
+    await flush();
+
+    assert.deepEqual(calls.map(([n]) => n), ["create_media_upload", "complete_media_upload", "upload_document"]);
+    assert.equal(calls[0][1].mediaType, "document");
+    assert.deepEqual(calls[2][1], {
+      documentPathOrUrl: "https://r2.example/get/up_pdf.pdf",
+      title: "Q4 Pitch Deck",
+      user: "default",
+      description: "Q4 Pitch Deck",
+      firstComment: "Download link",
+      asyncUpload: true,
+    });
+    assert.match(byId.statusText.textContent, /Document upload queued/);
+
+    // Direct handOff for PDF reuses staged URL and instructs ChatGPT to call upload_document.
+    byId.handoffButton.click();
+    await flush();
+    assert.equal(calls.length, 3, "PDF handoff reuses staged URL");
+    assert.equal(followUps.length, 1);
+    assert.match(followUps[0].prompt, /upload_document/);
+    assert.match(followUps[0].prompt, /https:\/\/r2\.example\/get\/up_pdf\.pdf/);
+
+    // If host blocks widget callTool("upload_document", ...), publish() automatically falls back to sendFollowUpMessage.
+    const prevCallTool = win.openai.callTool;
+    win.openai.callTool = async (name, args) => {
+      if (name === "upload_document") throw new Error("Tool upload_document is not widgetAccessible");
+      return prevCallTool(name, args);
+    };
+    byId.publishButton.click();
+    await flush();
+    assert.equal(followUps.length, 2, "blocked upload_document falls back to sendFollowUpMessage");
+    assert.match(followUps[1].prompt, /documentPathOrUrl: https:\/\/r2\.example\/get\/up_pdf\.pdf/);
+  }
+
   await s.close();
 }
 

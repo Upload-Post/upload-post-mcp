@@ -552,9 +552,12 @@ export function assertNoServerPaths(
       if (item === undefined || item === null || item === "") continue;
       if (typeof item === "string" && isHttpUrl(item)) continue;
       if (typeof item !== "string" && field !== "youtubeSubtitles.file") continue;
+      const studioHint =
+        field === "documentPathOrUrl"
+          ? 'To publish a PDF from the user\'s device, stage it first (create_media_upload with mediaType "document", or open_upload_studio with platforms ["linkedin"] in ChatGPT — the Studio accepts PDFs and stages them for upload_document) and pass the returned media_url.'
+          : "To publish a file from the user's device, stage it first (create_media_upload, or open_upload_studio in ChatGPT) and pass the returned media_url.";
       throw new Error(
-        `\`${field}\` must be a public http(s) URL. This hosted server cannot read file paths. ` +
-          "To publish a file from the user's device, stage it first (create_media_upload, or open_upload_studio in ChatGPT) and pass the returned media_url."
+        `\`${field}\` must be a public http(s) URL. This hosted server cannot read file paths. ${studioHint}`
       );
     }
   }
@@ -952,6 +955,13 @@ export function registerUploadTools(
         documentPathOrUrl: string;
         [k: string]: unknown;
       };
+      if (looksLikeHostedAttachmentPath(documentPathOrUrl)) {
+        throw new Error(
+          isChatGpt(ctx)
+            ? 'This looks like a hosted attachment path. The MCP server cannot read mounted paths such as /mnt/data. Call open_upload_studio with platforms ["linkedin"] so the user can select the PDF in the browser; the Studio stages it and publishes it with upload_document (or returns the staged media URL to pass here).'
+            : "This looks like a hosted attachment path. The MCP server cannot read mounted paths such as /mnt/data. " + localFileGuidance(ctx)
+        );
+      }
       assertNoServerPaths(client, { documentPathOrUrl }, rest);
       return client.sdk.uploadDocument(documentPathOrUrl, {
         ...rest,

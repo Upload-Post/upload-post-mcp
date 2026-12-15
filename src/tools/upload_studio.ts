@@ -3,6 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { RegisteredResource, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { PhotoPlatform, REDDIT_ENABLED, REDDIT_UNAVAILABLE, VideoPlatform } from "../schemas.js";
 import type { UploadPostMcpClient } from "../client.js";
+import { DEFAULT_PROFILE, profilesOf } from "../connect.js";
 import {
   appOrigin,
   buildPrefill,
@@ -47,6 +48,37 @@ const StudioPlatform = z
 
 /** Max images per carousel in the Studio (Instagram's carousel limit). */
 export const STUDIO_MAX_PHOTOS = 10;
+
+const PROFILE_LOOKUP_TIMEOUT_MS = 2500;
+
+/**
+ * Best-effort default profile lookup when `open_upload_studio` is called
+ * without `user`: prefers `"default"` if present, otherwise the account's sole
+ * profile. Read-only, short timeout, never fails `open_upload_studio`.
+ */
+async function resolveDefaultStudioUser(client: UploadPostMcpClient): Promise<string> {
+  if (typeof client?.sdk?.listUsers !== "function") return "";
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const res = await Promise.race([
+      client.sdk.listUsers(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("profile lookup timeout")), PROFILE_LOOKUP_TIMEOUT_MS);
+        timer.unref?.();
+      }),
+    ]);
+    const names = profilesOf(res)
+      .map((p) => String(p.username ?? "").trim())
+      .filter(Boolean);
+    if (names.includes(DEFAULT_PROFILE)) return DEFAULT_PROFILE;
+    if (names.length === 1) return names[0];
+    return "";
+  } catch {
+    return "";
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 const resourceMeta = {
   ui: {
@@ -179,6 +211,8 @@ export function registerUploadStudio(server: McpServer, client?: UploadPostMcpCl
         instagramMediaType?: z.infer<typeof InstagramMediaType>;
       };
       const mediaType = input.mediaType ?? "video";
+      const explicitUser = input.user?.trim() || "";
+      const user = explicitUser || (client ? await resolveDefaultStudioUser(client) : "");
       const title = input.title ?? input.description ?? "";
       const igDefault = mediaType === "photos" ? "IMAGE" : "REELS";
       const ig = input.instagramMediaType;
@@ -191,9 +225,9 @@ export function registerUploadStudio(server: McpServer, client?: UploadPostMcpCl
       let composerMeta: Record<string, unknown> | undefined;
       if (embed && client) {
         try {
-          const session = await mintComposerSession(client, input.user);
+          const session = await mintComposerSession(client, user || undefined);
           const { prefill } = buildPrefill({
-            user: input.user,
+            user: user || undefined,
             platforms,
             mediaType,
             title,
@@ -211,7 +245,7 @@ export function registerUploadStudio(server: McpServer, client?: UploadPostMcpCl
       return {
         structuredContent: {
           mediaType,
-          user: input.user ?? "",
+          user,
           platforms,
           title,
           description: input.description ?? title,
@@ -436,6 +470,9 @@ const uploadStudioHtml = `<!doctype html>
       .field {
         margin-bottom: 13px;
       }
+      .field[hidden] {
+        display: none;
+      }
       .platforms {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -565,11 +602,11 @@ const uploadStudioHtml = `<!doctype html>
         <section class="panel drop">
           <div id="dropTarget" class="dropTarget">
             <div>
-              <p id="dropTitle" class="dropTitle">Select a video or images</p>
-              <p id="dropHint" class="dropHint">One video (MP4/MOV recommended), or up to 10 images (JPG, PNG, WEBP, GIF) for a carousel. Files upload to Upload-Post staging only when you publish.</p>
+              <p id="dropTitle" class="dropTitle">Select a video, images, or a PDF</p>
+              <p id="dropHint" class="dropHint">One video (MP4/MOV recommended), up to 10 images (JPG, PNG, WEBP, GIF) for a carousel, or one PDF document for LinkedIn. Files upload to Upload-Post staging only when you publish.</p>
             </div>
           </div>
-          <input id="fileInput" type="file" accept="video/*,image/jpeg,image/png,image/webp,image/gif" multiple hidden />
+          <input id="fileInput" type="file" accept="video/*,image/jpeg,image/png,image/webp,image/gif,.pdf,application/pdf" multiple hidden />
           <div class="actions">
             <button id="pickButton" type="button">Choose files</button>
             <button id="libraryButton" type="button">ChatGPT files</button>
@@ -583,9 +620,9 @@ const uploadStudioHtml = `<!doctype html>
           <div class="row">
             <div class="field">
               <label for="profile">Profile</label>
-              <input id="profile" type="text" autocomplete="off" placeholder="automated-tests" />
+              <input id="profile" type="text" autocomplete="off" placeholder="default" />
             </div>
-            <div class="field">
+            <div id="instagramFormatField" class="field">
               <label for="instagramFormat">Instagram</label>
               <select id="instagramFormat"></select>
             </div>
@@ -607,7 +644,7 @@ const uploadStudioHtml = `<!doctype html>
           </div>
 
           <div class="footer">
-            <div id="statusText" class="status">Waiting for a video or images.</div>
+            <div id="statusText" class="status">Waiting for a video, images, or a PDF.</div>
             <div class="actions">
               <button id="handoffButton" type="button" hidden>Send to ChatGPT</button>
               <button id="publishButton" class="primary" type="button">Publish video</button>
@@ -622,24 +659,26 @@ const uploadStudioHtml = `<!doctype html>
 
     <script>
       (function () {
-        var openai = window.openai || {};
-        // [value, label, video, photos]
+        function oa() {
+          return (typeof window !== "undefined" && window.openai) || {};
+        }
+        // [value, label, video, photos, document]
         var platformDefs = [
-          ["instagram", "Instagram", true, true],
-          ["tiktok", "TikTok", true, true],
-          ["youtube", "YouTube", true, false],
-          ["linkedin", "LinkedIn", true, true],
-          ["facebook", "Facebook", true, true],
-          ["pinterest", "Pinterest", true, true],
-          ["threads", "Threads", true, true],
-${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}          ["bluesky", "Bluesky", true, true],
-          ["x", "X", true, true],
-          ["google_business", "Google Business", true, true],
-          ["discord", "Discord", true, true],
-          ["telegram", "Telegram", true, true],
-          ["mastodon", "Mastodon", true, true],
-          ["lemmy", "Lemmy", false, true],
-          ["wordpress", "WordPress", true, true]
+          ["instagram", "Instagram", true, true, false],
+          ["tiktok", "TikTok", true, true, false],
+          ["youtube", "YouTube", true, false, false],
+          ["linkedin", "LinkedIn", true, true, true],
+          ["facebook", "Facebook", true, true, false],
+          ["pinterest", "Pinterest", true, true, false],
+          ["threads", "Threads", true, true, false],
+${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""}          ["bluesky", "Bluesky", true, true, false],
+          ["x", "X", true, true, false],
+          ["google_business", "Google Business", true, true, false],
+          ["discord", "Discord", true, true, false],
+          ["telegram", "Telegram", true, true, false],
+          ["mastodon", "Mastodon", true, true, false],
+          ["lemmy", "Lemmy", false, true, false],
+          ["wordpress", "WordPress", true, true, false]
         ];
         var instagramFormats = {
           video: [["REELS", "Reels"], ["STORIES", "Stories"]],
@@ -647,13 +686,22 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
         };
         var state = {
           kind: "video",
-          // Each item: { file, fileId, fileName, mimeType, size, previewUrl, mediaUrl }
+          // Each item: { file, fileId, fileName, mimeType, size, previewUrl, mediaUrl, stagedAt }
           items: [],
           stagedMediaUrls: [],
           // Last failure of a Studio action, kept in the widget state so the
           // model can see which phase failed and why: { phase, message, detail }.
           lastError: null
         };
+        var dirty = {
+          profile: false,
+          caption: false,
+          firstComment: false,
+          platforms: false,
+          instagramFormat: false,
+          kind: false
+        };
+        var busy = false;
 
         var els = {
           studioTitle: document.getElementById("studioTitle"),
@@ -667,6 +715,7 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
           preview: document.getElementById("preview"),
           thumbs: document.getElementById("thumbs"),
           profile: document.getElementById("profile"),
+          instagramFormatField: document.getElementById("instagramFormatField"),
           instagramFormat: document.getElementById("instagramFormat"),
           platforms: document.getElementById("platforms"),
           caption: document.getElementById("caption"),
@@ -681,14 +730,33 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
         // Kind the platform list and Instagram formats were last drawn for.
         var renderedKind = "";
 
+        function compactObj(obj) {
+          var out = {};
+          if (!obj || typeof obj !== "object") return out;
+          Object.keys(obj).forEach(function (key) {
+            var val = obj[key];
+            if (val !== undefined && val !== null && val !== "" && (!Array.isArray(val) || val.length > 0)) {
+              out[key] = val;
+            }
+          });
+          return out;
+        }
+
         function initialData() {
-          var persisted = (openai.widgetState && openai.widgetState.uploadPostStudio) || {};
+          var api = oa();
+          var persisted = (api.widgetState && api.widgetState.uploadPostStudio) || {};
           return Object.assign(
             {},
-            persisted.form || {},
-            openai.toolOutput || {},
-            openai.toolInput || {}
+            compactObj(persisted.form),
+            compactObj(api.toolOutput),
+            compactObj(api.toolInput)
           );
+        }
+
+        function waitingStatus(kind) {
+          if (kind === "photos") return "Waiting for images.";
+          if (kind === "document") return "Waiting for a PDF document.";
+          return "Waiting for a video, images, or a PDF.";
         }
 
         function setStatus(text, tone) {
@@ -699,20 +767,23 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
         }
 
         function notifyHeight() {
-          if (!openai.notifyIntrinsicHeight) return;
+          var api = oa();
+          if (!api.notifyIntrinsicHeight) return;
           window.requestAnimationFrame(function () {
-            openai.notifyIntrinsicHeight(document.body.scrollHeight);
+            var current = oa();
+            if (current.notifyIntrinsicHeight) current.notifyIntrinsicHeight(document.body.scrollHeight);
           });
         }
 
         function renderPlatforms(selected) {
-          var selectedSet = new Set((selected && selected.length ? selected : ["instagram"]).map(String));
-          var photos = state.kind === "photos";
+          var kindIdx = state.kind === "document" ? 4 : state.kind === "photos" ? 3 : 2;
+          var fallbackPlatform = state.kind === "document" ? "linkedin" : "instagram";
+          var selectedSet = new Set((selected && selected.length ? selected : [fallbackPlatform]).map(String));
           var available = platformDefs.filter(function (item) {
-            return photos ? item[3] : item[2];
+            return !!item[kindIdx];
           });
           if (!available.some(function (item) { return selectedSet.has(item[0]); })) {
-            selectedSet = new Set(["instagram"]);
+            selectedSet = new Set([fallbackPlatform]);
           }
           els.platforms.innerHTML = "";
           available.forEach(function (item) {
@@ -724,7 +795,10 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
             input.type = "checkbox";
             input.value = value;
             input.checked = selectedSet.has(value);
-            input.addEventListener("change", saveState);
+            input.addEventListener("change", function () {
+              dirty.platforms = true;
+              saveState();
+            });
             var span = document.createElement("span");
             span.textContent = label;
             wrap.appendChild(input);
@@ -734,6 +808,13 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
         }
 
         function renderInstagramFormats(value) {
+          var isDoc = state.kind === "document";
+          if (els.instagramFormatField) els.instagramFormatField.hidden = isDoc;
+          els.instagramFormat.disabled = isDoc;
+          if (isDoc) {
+            els.instagramFormat.innerHTML = "";
+            return;
+          }
           var options = instagramFormats[state.kind] || instagramFormats.video;
           var keep = options.some(function (item) { return item[0] === value; }) ? value : options[0][0];
           els.instagramFormat.innerHTML = "";
@@ -760,19 +841,20 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
             title: els.caption.value.trim(),
             description: els.caption.value.trim(),
             firstComment: els.firstComment.value.trim(),
-            instagramMediaType: els.instagramFormat.value
+            instagramMediaType: state.kind === "document" ? undefined : els.instagramFormat.value
           };
         }
 
         function saveState() {
-          if (!openai.setWidgetState) return;
-          openai.setWidgetState({
+          var api = oa();
+          if (!api.setWidgetState) return;
+          api.setWidgetState({
             uploadPostStudio: {
               form: currentForm(),
               files: state.items.map(function (item) {
                 return { fileId: item.fileId, fileName: item.fileName, mimeType: item.mimeType };
               }),
-              // Staged media URLs in carousel order, so the model can pass them to upload_photos.
+              // Staged media URLs (video, carousel images in order, or PDF) so the model can pass them to upload_*.
               stagedMediaUrls: state.stagedMediaUrls,
               lastError: state.lastError || undefined
             }
@@ -781,7 +863,7 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
 
         // Re-label the Studio for the kind of media being published.
         function setKind(kind) {
-          state.kind = kind === "photos" ? "photos" : "video";
+          state.kind = kind === "photos" ? "photos" : kind === "document" ? "document" : "video";
           if (renderedKind !== state.kind || !els.platforms.children.length) {
             renderedKind = state.kind;
             var keepPlatforms = els.platforms.children.length ? selectedPlatforms() : null;
@@ -790,15 +872,20 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
           }
           var count = state.items.length;
           var photos = state.kind === "photos";
-          els.studioTitle.textContent = photos
+          var doc = state.kind === "document";
+          els.studioTitle.textContent = doc
+            ? "Document upload studio"
+            : photos
             ? (count > 1 ? "Carousel upload studio" : "Photo upload studio")
             : "Video upload studio";
-          els.publishButton.textContent = photos
+          els.publishButton.textContent = doc
+            ? "Publish document"
+            : photos
             ? (count > 1 ? "Publish carousel" : "Publish photo")
             : "Publish video";
-          // Video and photos alike: ChatGPT publishes with every option the user
-          // asked for in the chat, which the Studio form does not show.
-          els.handoffButton.hidden = !openai.sendFollowUpMessage;
+          // Video, photos, and documents alike: ChatGPT publishes with every option
+          // the user asked for in the chat, which the Studio form does not show.
+          els.handoffButton.hidden = !oa().sendFollowUpMessage;
           els.handoffHint.hidden = els.handoffButton.hidden;
         }
 
@@ -818,6 +905,7 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
         var MAX_PHOTOS = 10;
         var VIDEO_EXT = /\\.(mp4|mov|m4v|webm|mpeg|mpg|avi|mkv)$/i;
         var IMAGE_EXT = /\\.(jpe?g|png|webp|gif)$/i;
+        var PDF_EXT = /\\.pdf$/i;
         var IMAGE_TYPES = ["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif"];
 
         function fileKind(name, type) {
@@ -825,6 +913,7 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
           if (mime.indexOf("video/") === 0 || VIDEO_EXT.test(name || "")) return "video";
           if (IMAGE_TYPES.indexOf(mime) >= 0 || IMAGE_EXT.test(name || "")) return "image";
           if (mime.indexOf("image/") === 0) return "unsupported-image";
+          if (mime === "application/pdf" || PDF_EXT.test(name || "")) return "document";
           return "";
         }
 
@@ -839,15 +928,21 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
           return "image/jpeg";
         }
 
-        // items: [{ name, type }] -> { kind: "video" | "photos" } or { error }
+        // items: [{ name, type }] -> { kind: "video" | "photos" | "document" } or { error }
         function classifySelection(items) {
-          if (!items || !items.length) return { error: "Select a video, or one or more images." };
+          if (!items || !items.length) return { error: "Select a video, images, or a PDF document." };
           var kinds = items.map(function (item) { return fileKind(item.name, item.type); });
           if (kinds.indexOf("unsupported-image") >= 0) {
             return { error: "That image format is not supported. Use JPG, PNG, WEBP or GIF (export HEIC photos as JPG)." };
           }
           if (kinds.indexOf("") >= 0) {
-            return { error: "Only videos and images (JPG, PNG, WEBP, GIF) can be published from here." };
+            return { error: "Only videos, images (JPG, PNG, WEBP, GIF), and PDF documents can be published from here." };
+          }
+          if (kinds.indexOf("document") >= 0) {
+            if (items.length > 1) {
+              return { error: "Select one PDF document at a time. PDFs can't be mixed with videos or images in one post." };
+            }
+            return { kind: "document" };
           }
           if (kinds.indexOf("video") >= 0) {
             if (items.length > 1) {
@@ -959,30 +1054,33 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
           );
         }
 
-        // label: "" for a video, " 2 of 5" style suffix for carousel images.
+        // label: "" for a video/document, " (2 of 5)" style suffix for carousel images.
         async function stageLocalFile(item, mediaType, label) {
+          var api = oa();
           var photo = mediaType === "image";
+          var doc = mediaType === "document";
+          var noun = photo ? "image" : doc ? "document" : "video";
+          var defaultMime = photo ? "image/jpeg" : doc ? "application/pdf" : "video/mp4";
+          var defaultName = photo ? "chatgpt-image-upload.jpg" : doc ? "chatgpt-document-upload.pdf" : "chatgpt-video-upload.mp4";
           var file = item.file;
-          var contentType = item.mimeType || file.type || (photo ? "image/jpeg" : "video/mp4");
+          var contentType = item.mimeType || file.type || defaultMime;
           // Read before asking for a staging slot, so a file the device cannot
           // hand over does not leave an unfinished upload behind.
-          setStatus("Reading " + (photo ? "image" : "video") + label + "…", "warn");
+          setStatus("Reading " + noun + label + "…", "warn");
           var upload = await readUploadBody(file, contentType);
           setStatus("Creating Upload-Post upload URL" + label + "…", "warn");
-          var created = parseToolJson(await openai.callTool("create_media_upload", {
-            filename: item.fileName || file.name || (photo ? "chatgpt-image-upload.jpg" : "chatgpt-video-upload.mp4"),
+          var created = parseToolJson(await api.callTool("create_media_upload", {
+            filename: item.fileName || file.name || defaultName,
             contentType: contentType,
             contentLength: upload.body.size,
-            mediaType: photo ? "image" : "video",
+            mediaType: mediaType,
             source: "mcp_chatgpt"
           }));
           if (!created.success || !created.upload_url || !created.upload_id) {
             throw new Error(created.message || "Could not create media upload.");
           }
 
-          setStatus(photo
-            ? "Uploading image" + label + " to Upload-Post staging…"
-            : "Uploading video to Upload-Post staging…", "warn");
+          setStatus("Uploading " + noun + label + " to Upload-Post staging…", "warn");
           var putHeaders = Object.assign({}, created.headers || {});
           if (!putHeaders["Content-Type"]) putHeaders["Content-Type"] = contentType;
           await putToStaging(created.upload_url, {
@@ -993,7 +1091,7 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
           }, label, upload.mode);
 
           setStatus("Validating staged media" + label + "…", "warn");
-          var completed = parseToolJson(await openai.callTool("complete_media_upload", {
+          var completed = parseToolJson(await api.callTool("complete_media_upload", {
             uploadId: created.upload_id
           }));
           if (!completed.success || !completed.media_url) {
@@ -1003,14 +1101,19 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
         }
 
         async function libraryDownloadUrl(item, label) {
+          var api = oa();
           if (!item.fileId) {
-            throw new Error(state.kind === "photos" ? "Select at least one image first." : "Select a video first.");
+            throw new Error(
+              state.kind === "photos" ? "Select at least one image first."
+              : state.kind === "document" ? "Select a PDF document first."
+              : "Select a video first."
+            );
           }
-          if (!openai.getFileDownloadUrl) {
+          if (!api.getFileDownloadUrl) {
             throw new Error("ChatGPT file download URLs are not available in this session.");
           }
           setStatus("Preparing temporary download URL" + label + "…", "warn");
-          var ref = await openai.getFileDownloadUrl({ fileId: item.fileId });
+          var ref = await api.getFileDownloadUrl({ fileId: item.fileId });
           var downloadUrl = typeof ref === "string" ? ref : ref.downloadUrl || ref.download_url;
           if (!downloadUrl) {
             throw new Error("ChatGPT did not return a file download URL.");
@@ -1020,30 +1123,38 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
 
         // Stages every selected file one after another (so a carousel never holds
         // more than one unfinished staging slot) and returns the URLs in order.
-        // Staged images are reused on a retry, so a failed publish does not stage
-        // the whole carousel again.
+        // Staged files are reused on a retry within 5 hours and kept in widgetState
+        // so ChatGPT can still read the staged URL even if handoff messaging fails.
         async function resolveMediaUrls() {
           var photos = state.kind === "photos";
+          var doc = state.kind === "document";
           var total = state.items.length;
-          if (!total) throw new Error(photos ? "Select at least one image first." : "Select a video first.");
+          if (!total) {
+            throw new Error(
+              photos ? "Select at least one image first."
+              : doc ? "Select a PDF document first."
+              : "Select a video first."
+            );
+          }
+          var stageType = photos ? "image" : doc ? "document" : "video";
           var urls = [];
           for (var i = 0; i < total; i += 1) {
             var item = state.items[i];
             var label = photos && total > 1 ? " (" + (i + 1) + " of " + total + ")" : "";
-            if (photos && item.mediaUrl && item.stagedAt && Date.now() - item.stagedAt < 5 * 3600 * 1000) {
+            if (item.mediaUrl && item.stagedAt && Date.now() - item.stagedAt < 5 * 3600 * 1000) {
               urls.push(item.mediaUrl);
               continue;
             }
             var url = item.file
-              ? await stageLocalFile(item, photos ? "image" : "video", label)
+              ? await stageLocalFile(item, stageType, label)
               : await libraryDownloadUrl(item, label);
-            if (photos && item.file) {
+            if (item.file) {
               item.mediaUrl = url;
               item.stagedAt = Date.now();
             }
             urls.push(url);
           }
-          state.stagedMediaUrls = photos ? urls.slice() : [];
+          state.stagedMediaUrls = urls.slice();
           saveState();
           return urls;
         }
@@ -1077,6 +1188,7 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
 
         function renderSelection() {
           var photos = state.kind === "photos";
+          var doc = state.kind === "document";
           var items = state.items;
           state.stagedMediaUrls = [];
           setKind(state.kind);
@@ -1085,12 +1197,19 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
           els.thumbs.hidden = !photos || !items.length;
           if (!items.length) {
             els.fileMeta.textContent = "Nothing selected yet.";
-            setStatus(photos ? "Waiting for images." : "Waiting for a video or images.", "");
+            setStatus(waitingStatus(state.kind), "");
             saveState();
             return;
           }
           var fromLibrary = !items[0].file;
           var where = fromLibrary ? " · ChatGPT file library" : " · Upload-Post staging";
+          if (doc) {
+            var pdf = items[0];
+            els.fileMeta.textContent = pdf.fileName + (fromLibrary ? "" : " · " + formatBytes(pdf.size)) + where;
+            setStatus(fromLibrary ? "Library PDF selected. Ready to publish to LinkedIn." : "PDF selected. Ready to publish to LinkedIn.", "ok");
+            saveState();
+            return;
+          }
           if (!photos) {
             var video = items[0];
             if (video.previewUrl) {
@@ -1158,24 +1277,27 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
             return;
           }
           clearSelection();
+          dirty.kind = true;
           state.kind = verdict.kind;
           state.items = files.map(function (file, index) {
             var photo = verdict.kind === "photos";
+            var doc = verdict.kind === "document";
             return {
               file: file,
               fileId: "",
-              fileName: file.name || (photo ? "chatgpt-image-" + (index + 1) + ".jpg" : "chatgpt-video-upload.mp4"),
-              mimeType: photo ? guessImageMime(file.name, file.type) : (file.type || "video/mp4"),
+              fileName: file.name || (photo ? "chatgpt-image-" + (index + 1) + ".jpg" : doc ? "chatgpt-document-upload.pdf" : "chatgpt-video-upload.mp4"),
+              mimeType: photo ? guessImageMime(file.name, file.type) : doc ? "application/pdf" : (file.type || "video/mp4"),
               size: file.size,
-              previewUrl: URL.createObjectURL(file)
+              previewUrl: doc ? "" : URL.createObjectURL(file)
             };
           });
           renderSelection();
         }
 
         async function setLibraryFiles() {
-          if (!openai.selectFiles) return;
-          var files = await openai.selectFiles();
+          var api = oa();
+          if (!api.selectFiles) return;
+          var files = await api.selectFiles();
           files = Array.isArray(files) ? files : [];
           if (!files.length) return;
           var described = files.map(function (file) {
@@ -1191,14 +1313,16 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
             return;
           }
           clearSelection();
+          dirty.kind = true;
           state.kind = verdict.kind;
           state.items = described.map(function (file, index) {
             var photo = verdict.kind === "photos";
+            var doc = verdict.kind === "document";
             return {
               file: null,
               fileId: file.fileId,
-              fileName: file.name || (photo ? "chatgpt-library-image-" + (index + 1) + ".jpg" : "chatgpt-library-video.mp4"),
-              mimeType: file.type,
+              fileName: file.name || (photo ? "chatgpt-library-image-" + (index + 1) + ".jpg" : doc ? "chatgpt-library-document.pdf" : "chatgpt-library-video.mp4"),
+              mimeType: doc ? "application/pdf" : file.type,
               size: 0,
               previewUrl: ""
             };
@@ -1206,29 +1330,88 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
           renderSelection();
         }
 
-        function applyInitial() {
-          var data = initialData();
-          els.profile.value = data.user || "";
-          els.caption.value = data.title || data.description || "";
-          els.firstComment.value = data.firstComment || "";
-          state.kind = data.mediaType === "photos" ? "photos" : "video";
-          renderPlatforms(data.platforms);
-          renderInstagramFormats(data.instagramMediaType);
-          renderedKind = state.kind;
-          setKind(state.kind);
-          els.fileMeta.textContent = "Nothing selected yet.";
-          els.statusText.textContent = state.kind === "photos" ? "Waiting for images." : "Waiting for a video or images.";
-          els.libraryButton.hidden = !openai.selectFiles;
-          [els.profile, els.caption, els.firstComment, els.instagramFormat].forEach(function (el) {
-            el.addEventListener("input", saveState);
-            el.addEventListener("change", saveState);
-          });
-          if (!openai.callTool) {
-            setStatus("This widget must run inside ChatGPT Apps.", "bad");
+        function syncCapabilities() {
+          var api = oa();
+          els.libraryButton.hidden = !api.selectFiles;
+          els.handoffButton.hidden = !api.sendFollowUpMessage;
+          els.handoffHint.hidden = els.handoffButton.hidden;
+          var hasCallTool = !!api.callTool;
+          if (!hasCallTool) {
             els.publishButton.disabled = true;
             els.handoffButton.disabled = true;
+            if (!state.items.length) {
+              setStatus("This widget must run inside ChatGPT Apps.", "bad");
+            }
+          } else {
+            if (!busy) {
+              els.publishButton.disabled = false;
+              els.handoffButton.disabled = false;
+            }
+            if (!state.items.length && (!els.statusText.textContent || els.statusText.textContent === "This widget must run inside ChatGPT Apps.")) {
+              els.statusText.textContent = waitingStatus(state.kind);
+              els.statusText.dataset.tone = "";
+              els.statusChip.textContent = "Ready";
+            }
+          }
+        }
+
+        function syncFromGlobals() {
+          var data = initialData();
+          if (!dirty.profile && data.user) {
+            els.profile.value = data.user;
+          }
+          var nextCaption = data.title || data.description || "";
+          if (!dirty.caption && nextCaption) {
+            els.caption.value = nextCaption;
+          }
+          if (!dirty.firstComment && data.firstComment) {
+            els.firstComment.value = data.firstComment;
+          }
+          if (!dirty.kind && !state.items.length) {
+            var nextKind = data.mediaType === "photos" ? "photos" : data.mediaType === "document" ? "document" : "video";
+            if (nextKind !== state.kind || !els.platforms.children.length) {
+              state.kind = nextKind;
+              renderedKind = "";
+            }
+          }
+          if (!dirty.platforms && (data.platforms || !els.platforms.children.length || renderedKind !== state.kind)) {
+            renderPlatforms(data.platforms);
+          } else if (renderedKind !== state.kind || !els.platforms.children.length) {
+            renderPlatforms(els.platforms.children.length ? selectedPlatforms() : data.platforms);
+          }
+          if (!dirty.instagramFormat && (data.instagramMediaType || !els.instagramFormat.options.length || renderedKind !== state.kind)) {
+            renderInstagramFormats(data.instagramMediaType);
+          } else if (renderedKind !== state.kind || !els.instagramFormat.options.length) {
+            renderInstagramFormats(els.instagramFormat.value || data.instagramMediaType);
+          }
+          renderedKind = state.kind;
+          setKind(state.kind);
+          syncCapabilities();
+          if (!state.items.length && oa().callTool) {
+            els.statusText.textContent = waitingStatus(state.kind);
+            els.statusText.dataset.tone = "";
+            els.statusChip.textContent = "Ready";
           }
           notifyHeight();
+        }
+
+        function applyInitial() {
+          els.fileMeta.textContent = "Nothing selected yet.";
+          [
+            [els.profile, "profile"],
+            [els.caption, "caption"],
+            [els.firstComment, "firstComment"],
+            [els.instagramFormat, "instagramFormat"]
+          ].forEach(function (pair) {
+            var markDirty = function () {
+              dirty[pair[1]] = true;
+              saveState();
+            };
+            pair[0].addEventListener("input", markDirty);
+            pair[0].addEventListener("change", markDirty);
+          });
+          window.addEventListener("openai:set_globals", syncFromGlobals);
+          syncFromGlobals();
         }
 
         function resultText(result) {
@@ -1261,15 +1444,118 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
           if (!form.user) throw new Error("Profile is required.");
           if (!form.platforms.length) throw new Error("Select at least one platform.");
           if (!state.items.length) {
-            throw new Error(state.kind === "photos" ? "Select at least one image first." : "Select a video first.");
+            throw new Error(
+              state.kind === "photos" ? "Select at least one image first."
+              : state.kind === "document" ? "Select a PDF document first."
+              : "Select a video first."
+            );
+          }
+          if (state.kind === "document" && !form.title) {
+            throw new Error("Title / caption is required for LinkedIn documents.");
           }
           return form;
         }
 
+        function buildHandoffPrompt(kind, urls, form) {
+          var lines = kind === "photos"
+            ? [
+                "The Upload-Post studio staged " + urls.length + (urls.length === 1 ? " image" : " images (a carousel)") + ".",
+                "Publish them with upload_photos, passing photosPathsOrUrls exactly in this order:",
+                JSON.stringify(urls)
+              ]
+            : kind === "document"
+            ? [
+                "The Upload-Post studio staged the PDF document.",
+                "Publish it to LinkedIn with upload_document, passing documentPathOrUrl: " + urls[0],
+                "Include every option I asked for in this chat (for example title, description, linkedinVisibility, targetLinkedinPageId, firstComment, scheduledDate) in the call."
+              ]
+            : [
+                "The Upload-Post studio staged the video.",
+                "Publish it with upload_video, passing videoPathOrUrl: " + urls[0],
+                "Include every option I asked for in this chat (for example tiktokCoverTimestamp, privacy, scheduledDate) in the call."
+              ];
+          if (form.user) lines.push("Profile (user): " + form.user);
+          if (kind !== "document" && form.platforms.length) lines.push("Platforms: " + form.platforms.join(", "));
+          if (kind !== "document" && form.platforms.indexOf("instagram") >= 0) {
+            lines.push("Instagram format (instagramMediaType): " + form.instagramMediaType);
+          }
+          if (form.title) lines.push((kind === "document" ? "Title / caption: " : "Caption: ") + form.title);
+          if (form.firstComment) lines.push("First comment: " + form.firstComment);
+          lines.push(
+            "The staged " + (kind === "photos" ? "URLs stay" : "URL stays") +
+            " valid for a few hours. Ask me for anything still missing" +
+            (kind === "document" ? " before publishing." : ", such as a different caption per platform, before publishing.")
+          );
+          return lines.join("\\n");
+        }
+
+        async function sendHandoff(urls, form) {
+          var kind = state.kind;
+          var api = oa();
+          var urlText = urls.length === 1 ? urls[0] : urls.join("\\n");
+          var prompt = buildHandoffPrompt(kind, urls, form);
+          var noun = kind === "photos" ? "images" : kind === "document" ? "PDF document" : "video";
+          if (!api.sendFollowUpMessage) {
+            els.result.style.display = "block";
+            els.result.textContent =
+              "Your " + noun + " is staged. Copy and paste this URL into ChatGPT to publish:\\n" + urlText;
+            setStatus("Staged. Copy the URL below and paste it into ChatGPT.", "warn");
+            return;
+          }
+          setStatus("Sending the staged " + noun + " to ChatGPT…", "warn");
+          try {
+            await api.sendFollowUpMessage({ prompt: prompt });
+          } catch (error) {
+            els.result.style.display = "block";
+            els.result.textContent =
+              "Your " + noun + " is staged, but ChatGPT could not receive the automatic message (" + errorDetail(error) + ").\\n" +
+              "Copy and paste this URL into ChatGPT to publish:\\n" + urlText;
+            setStatus("Staged, but couldn't send to ChatGPT automatically. Copy the URL below.", "warn");
+            return;
+          }
+          setStatus(
+            (kind === "photos" ? "Images" : kind === "document" ? "PDF document" : "Video") + " staged and sent to ChatGPT.",
+            "ok"
+          );
+        }
+
         async function publish() {
           var form = requireForm();
-          var photos = state.kind === "photos";
+          var kind = state.kind;
           var urls = await resolveMediaUrls();
+          var api = oa();
+          if (kind === "document") {
+            var docPayload = {
+              documentPathOrUrl: urls[0],
+              title: form.title,
+              user: form.user,
+              description: form.description || undefined,
+              firstComment: form.firstComment || undefined,
+              asyncUpload: true
+            };
+            setStatus("Calling Upload-Post…", "warn");
+            var docResult;
+            try {
+              docResult = await api.callTool("upload_document", docPayload);
+            } catch (err) {
+              // If the host blocks direct widget calls to upload_document,
+              // hand the already-staged PDF URL back to ChatGPT.
+              await sendHandoff(urls, form);
+              return;
+            }
+            els.result.style.display = "block";
+            els.result.textContent = resultText(docResult);
+            showConnect(findConnectUrl(docResult));
+            if (docResult && docResult.isError) {
+              setStatus(connectUrl
+                ? "Connect your social accounts, then publish again."
+                : "Upload-Post could not publish this document.", "bad");
+              return;
+            }
+            setStatus("Document upload queued. You can close this window; request_id is only for optional status checks.", "ok");
+            return;
+          }
+          var photos = kind === "photos";
           var platformOptions = {};
           if (form.platforms.indexOf("instagram") >= 0) {
             platformOptions.instagramMediaType = form.instagramMediaType;
@@ -1298,7 +1584,7 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
                 platformOptions: platformOptions
               };
           setStatus("Calling Upload-Post…", "warn");
-          var result = await openai.callTool(toolName, payload);
+          var result = await api.callTool(toolName, payload);
           els.result.style.display = "block";
           els.result.textContent = resultText(result);
           showConnect(findConnectUrl(result));
@@ -1312,36 +1598,21 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
         }
 
         // Stage the media and hand the URLs back to ChatGPT, which then calls
-        // upload_video / upload_photos itself with every option the user asked
-        // for in the chat (TikTok cover frame, privacy, schedule, a caption per
-        // platform…). The Studio form only carries the common fields.
+        // upload_video / upload_photos / upload_document itself with every option
+        // the user asked for in the chat (TikTok cover frame, privacy, schedule,
+        // a caption per platform…). The Studio form only carries the common fields.
         async function handOff() {
-          var photos = state.kind === "photos";
+          var kind = state.kind;
           if (!state.items.length) {
-            throw new Error(photos ? "Select at least one image first." : "Select a video first.");
+            throw new Error(
+              kind === "photos" ? "Select at least one image first."
+              : kind === "document" ? "Select a PDF document first."
+              : "Select a video first."
+            );
           }
           var form = currentForm();
           var urls = await resolveMediaUrls();
-          var lines = photos
-            ? [
-                "The Upload-Post studio staged " + urls.length + (urls.length === 1 ? " image" : " images (a carousel)") + ".",
-                "Publish them with upload_photos, passing photosPathsOrUrls exactly in this order:",
-                JSON.stringify(urls)
-              ]
-            : [
-                "The Upload-Post studio staged the video.",
-                "Publish it with upload_video, passing videoPathOrUrl: " + urls[0],
-                "Include every option I asked for in this chat (for example tiktokCoverTimestamp, privacy, scheduledDate) in the call."
-              ];
-          if (form.user) lines.push("Profile (user): " + form.user);
-          if (form.platforms.length) lines.push("Platforms: " + form.platforms.join(", "));
-          if (form.platforms.indexOf("instagram") >= 0) lines.push("Instagram format (instagramMediaType): " + form.instagramMediaType);
-          if (form.title) lines.push("Caption: " + form.title);
-          if (form.firstComment) lines.push("First comment: " + form.firstComment);
-          lines.push("The staged " + (photos ? "URLs stay" : "URL stays") + " valid for a few hours. Ask me for anything still missing, such as a different caption per platform, before publishing.");
-          setStatus(photos ? "Sending the staged images to ChatGPT…" : "Sending the staged video to ChatGPT…", "warn");
-          await openai.sendFollowUpMessage({ prompt: lines.join("\\n") });
-          setStatus(photos ? "Images staged and sent to ChatGPT." : "Video staged and sent to ChatGPT.", "ok");
+          await sendHandoff(urls, form);
         }
 
         els.pickButton.addEventListener("click", function () {
@@ -1373,14 +1644,16 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
         });
         els.connectButton.addEventListener("click", function () {
           if (!connectUrl) return;
-          if (openai.openExternal) {
-            openai.openExternal({ href: connectUrl });
+          var api = oa();
+          if (api.openExternal) {
+            api.openExternal({ href: connectUrl });
           } else {
             window.open(connectUrl, "_blank", "noopener");
           }
         });
 
         function runAction(action) {
+          busy = true;
           els.publishButton.disabled = true;
           els.handoffButton.disabled = true;
           els.result.style.display = "none";
@@ -1399,8 +1672,10 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true],\n` : ""}        
               setStatus(state.lastError.message, "bad");
             })
             .finally(function () {
-              els.publishButton.disabled = false;
-              els.handoffButton.disabled = false;
+              busy = false;
+              var hasCallTool = !!oa().callTool;
+              els.publishButton.disabled = !hasCallTool;
+              els.handoffButton.disabled = !hasCallTool;
               saveState();
               notifyHeight();
             });
