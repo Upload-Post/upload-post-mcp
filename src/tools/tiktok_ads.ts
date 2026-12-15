@@ -36,6 +36,7 @@ const READ_ROUTES: Record<string, Route> = {
   locations: { method: "GET", path: `${T}/locations` },
   interests: { method: "GET", path: `${T}/interests` },
   audiences: { method: "GET", path: `${T}/audiences` },
+  pixels: { method: "GET", path: `${T}/pixels` },
 };
 
 const WRITE_ROUTES: Record<string, Route> = {
@@ -62,6 +63,7 @@ const WRITE_ROUTES: Record<string, Route> = {
   create_customer_file_audience: { method: "POST", path: `${T}/audiences/customer-file` },
   create_lookalike_audience: { method: "POST", path: `${T}/audiences/lookalike` },
   delete_audience: { method: "POST", path: `${T}/audiences/{audience_id}/delete` },
+  create_pixel: { method: "POST", path: `${T}/pixels` },
 };
 
 /** Ids that name the object in the path; on the creates and lists they are fields. */
@@ -154,8 +156,8 @@ export function registerTiktokAdsTools(server: McpServer, client: UploadPostMcpC
         "identities (TikTok accounts the ad account can advertise as; params identity_type, page, page_size): use identity_id of the one that published the post; " +
         "spark_posts (params identity_id, item_type VIDEO|CAROUSEL, count 1-20, cursor of the previous page while has_more, exclude_adsonly): posts of that TikTok account, use item_id as post_id in manage_tiktok_ads boost or create_ad; " +
         "campaigns (params ids, page, page_size), adgroups (campaign_id, params ids), ads (campaign_id or adgroup_id, params ids): as TikTok has them, also those made in TikTok Ads Manager, read live; " +
-        "insights (params level advertiser|campaign|adgroup|ad, ids), campaign_insights (campaign_id), adgroup_insights (adgroup_id), ad_insights (ad_id): params start_date / end_date YYYY-MM-DD (default the last 7 days, UTC), breakdown day|age|gender|country|platform (day: at most 30 days, otherwise 365); answers totals (spend in the account currency, impressions, clicks, ctr, cpc, cpm) and rows; " +
-        "locations (params goal reach|video_views|traffic|followers): the countries TikTok delivers that goal to; interests (params language): interest categories for targeting.interest_category_ids; audiences (params page, page_size): custom and lookalike audiences. " +
+        "insights (params level advertiser|campaign|adgroup|ad, ids), campaign_insights (campaign_id), adgroup_insights (adgroup_id), ad_insights (ad_id): params start_date / end_date YYYY-MM-DD (default the last 7 days, UTC), breakdown day|age|gender|country|platform (day: at most 30 days, otherwise 365); answers totals (spend in the account currency, impressions, clicks, ctr, cpc, cpm) and rows; params web_events true (not with an age/gender/country/platform breakdown) adds what the pixel of the ads reported: user_registration, cost_per_user_registration, complete_payment, cost_per_complete_payment in each row and registrations / purchases in totals; " +
+        "locations (params goal reach|video_views|traffic|followers): the countries TikTok delivers that goal to; interests (params language): interest categories for targeting.interest_category_ids; audiences (params page, page_size): custom and lookalike audiences; pixels (params pixel_id, page, page_size up to 20): the ad account's TikTok pixels, newest first, each with pixel_id, pixel_code, name, active (TikTok received events from the site lately), script (the base code to install on the site) and events. " +
         "404 means no TikTok ad account is connected, the profile has none linked, or the object does not exist; 401 tiktok_ads_reauth_required means it has to be connected again.",
       inputSchema: {
         action: actionEnum(READ_ROUTES),
@@ -187,11 +189,11 @@ export function registerTiktokAdsTools(server: McpServer, client: UploadPostMcpC
         "Create and change TikTok ads in the TikTok ad account the user connected to Upload-Post. This can spend the user's money: TikTok charges the ad spend to their own ad account (Upload-Post never does), and an ad runs once its campaign, ad group and ad are all enabled and TikTok approved it. " +
         "Everything is created PAUSED unless params.status is active: this tool sends status paused when none is given, and a boost also pauses its ad group and ad (pause_all_levels true) unless params.pause_all_levels is false. Fields go in `params` with the API's names. " +
         "boost: promote an existing post in one call (campaign + ad group + Spark Ad): params identity_id and post_id (from tiktok_ads_read identities and spark_posts), goal reach|video_views|traffic|followers, budget {amount, type daily|lifetime} in the account currency (TikTok refuses less than about 20 EUR a day per ad group), targeting {countries (ISO), age_min, age_max or age_groups (default 18+), gender, interest_category_ids, languages, audience_ids, excluded_audience_ids}, schedule {start_date, end_date}, landing_page_url (required for traffic), call_to_action (only with landing_page_url; VIEW_PROFILE only with followers), frequency / frequency_schedule (reach: default 3 every 7 days), name, idempotency_key; if a later step fails, details.created lists what already exists (paused). " +
-        "create_campaign (name, goal, optional budget: without it the budget lives in the ad groups); create_adgroup (campaign_id, name, goal of the campaign, budget, targeting, schedule); create_ad (adgroup_id, name, identity_id + post_id, optional landing_page_url and call_to_action; its text is the post's caption). " +
+        "create_campaign (name, goal, optional budget: without it the budget lives in the ad groups); create_adgroup (campaign_id, name, goal of the campaign, budget, targeting, schedule); create_ad (adgroup_id, name, identity_id + post_id, optional landing_page_url and call_to_action; its text is the post's caption; optional pixel_id from tiktok_ads_read pixels, so TikTok attributes the signups and purchases of the site to this ad, with any goal). " +
         "update_campaign / update_adgroup (name, budget; a campaign without its own budget answers campaign_without_budget: change its ad groups; an ad group budget must be at least 105% of what it spent) and update_ad (name). " +
         "resume_* starts spending (campaign_id, adgroup_id or ad_id; after a boost with pause_all_levels resume the ad, the ad group and the campaign), pause_* stops it, delete_* cannot be undone and needs confirm: true. " +
         "connect: returns authorize_url, a TikTok page the user opens to connect an ad account (params profile_username to link it, redirect_url); disconnect (advertiser_id; params profile_username to only unlink that profile; campaigns keep running in TikTok). " +
-        "upload_video / upload_image (params video_url / image_url), create_customer_file_audience (name, identifier_type email|phone, identifiers: hashed with SHA-256 before they leave Upload-Post), create_lookalike_audience (name, source_audience_id, countries, audience_size), delete_audience (audience_id, confirm: true). " +
+        "upload_video / upload_image (params video_url / image_url), create_customer_file_audience (name, identifier_type email|phone, identifiers: hashed with SHA-256 before they leave Upload-Post), create_lookalike_audience (name, source_audience_id, countries, audience_size), delete_audience (audience_id, confirm: true), create_pixel (name, at most 40 characters, usually the site's domain; one pixel per site: read pixels first; it measures nothing until its base code is installed on the site). " +
         "Read results with tiktok_ads_read.",
       inputSchema: {
         action: actionEnum(WRITE_ROUTES),

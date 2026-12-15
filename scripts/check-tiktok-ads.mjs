@@ -171,5 +171,23 @@ assert.equal(last(s).method, "DELETE");
 assert.equal(last(s).url, `${T}/accounts/7300`);
 assert.deepEqual(last(s).params, { profile_username: "my-profile" });
 
+// --- Pixels -----------------------------------------------------------------------
+r = await s.call("tiktok_ads_read", { action: "pixels", advertiser_id: "7300", ad_id: "a1" });
+assert.ok(!r.isError, JSON.stringify(r.content));
+assert.equal(last(s).method, "GET");
+assert.equal(last(s).url, `${T}/pixels`);
+assert.deepEqual(last(s).params, { advertiser_id: "7300" }, "the pixels are the ad account's: no other id is sent");
+
+r = await s.call("manage_tiktok_ads", { action: "create_pixel", params: { name: "acme.example" } });
+assert.ok(!isPreview(r) && !r.isError, "a pixel spends nothing: no confirmation");
+assert.equal(last(s).url, `${T}/pixels`);
+assert.deepEqual(last(s).data, { name: "acme.example" }, "a pixel has no status");
+
+r = await s.call("manage_tiktok_ads", { action: "create_ad", adgroup_id: "g1", params: { name: "Ad", identity_id: "id-1", post_id: "p1", pixel_id: "7400" } });
+assert.equal(last(s).data.pixel_id, "7400", "the pixel that tracks an ad goes with it");
+
+r = await s.call("tiktok_ads_read", { action: "insights", params: { level: "ad", ids: "a1", web_events: true } });
+assert.equal(last(s).params.web_events, true);
+
 await s.close();
 console.log("check-tiktok-ads: ok");
