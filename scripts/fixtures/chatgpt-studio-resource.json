@@ -4,7 +4,7 @@
    "name": "upload-post-video-upload-studio",
    "title": "Upload-Post Upload Studio",
    "uri": "ui://upload-post/video-upload-studio.html",
-   "description": "Browser UI for uploading and publishing a video, a photo or a photo carousel with Upload-Post.",
+   "description": "Browser UI for uploading and publishing a video, a photo, a photo carousel or a PDF document (LinkedIn) with Upload-Post.",
    "mimeType": "text/html+skybridge",
    "_meta": {
     "ui": {
@@ -20,7 +20,7 @@
       "resourceDomains": []
      }
     },
-    "openai/widgetDescription": "A compact Upload-Post uploader that stages a local video, or one or more images for a carousel, in Upload-Post/R2, then publishes through upload_video or upload_photos.",
+    "openai/widgetDescription": "A compact Upload-Post uploader that stages a local video, one or more images for a carousel, or a PDF document for LinkedIn, in Upload-Post/R2, then publishes through upload_video, upload_photos or upload_document.",
     "openai/widgetPrefersBorder": true,
     "openai/widgetDomain": "https://mcp.upload-post.com",
     "openai/widgetCSP": {
@@ -54,7 +54,7 @@
        "resourceDomains": []
       }
      },
-     "openai/widgetDescription": "A compact Upload-Post uploader that stages a local video, or one or more images for a carousel, in Upload-Post/R2, then publishes through upload_video or upload_photos.",
+     "openai/widgetDescription": "A compact Upload-Post uploader that stages a local video, one or more images for a carousel, or a PDF document for LinkedIn, in Upload-Post/R2, then publishes through upload_video, upload_photos or upload_document.",
      "openai/widgetPrefersBorder": true,
      "openai/widgetDomain": "https://mcp.upload-post.com",
      "openai/widgetCSP": {

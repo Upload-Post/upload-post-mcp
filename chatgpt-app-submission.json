@@ -883,6 +883,14 @@
       "expected_output_url": null
     },
     {
+      "description": "Open the browser upload flow in document mode for a LinkedIn PDF.",
+      "user_prompt": "Open the Upload-Post Studio so I can publish a PDF document to LinkedIn with profile automated-tests and the title \"OpenAI app review document\". Do not publish until I choose the file in the Studio.",
+      "file_attachment_urls": null,
+      "tools_triggered": "open_upload_studio",
+      "expected_output": "Opens the Upload Studio in document mode with automated-tests, LinkedIn, and the requested title prefilled, without publishing automatically.",
+      "expected_output_url": null
+    },
+    {
       "description": "Inspect the configured demo profile and its connected LinkedIn pages.",
       "user_prompt": "Show my Upload-Post profiles and list the LinkedIn company pages available for profile automated-tests",
       "file_attachment_urls": null,

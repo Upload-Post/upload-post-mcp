@@ -417,6 +417,18 @@ const called = (account, method) => account.calls.filter((c) => c[0] === method)
   const video = await s.client.callTool({ name: "open_upload_studio", arguments: {} });
   assert.equal(video.structuredContent.mediaType, "video");
   assert.equal(video.structuredContent.instagramMediaType, "REELS");
+  // Document mode (ticket 9736): a PDF is a LinkedIn-only post.
+  const doc = await s.client.callTool({
+    name: "open_upload_studio",
+    arguments: { mediaType: "document", platforms: ["instagram", "tiktok"], title: "Deck" },
+  });
+  assert.equal(doc.isError, undefined);
+  assert.equal(doc.structuredContent.mediaType, "document");
+  assert.deepEqual(doc.structuredContent.platforms, ["linkedin"], "documents only go to LinkedIn");
+  assert.equal(doc.structuredContent.title, "Deck");
+  assert.match(doc.content[0].text, /document studio is ready/);
+  const docDefault = await s.client.callTool({ name: "open_upload_studio", arguments: { mediaType: "document" } });
+  assert.deepEqual(docDefault.structuredContent.platforms, ["linkedin"]);
   await s.close();
 
   // Prefills "default" when present even with multiple profiles.
@@ -479,7 +491,7 @@ const called = (account, method) => account.calls.filter((c) => c[0] === method)
     documentPathOrUrl: "/mnt/data/deck.pdf",
   });
   assert.equal(r.isError, true);
-  assert.match(r.text, /open_upload_studio/);
+  assert.match(r.text, /open_upload_studio with mediaType "document"/);
   assert.match(r.text, /upload_document/);
   assert.equal(called(account, "uploadDocument").length, 0);
   await s.close();

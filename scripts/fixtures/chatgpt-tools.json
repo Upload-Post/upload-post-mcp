@@ -1150,7 +1150,7 @@
  {
   "name": "upload_document",
   "title": "Upload document (LinkedIn)",
-  "description": "Publish a document (PDF / PPT / PPTX / DOC / DOCX) to LinkedIn. Title is required. `firstComment` posts a comment under the document right after it is published. LinkedIn mentions: write @[Exact Page Name](urn:li:organization:ID), @[Name](urn:li:person:ID) or @company-vanity in the LinkedIn text. A company name must match the Page's name on LinkedIn exactly, capitals included, or it is published as plain text.",
+  "description": "Publish a document (PDF / PPT / PPTX / DOC / DOCX) to LinkedIn. Title is required. `firstComment` posts a comment under the document right after it is published. LinkedIn mentions: write @[Exact Page Name](urn:li:organization:ID), @[Name](urn:li:person:ID) or @company-vanity in the LinkedIn text. A company name must match the Page's name on LinkedIn exactly, capitals included, or it is published as plain text. `documentPathOrUrl` must be a public or signed HTTPS URL (a Google Drive link shared with anyone with the link works). For a PDF the user attached in the chat or keeps on their device, call open_upload_studio with mediaType \"document\" instead of passing /mnt/data or another mounted path: a hosted MCP server cannot read those files.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -1227,6 +1227,17 @@
   },
   "execution": {
    "taskSupport": "forbidden"
+  },
+  "_meta": {
+   "ui": {
+    "visibility": [
+     "model",
+     "app"
+    ]
+   },
+   "openai/widgetAccessible": true,
+   "openai/toolInvocation/invoking": "Uploading document…",
+   "openai/toolInvocation/invoked": "Upload started"
   }
  },
  {
@@ -4554,7 +4565,7 @@
  {
   "name": "open_upload_studio",
   "title": "Open upload studio",
-  "description": "Open the upload studio in the user's browser for local or attached videos AND images (one photo or a carousel of up to 10 images). Use this FIRST when the user attaches a video or image(s) and does not provide a public HTTPS URL. Do not try upload_video or upload_photos with /mnt/data, sandbox, or other mounted local paths first: a hosted MCP server cannot read files on the client's machine. Pass `mediaType: \"photos\"` for images/carousels and `\"video\"` (default) for a video. The Studio lets the user select the file(s) in the browser, stages them in short-lived Upload-Post storage, and publishes them through Upload-Post; for photos it can also hand the staged media URLs back to you, in order, to pass to upload_photos (for example to set a different caption per platform). Reddit posting is currently unavailable (error_code=reddit_unavailable) until the Reddit app is restored. Do not use reddit as a publish target.",
+  "description": "Open the upload studio in the user's browser for local or attached videos, images (one photo or a carousel of up to 10 images) AND PDF documents for LinkedIn. Use this FIRST when the user attaches a video, image(s) or a PDF and does not provide a public HTTPS URL. Do not try upload_video, upload_photos or upload_document with /mnt/data, sandbox, or other mounted local paths first: a hosted MCP server cannot read files on the client's machine. Pass `mediaType: \"photos\"` for images/carousels, `\"document\"` for a PDF (published to LinkedIn as a native document post; a title is required) and `\"video\"` (default) for a video. The Studio lets the user select the file(s) in the browser, stages them unchanged in short-lived Upload-Post storage, and publishes them through Upload-Post; for photos it can also hand the staged media URLs back to you, in order, to pass to upload_photos (for example to set a different caption per platform), and for a document it can hand back the staged URL to pass to upload_document. Reddit posting is currently unavailable (error_code=reddit_unavailable) until the Reddit app is restored. Do not use reddit as a publish target.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -4562,9 +4573,10 @@
      "type": "string",
      "enum": [
       "video",
-      "photos"
+      "photos",
+      "document"
      ],
-     "description": "What the user wants to publish: \"video\" (default) or \"photos\" (one image or a carousel)."
+     "description": "What the user wants to publish: \"video\" (default), \"photos\" (one image or a carousel) or \"document\" (a PDF for LinkedIn)."
     },
     "user": {
      "type": "string",
@@ -4627,7 +4639,8 @@
      "type": "string",
      "enum": [
       "video",
-      "photos"
+      "photos",
+      "document"
      ]
     },
     "user": {

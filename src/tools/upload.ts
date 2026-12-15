@@ -554,7 +554,7 @@ export function assertNoServerPaths(
       if (typeof item !== "string" && field !== "youtubeSubtitles.file") continue;
       const studioHint =
         field === "documentPathOrUrl"
-          ? 'To publish a PDF from the user\'s device, stage it first (create_media_upload with mediaType "document", or open_upload_studio with platforms ["linkedin"] in ChatGPT — the Studio accepts PDFs and stages them for upload_document) and pass the returned media_url.'
+          ? 'To publish a PDF from the user\'s device, stage it first (create_media_upload with mediaType "document", or open_upload_studio with mediaType "document" in ChatGPT — the Studio accepts PDFs and stages them for upload_document) and pass the returned media_url.'
           : "To publish a file from the user's device, stage it first (create_media_upload, or open_upload_studio in ChatGPT) and pass the returned media_url.";
       throw new Error(
         `\`${field}\` must be a public http(s) URL. This hosted server cannot read file paths. ${studioHint}`
@@ -713,6 +713,15 @@ const COMPOSER_NOTE_TEXT =
 const UPLOAD_TEXT_DESCRIPTION =
   "Publish a text-only post. `linkUrl` (or platform-specific *LinkUrl) attaches a link preview where supported. " +
   LINKEDIN_MENTIONS;
+
+const UPLOAD_DOCUMENT_DESCRIPTION =
+  "Publish a document (PDF / PPT / PPTX / DOC / DOCX) to LinkedIn. Title is required. `firstComment` posts a comment under the document right after it is published. " +
+  LINKEDIN_MENTIONS;
+
+// ChatGPT only: the Studio is the way to publish a PDF the user attached.
+const UPLOAD_DOCUMENT_DESCRIPTION_CHATGPT =
+  UPLOAD_DOCUMENT_DESCRIPTION +
+  " `documentPathOrUrl` must be a public or signed HTTPS URL (a Google Drive link shared with anyone with the link works). For a PDF the user attached in the chat or keeps on their device, call open_upload_studio with mediaType \"document\" instead of passing /mnt/data or another mounted path: a hosted MCP server cannot read those files.";
 
 const HOSTED_PATH_STUDIO_PHOTOS =
   "The MCP server cannot read mounted paths such as /mnt/data, so it cannot see images attached in the chat. Call open_upload_studio with mediaType \"photos\" so the user can select the image(s) in the browser (several for a carousel). The Studio stages them through Upload-Post and publishes them, or returns the staged media URLs in order; pass those URLs to upload_photos.";
@@ -920,13 +929,11 @@ export function registerUploadTools(
     })
   );
 
-  server.registerTool(
+  const uploadDocumentTool = server.registerTool(
     "upload_document",
     {
       title: "Upload document (LinkedIn)",
-      description:
-        "Publish a document (PDF / PPT / PPTX / DOC / DOCX) to LinkedIn. Title is required. `firstComment` posts a comment under the document right after it is published. " +
-        LINKEDIN_MENTIONS,
+      description: UPLOAD_DOCUMENT_DESCRIPTION_CHATGPT,
       inputSchema: {
         documentPathOrUrl: z.string(),
         title: z.string(),
@@ -949,6 +956,15 @@ export function registerUploadTools(
         openWorldHint: true,
         destructiveHint: false,
       },
+      _meta: {
+        ui: {
+          visibility: ["model", "app"],
+        },
+        // The Upload Studio publishes a staged PDF through this tool.
+        "openai/widgetAccessible": true,
+        "openai/toolInvocation/invoking": "Uploading document…",
+        "openai/toolInvocation/invoked": "Upload started",
+      },
     },
     safeUpload(client, async (args) => {
       const { documentPathOrUrl, ...rest } = args as {
@@ -958,7 +974,7 @@ export function registerUploadTools(
       if (looksLikeHostedAttachmentPath(documentPathOrUrl)) {
         throw new Error(
           isChatGpt(ctx)
-            ? 'This looks like a hosted attachment path. The MCP server cannot read mounted paths such as /mnt/data. Call open_upload_studio with platforms ["linkedin"] so the user can select the PDF in the browser; the Studio stages it and publishes it with upload_document (or returns the staged media URL to pass here).'
+            ? 'This looks like a hosted attachment path. The MCP server cannot read mounted paths such as /mnt/data. Call open_upload_studio with mediaType "document" so the user can select the PDF in the browser; the Studio stages it and publishes it with upload_document (or returns the staged media URL to pass here).'
             : "This looks like a hosted attachment path. The MCP server cannot read mounted paths such as /mnt/data. " + localFileGuidance(ctx)
         );
       }
@@ -978,6 +994,7 @@ export function registerUploadTools(
         paramsSchema: uploadVideoShape(VIDEO_PATH_OR_URL_DESCRIPTION_OTHER),
       });
       uploadPhotosTool.update({ description: uploadPhotosDescriptionOther(profileCtx) });
+      uploadDocumentTool.update({ description: UPLOAD_DOCUMENT_DESCRIPTION });
       uploadTextTool.update({
         description: showsMcpAppsViews(profileCtx)
           ? `${UPLOAD_TEXT_DESCRIPTION} ${COMPOSER_NOTE_TEXT} ${REPEATED_CALL_NOTE}`

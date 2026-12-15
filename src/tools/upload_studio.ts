@@ -39,7 +39,7 @@ const R2_CONNECT_DOMAINS = (
 
 /** REELS/STORIES for video, IMAGE (feed)/STORIES for photos. */
 const InstagramMediaType = z.enum(["REELS", "STORIES", "IMAGE"]);
-const StudioMediaType = z.enum(["video", "photos"]);
+const StudioMediaType = z.enum(["video", "photos", "document"]);
 const StudioPlatform = z
   .enum([
     ...new Set([...VideoPlatform.options, ...PhotoPlatform.options]),
@@ -90,7 +90,7 @@ const resourceMeta = {
     },
   },
   "openai/widgetDescription":
-    "A compact Upload-Post uploader that stages a local video, or one or more images for a carousel, in Upload-Post/R2, then publishes through upload_video or upload_photos.",
+    "A compact Upload-Post uploader that stages a local video, one or more images for a carousel, or a PDF document for LinkedIn, in Upload-Post/R2, then publishes through upload_video, upload_photos or upload_document.",
   "openai/widgetPrefersBorder": true,
   "openai/widgetDomain": WIDGET_DOMAIN,
   "openai/widgetCSP": {
@@ -133,7 +133,7 @@ export function registerUploadStudio(server: McpServer, client?: UploadPostMcpCl
     UPLOAD_STUDIO_URI,
     {
       title: "Upload-Post Upload Studio",
-      description: "Browser UI for uploading and publishing a video, a photo or a photo carousel with Upload-Post.",
+      description: "Browser UI for uploading and publishing a video, a photo, a photo carousel or a PDF document (LinkedIn) with Upload-Post.",
       mimeType: "text/html+skybridge",
       _meta: meta,
     },
@@ -154,13 +154,13 @@ export function registerUploadStudio(server: McpServer, client?: UploadPostMcpCl
     {
       title: "Open upload studio",
       description:
-        "Open the upload studio in the user's browser for local or attached videos AND images (one photo or a carousel of up to " +
+        "Open the upload studio in the user's browser for local or attached videos, images (one photo or a carousel of up to " +
         STUDIO_MAX_PHOTOS +
-        " images). Use this FIRST when the user attaches a video or image(s) and does not provide a public HTTPS URL. Do not try upload_video or upload_photos with /mnt/data, sandbox, or other mounted local paths first: a hosted MCP server cannot read files on the client's machine. Pass `mediaType: \"photos\"` for images/carousels and `\"video\"` (default) for a video. The Studio lets the user select the file(s) in the browser, stages them in short-lived Upload-Post storage, and publishes them through Upload-Post; for photos it can also hand the staged media URLs back to you, in order, to pass to upload_photos (for example to set a different caption per platform). " +
+        " images) AND PDF documents for LinkedIn. Use this FIRST when the user attaches a video, image(s) or a PDF and does not provide a public HTTPS URL. Do not try upload_video, upload_photos or upload_document with /mnt/data, sandbox, or other mounted local paths first: a hosted MCP server cannot read files on the client's machine. Pass `mediaType: \"photos\"` for images/carousels, `\"document\"` for a PDF (published to LinkedIn as a native document post; a title is required) and `\"video\"` (default) for a video. The Studio lets the user select the file(s) in the browser, stages them unchanged in short-lived Upload-Post storage, and publishes them through Upload-Post; for photos it can also hand the staged media URLs back to you, in order, to pass to upload_photos (for example to set a different caption per platform), and for a document it can hand back the staged URL to pass to upload_document. " +
         REDDIT_UNAVAILABLE,
       inputSchema: {
         mediaType: StudioMediaType.optional().describe(
-          "What the user wants to publish: \"video\" (default) or \"photos\" (one image or a carousel)."
+          "What the user wants to publish: \"video\" (default), \"photos\" (one image or a carousel) or \"document\" (a PDF for LinkedIn)."
         ),
         user: z.string().optional().describe("Optional Upload-Post profile name to prefill."),
         platforms: z
@@ -219,11 +219,14 @@ export function registerUploadStudio(server: McpServer, client?: UploadPostMcpCl
       // REELS is video-only and IMAGE photo-only; fall back to that kind's default.
       const instagramMediaType =
         !ig || (mediaType === "photos" ? ig === "REELS" : ig === "IMAGE") ? igDefault : ig;
-      const platforms = input.platforms?.length ? input.platforms : ["instagram"];
+      // A document is a LinkedIn-only post, whatever platforms were asked for.
+      const platforms =
+        mediaType === "document" ? ["linkedin"] : input.platforms?.length ? input.platforms : ["instagram"];
       // With the embed switch on, a one-time code for the web composer, for the
       // widget only (`_meta`). Without one the widget keeps its own form.
       let composerMeta: Record<string, unknown> | undefined;
-      if (embed && client) {
+      // The web composer has no document mode: a PDF keeps the widget's own form.
+      if (embed && client && mediaType !== "document") {
         try {
           const session = await mintComposerSession(client, user || undefined);
           const { prefill } = buildPrefill({
@@ -259,6 +262,8 @@ export function registerUploadStudio(server: McpServer, client?: UploadPostMcpCl
             text:
               mediaType === "photos"
                 ? "Upload-Post photo studio is ready. The user selects one image or several for a carousel."
+                : mediaType === "document"
+                ? "Upload-Post document studio is ready. The user selects a PDF to publish to LinkedIn."
                 : "Upload-Post video studio is ready.",
           },
         ],
