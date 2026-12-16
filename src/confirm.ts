@@ -426,7 +426,7 @@ export const GATES: Record<string, Gate> = {
   },
   manage_chatgpt_ads: { describe: describeAdsAction },
   manage_tiktok_ads: {
-    only: "`resume_*`, `delete_*`, `disconnect`, budget changes (`update_*` with a budget) and creating anything with status active",
+    only: "`resume_*`, `delete_*`, `disconnect`, budget changes (`update_*` with a budget), creating anything with status active, and `api_call` writes that delete, cannot be undone, move money, enable or change budgets or bids",
     describe: describeTiktokAdsAction,
   },
   manage_pinterest_ads: {

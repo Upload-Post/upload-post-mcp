@@ -9,7 +9,10 @@
  *   - what can spend money or cannot be undone (resume, delete, disconnect,
  *     budget changes, active creates) is behind the confirmation step; deletes
  *     also need the API's confirm: true; pausing and paused drafts run at once;
- *   - the Spark authorization of the profile's own post is not offered.
+ *   - the Spark authorization of the profile's own post is not offered;
+ *   - the gateway (capabilities, api_operations, api_get, api_call) sends
+ *     TikTok's own paths and fields, and api_call asks for confirmation only
+ *     when it can spend money or cannot be undone.
  * The HTTP layer is replaced by an in-memory fake. Run after `npm run build`.
  */
 import assert from "node:assert/strict";
@@ -188,6 +191,79 @@ assert.equal(last(s).data.pixel_id, "7400", "the pixel that tracks an ad goes wi
 
 r = await s.call("tiktok_ads_read", { action: "insights", params: { level: "ad", ids: "a1", web_events: true } });
 assert.equal(last(s).params.web_events, true);
+
+// --- Gateway: any TikTok Marketing API operation --------------------------------
+assert.match(read.description, /api_operations/);
+assert.match(read.description, /capabilities/);
+assert.match(manage.description, /api_call/);
+assert.match(manage.description, /created PAUSED \(operation_status DISABLE\)/);
+assert.match(manage.description, /money .*confirm: true .*may be unavailable/);
+for (const tool of [read, manage]) {
+  assert.doesNotMatch(tool.description, /allow-?list|telegram|environment variable|switch(ed)? on/i, `${tool.name}: nothing internal (public repo)`);
+}
+assert.ok(manage.inputSchema.properties.action.enum.includes("api_call"));
+for (const a of ["capabilities", "api_operations", "api_get"]) assert.ok(read.inputSchema.properties.action.enum.includes(a), a);
+
+s.calls.length = 0;
+r = await s.call("tiktok_ads_read", { action: "capabilities", advertiser_id: "7300", campaign_id: "stray" });
+assert.ok(!r.isError, JSON.stringify(r.content));
+assert.equal(last(s).url, `${T}/capabilities`);
+assert.deepEqual(last(s).params, { advertiser_id: "7300" });
+
+r = await s.call("tiktok_ads_read", { action: "api_operations", endpoint: "stray", params: { area: "reporting", q: "report" } });
+assert.equal(last(s).url, `${T}/api`);
+assert.deepEqual(last(s).params, { area: "reporting", q: "report" });
+
+r = await s.call("tiktok_ads_read", {
+  action: "api_get", endpoint: "/open_api/v1.3/report/integrated/get/", profile_username: "my-profile",
+  params: { report_type: "BASIC", dimensions: ["campaign_id"], filtering: { campaign_ids: ["1"] }, page: 2 },
+});
+assert.equal(last(s).method, "GET");
+assert.equal(last(s).url, `${T}/api/report/integrated/get/`);
+assert.deepEqual(last(s).params, {
+  profile_username: "my-profile", report_type: "BASIC", dimensions: '["campaign_id"]', filtering: '{"campaign_ids":["1"]}', page: 2,
+}, "TikTok reads lists and objects of a GET as JSON");
+
+r = await s.call("tiktok_ads_read", { action: "api_get", endpoint: "campaign/../oauth2" });
+assert.ok(r.isError, "no path tricks in the endpoint");
+assert.equal(s.calls.length, 3);
+
+s.calls.length = 0;
+const create = { campaign_name: "Winter", objective_type: "TRAFFIC", budget_mode: "BUDGET_MODE_DAY", budget: 50, idempotency_key: "w-1" };
+r = await s.call("manage_tiktok_ads", { action: "api_call", endpoint: "campaign/create", advertiser_id: "7300", params: create });
+assert.ok(!isPreview(r) && !r.isError, "a paused create spends nothing: no confirmation");
+assert.equal(last(s).method, "POST");
+assert.equal(last(s).url, `${T}/api/campaign/create/`);
+assert.deepEqual(last(s).params, { advertiser_id: "7300" });
+assert.deepEqual(last(s).data, create, "TikTok's body goes as is (the API makes it DISABLE)");
+
+r = await s.call("manage_tiktok_ads", { action: "api_call", method: "GET", endpoint: "adgroup/get", params: { fields: ["adgroup_id"] } });
+assert.ok(!isPreview(r));
+assert.equal(last(s).method, "GET");
+assert.deepEqual(last(s).params, { fields: '["adgroup_id"]' });
+
+s.calls.length = 0;
+const previews = [
+  [{ endpoint: "campaign/status/update", params: { campaign_ids: ["1"], operation_status: "ENABLE" } }, /status ENABLE: it can start spending/],
+  [{ endpoint: "campaign/status/update", params: { campaign_ids: ["1"], operation_status: "DELETE" } }, /Deletes through TikTok's campaign\/status\/update/],
+  [{ endpoint: "dmp/custom_audience/delete", params: { custom_audience_ids: ["1"] } }, /cannot be undone/],
+  [{ endpoint: "/bc/transfer/", params: { bc_id: "1", transfer_type: "RECHARGE", cash_amount: 10 } }, /moves or commits money\. TikTok charges/],
+  [{ endpoint: "adgroup/budget/update", params: { budget: [{ adgroup_id: "1", budget: 40 }] } }, /Changes budget through/],
+  [{ endpoint: "term/confirm", params: { term_type: "LEAD_GEN" } }, /cannot be undone/],
+];
+for (const [args, text] of previews) {
+  r = await s.call("manage_tiktok_ads", { action: "api_call", ...args });
+  assert.ok(isPreview(r), `${args.endpoint} needs confirmation`);
+  assert.match(r.structuredContent.result.action, text);
+}
+assert.equal(s.calls.length, 0, "nothing sent before confirmation");
+
+r = await s.call("manage_tiktok_ads", {
+  action: "api_call", endpoint: "campaign/status/update", confirm: true, confirmed: true,
+  params: { campaign_ids: ["1"], operation_status: "DELETE" },
+});
+assert.equal(last(s).url, `${T}/api/campaign/status/update/`);
+assert.deepEqual(last(s).data, { campaign_ids: ["1"], operation_status: "DELETE", confirm: true }, "the API's confirm goes in the body");
 
 await s.close();
 console.log("check-tiktok-ads: ok");
