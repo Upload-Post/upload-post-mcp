@@ -249,7 +249,8 @@ async function callTiktokGateway(
       if (v === undefined) continue;
       query[k] = v !== null && typeof v === "object" ? JSON.stringify(v) : v;
     }
-    return client.request("GET", path, { query });
+    // TikTok's JSON, or the file of a download operation as { file: {...} }.
+    return client.request("GET", path, { query, mayBeFile: true });
   }
   const body: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(fields)) if (v !== undefined) body[k] = v;
@@ -305,7 +306,8 @@ async function callAreaRoute(client: UploadPostMcpClient, name: string, input: R
       // The API decodes JSON lists and objects of the query string, as TikTok reads them.
       query[k] = typeof v === "object" ? JSON.stringify(v) : v;
     }
-    return client.request("GET", path, { query });
+    // A file answer (a finished invoice or report task) comes back as { file: {...} }.
+    return client.request("GET", path, { query, mayBeFile: route.f?.includes("binary") });
   }
   return client.request(route.m, path, { query, body: fields });
 }
@@ -315,6 +317,7 @@ const FLAG_TEXT: Record<string, string> = {
   money: "moves or commits money: confirm: true, and it may be unavailable for the ad account (403 tiktok_ads_spend_ops_disabled / tiktok_ads_budget_locked)",
   paused: "created paused (operation_status DISABLE) unless a status is sent",
   file: "answers a file (CSV text)",
+  binary: "answers JSON, or the file itself as { file: { content_type, size_bytes, content_base64 } } (base64 up to 1 MB)",
 };
 
 /** describe_actions: the area actions, answered from the generated table (no API call). */

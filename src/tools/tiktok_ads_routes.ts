@@ -5,7 +5,8 @@
 // m, p method and path under /uploadposts/ads/tiktok; s summary; e TikTok's
 // Marketing API endpoint; req / opt the API's parameter names (path, query or
 // JSON body); f flags: confirm (needs confirm: true), money (moves or commits
-// money), paused (created paused unless a status is sent), file (answers a file);
+// money), paused (created paused unless a status is sent), file (answers a CSV file),
+// binary (answers JSON or the file itself);
 // d id of TikTok's documentation page (business-api.tiktok.com/portal/docs?id=).
 
 export interface AreaRoute {
@@ -28,7 +29,7 @@ export const AREA_ROUTES: Record<string, AreaRoute> = {
   account_get_business_center_activity_log: { k: "r", a: "account", m: "GET", p: "/business-centers/{bc_id}/activity-log", s: "Business Center activity log", e: "/changelog/get/", req: ["bc_id"], opt: ["filtering","lang","sort_field","sort_type","page","page_size"], d: "1820767460168705" },
   account_get_business_center_advertiser_attributes: { k: "r", a: "account", m: "GET", p: "/business-centers/{bc_id}/advertiser-attributes", s: "Currencies and registration areas for ad accounts", e: "/bc/advertiser/attribute/", req: ["bc_id"], d: "1775752357139457" },
   account_get_business_center_balance: { k: "r", a: "account", m: "GET", p: "/business-centers/{bc_id}/balance", s: "Business Center balance", e: "/bc/balance/get/", req: ["bc_id"], opt: ["payment_portfolio_id"], d: "1739939128198145" },
-  account_get_business_center_invoice_task: { k: "r", a: "account", m: "GET", p: "/business-centers/{bc_id}/invoice-tasks/{task_id}", s: "Invoice download task", e: "/bc/invoice/task/get/", req: ["bc_id","task_id"], d: "1754000480307265" },
+  account_get_business_center_invoice_task: { k: "r", a: "account", m: "GET", p: "/business-centers/{bc_id}/invoice-tasks/{task_id}", s: "Invoice download task", e: "/bc/invoice/task/get/", req: ["bc_id","task_id"], f: "binary", d: "1754000480307265" },
   account_get_business_center_unpaid_amount: { k: "r", a: "account", m: "GET", p: "/business-centers/{bc_id}/invoices/unpaid", s: "Unpaid amount of a Business Center", e: "/bc/invoice/unpaid/get/", req: ["bc_id","invoice_type"], d: "1740295904843777" },
   account_get_terms: { k: "r", a: "account", m: "GET", p: "/terms", s: "TikTok Terms text", e: "/term/get/", req: ["term_type"], opt: ["lang"], d: "1737191909315585" },
   account_get_terms_status: { k: "r", a: "account", m: "GET", p: "/terms/status", s: "Whether the ad account signed TikTok Terms", e: "/term/check/", req: ["term_type"], d: "1737192304571394" },
@@ -281,7 +282,7 @@ export const AREA_ROUTES: Record<string, AreaRoute> = {
   engagement_delete_test_lead: { k: "w", a: "engagement", m: "POST", p: "/leads/test/delete", s: "Delete a TikTok test lead", e: "/page/lead/mock/delete/", req: ["lead_id"], opt: ["library_id"], f: "confirm", d: "1739049313198081" },
   engagement_download_ad_comment_export: { k: "r", a: "engagement", m: "GET", p: "/comments/exports/{task_id}/download", s: "Download exported TikTok ad comments", e: "/comment/task/download/", req: ["task_id"], f: "file", d: "1738088341958658" },
   engagement_download_blocked_word_export: { k: "r", a: "engagement", m: "GET", p: "/blocked-words/exports/{task_id}/download", s: "Download exported TikTok blocked words", e: "/blockedword/task/download/", req: ["task_id"], f: "file", d: "1739029325203457" },
-  engagement_download_leads: { k: "r", a: "engagement", m: "GET", p: "/leads/tasks/{task_id}/download", s: "Download TikTok leads", e: "/page/lead/task/download/", req: ["task_id"], opt: ["library_id","lead_region"], f: "file", d: "1739053563877378" },
+  engagement_download_leads: { k: "r", a: "engagement", m: "GET", p: "/leads/tasks/{task_id}/download", s: "Download TikTok leads", e: "/page/lead/task/download/", req: ["task_id"], opt: ["library_id","lead_region"], f: "binary", d: "1739053563877378" },
   engagement_get_ad_comment_export: { k: "r", a: "engagement", m: "GET", p: "/comments/exports/{task_id}", s: "Status of a TikTok comment export", e: "/comment/task/check/", req: ["task_id"], d: "1738088242659330" },
   engagement_get_blocked_word_export: { k: "r", a: "engagement", m: "GET", p: "/blocked-words/exports/{task_id}", s: "Status of a TikTok blocked word export", e: "/blockedword/task/check/", req: ["task_id"], d: "1739029311687681" },
   engagement_get_lead: { k: "r", a: "engagement", m: "GET", p: "/leads", s: "Get a TikTok Instant Form or direct message lead", e: "/lead/get/", req: ["lead_source"], opt: ["library_id","page_id"], d: "1832112833212434" },
@@ -337,8 +338,8 @@ export const AREA_ROUTES: Record<string, AreaRoute> = {
   reporting_create_mmm_request: { k: "w", a: "reporting", m: "POST", p: "/mmm/requests", s: "Request TikTok Media Mix Modeling data", e: "/mmm/api/create/", req: ["request_info"], opt: ["email","advertiser_ids"], d: "1825299567855617" },
   reporting_create_report_task: { k: "w", a: "reporting", m: "POST", p: "/reports/tasks", s: "Create an asynchronous TikTok Ads report task", e: "/report/task/create/", req: ["report_type","dimensions"], opt: ["advertiser_ids","service_type","data_level","metrics","start_date","end_date","query_lifetime","order_field","order_type","enable_report_title_translation","output_format","file_name","filtering"], d: "1740302766489602" },
   reporting_download_change_log_task: { k: "r", a: "reporting", m: "GET", p: "/change-log/tasks/{task_id}/download", s: "Download a TikTok Ads change log", e: "/changelog/task/download/", req: ["task_id"], opt: ["format"], f: "file", d: "1739924165710849" },
-  reporting_download_mmm_request: { k: "r", a: "reporting", m: "GET", p: "/mmm/requests/{mmm_request_id}/download", s: "Download TikTok MMM data", e: "/mmm/api/download/", req: ["mmm_request_id"], opt: ["stream"], d: "1825299584678017" },
-  reporting_download_report_task: { k: "r", a: "reporting", m: "GET", p: "/reports/tasks/{task_id}/download", s: "Download a TikTok Ads report task", e: "/report/task/download/", req: ["task_id"], opt: ["stream"], d: "1740302808815618" },
+  reporting_download_mmm_request: { k: "r", a: "reporting", m: "GET", p: "/mmm/requests/{mmm_request_id}/download", s: "Download TikTok MMM data", e: "/mmm/api/download/", req: ["mmm_request_id"], opt: ["stream"], f: "binary", d: "1825299584678017" },
+  reporting_download_report_task: { k: "r", a: "reporting", m: "GET", p: "/reports/tasks/{task_id}/download", s: "Download a TikTok Ads report task", e: "/report/task/download/", req: ["task_id"], opt: ["stream"], f: "binary", d: "1740302808815618" },
   reporting_get_ad_benchmarks: { k: "r", a: "reporting", m: "GET", p: "/reports/ad-benchmarks", s: "TikTok Ads benchmarks of your ads", e: "/report/ad_benchmark/get/", req: ["dimensions","filtering"], opt: ["compare_time_window","metrics_fields","sort_field","sort_type","page","page_size"], d: "1738824501176321" },
   reporting_get_bid_protection: { k: "r", a: "reporting", m: "GET", p: "/reports/bid-protection", s: "TikTok Ads bid protection statuses", e: "/report/bid_protection/status/get/", req: ["data_level","query_ids"], d: "1874392512912449" },
   reporting_get_bid_protection_history: { k: "r", a: "reporting", m: "GET", p: "/reports/bid-protection/history", s: "TikTok Ads bid protection history", e: "/report/bid_protection/detail/get/", req: ["data_level","query_ids","start_date","end_date"], d: "1874392516418561" },

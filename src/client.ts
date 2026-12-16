@@ -53,6 +53,34 @@ export interface EmbedSession {
  *
  * The MCP layer never reaches Upload-Post by any other route.
  */
+
+/** Largest file returned inline (base64) by a call whose answer may be a file. */
+const MAX_INLINE_FILE_BYTES = 1024 * 1024;
+
+/**
+ * An answer read as bytes that may be JSON or a file: the parsed JSON, the text
+ * of a text file, or `{ file: { content_type, size_bytes, content_base64? } }`
+ * (the bytes only up to 1 MB).
+ */
+export function decodeAnswer(data: unknown, contentType: unknown): unknown {
+  if (!Buffer.isBuffer(data) && !(data instanceof ArrayBuffer) && !ArrayBuffer.isView(data)) return data;
+  const bytes = Buffer.from(data as ArrayBuffer);
+  const type = String(contentType ?? "").split(";")[0].trim().toLowerCase();
+  if (type === "application/json" || type.endsWith("+json") || !type) {
+    const text = bytes.toString("utf8");
+    try {
+      return text ? JSON.parse(text) : {};
+    } catch {
+      return text;
+    }
+  }
+  if (type.startsWith("text/")) return bytes.toString("utf8");
+  const file: Record<string, unknown> = { content_type: type, size_bytes: bytes.length };
+  if (bytes.length <= MAX_INLINE_FILE_BYTES) file.content_base64 = bytes.toString("base64");
+  else file.note = "Too large to return here: download it with the Upload-Post API or SDK.";
+  return { success: true, file };
+}
+
 export class UploadPostMcpClient {
   readonly sdk: UploadPost;
   readonly http: AxiosInstance;
@@ -89,7 +117,7 @@ export class UploadPostMcpClient {
   async request<T = unknown>(
     method: "GET" | "POST" | "DELETE" | "PATCH" | "PUT",
     path: string,
-    options: { body?: unknown; query?: Record<string, unknown>; headers?: Record<string, string> } = {}
+    options: { body?: unknown; query?: Record<string, unknown>; headers?: Record<string, string>; mayBeFile?: boolean } = {}
   ): Promise<T> {
     const config: AxiosRequestConfig = {
       method,
@@ -97,12 +125,14 @@ export class UploadPostMcpClient {
       params: options.query,
       data: options.body,
       ...(options.headers ? { headers: options.headers } : {}),
+      ...(options.mayBeFile ? { responseType: "arraybuffer" } : {}),
     };
     const res = await this.http.request<T>(config);
+    const data = options.mayBeFile ? (decodeAnswer(res.data, res.headers?.["content-type"]) as T) : res.data;
     if (res.status < 200 || res.status >= 300) {
-      throw apiError(method, path, res.status, res.data);
+      throw apiError(method, path, res.status, data);
     }
-    return res.data;
+    return data;
   }
 
   /**

@@ -407,5 +407,23 @@ for (const endpoint of ["gmv_max/exclusive_authorization/create", "bc/pixel/tran
   assert.match(r.structuredContent.result.action, /cannot be undone/, endpoint);
 }
 
+// An answer that may be a file: JSON stays JSON, a file comes back described (base64 up to 1 MB).
+{
+  const { decodeAnswer } = await import("../dist/client.js");
+  const { AREA_ROUTES } = await import("../dist/tools/tiktok_ads_routes.js");
+  assert.ok(AREA_ROUTES.account_get_business_center_invoice_task.f?.split(",").includes("binary"), "invoice task may answer the xlsx");
+  assert.ok(AREA_ROUTES.reporting_download_report_task.f?.split(",").includes("binary"), "report task download may answer the file");
+  assert.deepEqual(decodeAnswer(Buffer.from('{"success":true,"data":{"status":"PROCESSING"}}'), "application/json; charset=utf-8"),
+    { success: true, data: { status: "PROCESSING" } });
+  const xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  assert.deepEqual(decodeAnswer(Buffer.from("PK\u0003\u0004"), xlsx),
+    { success: true, file: { content_type: xlsx, size_bytes: 4, content_base64: Buffer.from("PK\u0003\u0004").toString("base64") } });
+  assert.equal(decodeAnswer(Buffer.from("a,b\n"), "text/csv"), "a,b\n");
+  const big = decodeAnswer(Buffer.alloc(1024 * 1024 + 1), "application/zip");
+  assert.equal(big.file.content_base64, undefined);
+  assert.equal(big.file.size_bytes, 1024 * 1024 + 1);
+  assert.deepEqual(decodeAnswer({ already: "parsed" }, "application/json"), { already: "parsed" });
+}
+
 await s.close();
 console.log("check-tiktok-ads: ok");
