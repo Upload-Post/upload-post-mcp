@@ -2,7 +2,8 @@
 /**
  * Regression check for what the API switched on in production on 2026-11-25:
  * Facebook Page reads and video captions, the Pinterest API v5 gateway,
- * Instagram stories and tagged posts, Threads ghost posts, X mentions, reads,
+ * Instagram stories and tagged posts, Threads reads (and, since Meta approved
+ * them on 2026-12-17, Threads post and reply deletes), X mentions, reads,
  * lists and actions, WhatsApp extras, TikTok image comments and trending
  * searches.
  *   - ChatGPT sees none of it (its surface is the reviewed one);
@@ -17,6 +18,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { buildServer } from "../dist/server.js";
 import { UploadPostMcpClient } from "../dist/client.js";
+import { sdkOptionKeys } from "../dist/sdk-options.js";
 
 const NEW_TOOLS = [
   "facebook_page_read",
@@ -24,7 +26,7 @@ const NEW_TOOLS = [
   "pinterest_api_read",
   "manage_pinterest_api",
   "instagram_account_read",
-  "get_threads_ghost_posts",
+  "threads_read",
   "x_read",
   "manage_x_lists",
   "manage_whatsapp_number",
@@ -67,12 +69,14 @@ const props = (s, tool) => s.tools.get(tool).inputSchema.properties;
   assert.ok(!("imageUrl" in props(s, "create_comment")), "ChatGPT's create_comment is unchanged");
   assert.deepEqual(props(s, "get_suggestions").type.enum, ["hashtags", "keywords"], "ChatGPT's get_suggestions is unchanged");
   assert.ok(!("flow" in props(s, "send_dm")), "ChatGPT's send_dm is unchanged");
+  assert.ok(!props(s, "unpublish_post").platform.enum.includes("threads"), "ChatGPT's unpublish_post is unchanged");
+  assert.ok(!props(s, "delete_comment").platform.enum.includes("threads"), "ChatGPT's delete_comment is unchanged");
   await s.close();
 }
 
 const s = await connect("claude-ai");
 for (const name of NEW_TOOLS) assert.ok(s.tools.has(name), `claude-ai sees ${name}`);
-for (const name of ["facebook_page_read", "pinterest_api_read", "instagram_account_read", "get_threads_ghost_posts", "x_read"]) {
+for (const name of ["facebook_page_read", "pinterest_api_read", "instagram_account_read", "threads_read", "x_read"]) {
   assert.equal(s.tools.get(name).annotations.readOnlyHint, true, `${name} is read-only`);
 }
 
@@ -153,8 +157,64 @@ assert.deepEqual(last(s).params, { user: "brand", confirm: true });
 await s.call("instagram_account_read", { action: "tagged", user: "brand", limit: 10 });
 assert.equal(last(s).url, "/uploadposts/instagram/tagged");
 assert.deepEqual(last(s).params, { profile: "brand", limit: 10 });
-await s.call("get_threads_ghost_posts", { user: "brand", limit: 5 });
+await s.call("threads_read", { action: "ghost_posts", user: "brand", params: { limit: 5 } });
 assert.equal(last(s).url, "/uploadposts/threads/ghost-posts");
+assert.deepEqual(last(s).params, { limit: 5, user: "brand" });
+await s.call("threads_read", { action: "search", user: "brand", params: { q: "coffee", search_mode: "TAG", search_type: "RECENT" } });
+assert.equal(last(s).url, "/uploadposts/threads/search");
+assert.deepEqual(last(s).params, { q: "coffee", search_mode: "TAG", search_type: "RECENT", user: "brand" });
+await s.call("threads_read", { action: "profile_posts", user: "brand", username: "meta", params: { limit: 10 } });
+assert.equal(last(s).url, "/uploadposts/threads/profiles/meta/posts");
+assert.deepEqual(last(s).params, { limit: 10, user: "brand" }, "the username goes in the path only");
+await s.call("threads_read", { action: "location", user: "brand", location_id: "123" });
+assert.equal(last(s).url, "/uploadposts/threads/locations/123");
+await s.call("threads_read", { action: "pending_replies", user: "brand", params: { post_id: "178", approval_status: "pending" } });
+assert.equal(last(s).url, "/uploadposts/threads/pending-replies");
+assert.deepEqual(last(s).params, { post_id: "178", approval_status: "pending", user: "brand" });
+for (const [action, url] of [
+  ["mentions", "/uploadposts/threads/mentions"],
+  ["recent_searches", "/uploadposts/threads/search/recent"],
+  ["locations", "/uploadposts/threads/locations"],
+  ["geo_gating", "/uploadposts/threads/geo-gating"],
+]) {
+  await s.call("threads_read", { action, user: "brand" });
+  assert.equal(last(s).url, url, `threads_read ${action}`);
+  assert.equal(last(s).method.toUpperCase(), "GET");
+}
+n = s.calls.length;
+r = await s.call("threads_read", { action: "profile", user: "brand" });
+assert.equal(r.isError, true, "profile needs a username");
+assert.equal(s.calls.length, n, "nothing is sent without the username");
+assert.ok(!s.tools.has("get_threads_ghost_posts"), "ghost posts are a threads_read action now");
+
+// Threads upload options: offered exactly when the installed SDK sends them.
+const sdkKeys = sdkOptionKeys();
+const platformOptionKeys = (tool) => Object.keys(props(s, tool).platformOptions?.properties ?? {});
+for (const [tool, keys] of [
+  ["upload_text", ["threadsGifId", "threadsGhostPost", "threadsTextSpoilers", "threadsEnableReplyApprovals", "threadsAllowlistedCountryCodes", "threadsLocationId", "threadsShareToInstagram", "threadsShareToInstagramDarkMode"]],
+  ["upload_photos", ["threadsSpoilerMedia", "threadsTextSpoilers", "threadsEnableReplyApprovals", "threadsAllowlistedCountryCodes", "threadsLocationId", "threadsShareToInstagram", "threadsShareToInstagramDarkMode"]],
+  ["upload_video", ["threadsSpoilerMedia", "threadsTextSpoilers", "threadsEnableReplyApprovals", "threadsAllowlistedCountryCodes", "threadsLocationId", "threadsShareToInstagram", "threadsShareToInstagramDarkMode"]],
+]) {
+  const offered = platformOptionKeys(tool);
+  for (const key of keys) {
+    assert.equal(offered.includes(key), sdkKeys.has(key), `${tool} offers ${key} only when the SDK sends it`);
+  }
+}
+assert.ok(!platformOptionKeys("upload_photos").includes("threadsGhostPost"), "ghost posts are text only");
+assert.ok(!platformOptionKeys("upload_text").includes("threadsSpoilerMedia"), "media spoilers need media");
+assert.ok(sdkKeys.has("threadsGhostPost"), "the installed SDK sends the ghost post option");
+
+// Threads deletes: posts by unpublish_post and own replies by delete_comment.
+assert.ok(props(s, "unpublish_post").platform.enum.includes("threads"));
+assert.doesNotMatch(s.tools.get("unpublish_post").description, /Threads and Reddit posts cannot be deleted/);
+assert.match(s.tools.get("unpublish_post").description, /threads_reconnect_required/);
+r = await s.call("unpublish_post", { user: "brand", platform: "threads", postId: "178" });
+if (isPreview(r)) await s.call("unpublish_post", { user: "brand", platform: "threads", postId: "178", confirmed: true });
+assert.equal(last(s).url, "/uploadposts/posts/unpublish");
+assert.deepEqual(last(s).data, { platform: "threads", user: "brand", post_id: "178" });
+assert.ok(props(s, "delete_comment").platform.enum.includes("threads"));
+assert.equal(props(s, "delete_comment").platform.default, "instagram", "delete_comment keeps its default platform");
+assert.doesNotMatch(JSON.stringify(props(s, "delete_comment").platform), /Threads cannot delete/);
 
 // --- X ------------------------------------------------------------------------------
 await s.call("x_read", { action: "mentions", user: "brand", params: { verified_type: "business", limit: 20 } });

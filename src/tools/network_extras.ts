@@ -3,14 +3,17 @@ import FormData from "form-data";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { UploadPostMcpClient } from "../client.js";
 import { X_ALLOWANCE_NOTE } from "../plan.js";
+import { sdkOptionKeys } from "../sdk-options.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
 import { apiConfirmField, callRoute, mergeArgs, paramsField, type Route } from "./resource.js";
 
 /**
  * Network reads and actions beyond publishing, switched on in the API on
  * 2026-11-25: Facebook Page reviews, tags, Insights and video captions; the
- * Pinterest API v5 gateway; Instagram stories and tagged posts; Threads ghost
- * posts; X mentions, reads and lists. Not in ChatGPT's reviewed surface
+ * Pinterest API v5 gateway; Instagram stories and tagged posts; Threads reads
+ * (ghost posts; mentions, keyword search, profile discovery, locations,
+ * geo-gating and pending replies since Meta approved them on 2026-12-17); X
+ * mentions, reads and lists. Not in ChatGPT's reviewed surface
  * (server.ts lists them in notYetReviewedForChatGpt).
  */
 
@@ -71,6 +74,23 @@ const PINTEREST_OFFERED =
 const INSTAGRAM_READS: Record<string, Route> = {
   stories: { method: "GET", path: "/uploadposts/instagram/stories" },
   tagged: { method: "GET", path: "/uploadposts/instagram/tagged" },
+};
+
+/** `text` only when the installed upload-post SDK sends the platformOptions key `key`. */
+const sdkSends = (key: string, text: string): string => (sdkOptionKeys().has(key) ? text : "");
+
+const TH = "/uploadposts/threads";
+const THREADS_READS: Record<string, Route> = {
+  mentions: { method: "GET", path: `${TH}/mentions` },
+  search: { method: "GET", path: `${TH}/search` },
+  recent_searches: { method: "GET", path: `${TH}/search/recent` },
+  profile: { method: "GET", path: `${TH}/profiles/{username}` },
+  profile_posts: { method: "GET", path: `${TH}/profiles/{username}/posts` },
+  locations: { method: "GET", path: `${TH}/locations` },
+  location: { method: "GET", path: `${TH}/locations/{location_id}` },
+  ghost_posts: { method: "GET", path: `${TH}/ghost-posts` },
+  geo_gating: { method: "GET", path: `${TH}/geo-gating` },
+  pending_replies: { method: "GET", path: `${TH}/pending-replies` },
 };
 
 // ---- X -------------------------------------------------------------------------------
@@ -265,24 +285,41 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
     })
   );
 
-  const threadsGhost = server.registerTool(
-    "get_threads_ghost_posts",
+  const threadsRead = server.registerTool(
+    "threads_read",
     {
-      title: "List Threads ghost posts",
+      title: "Read Threads: mentions, search, profiles, locations, ghost posts, pending replies",
       description:
-        "The ghost posts of the Threads account connected to a profile (text posts Threads archives 24 hours after publishing), with ghost_post_status (ACTIVE or ARCHIVED) and ghost_post_expiration_timestamp besides id, text, permalink and timestamp. Pages with limit (1-100) and after / before (the next_cursor / previous_cursor of a previous answer); since / until filter by date (Unix or YYYY-MM-DD).",
+        "Reads of Threads with the account connected to a profile. Lists answer `items`, `next_cursor`, `previous_cursor` and `has_more`; answers are cached briefly (`cached: true`). " +
+        "mentions: public posts by other profiles that tag the account. " +
+        "search (q, required, up to 200 characters): public Threads posts by keyword, or by topic tag with search_mode TAG; search_type TOP|RECENT, media_type TEXT|IMAGE|VIDEO, author_username (exact). Threads counts every search that returns posts against 2,200 per account per rolling 24 h (all apps together); sensitive keywords return nothing. recent_searches: the account's recently searched keywords ({query, timestamp}). " +
+        "profile (username): a public Threads profile (name, biography, follower_count, is_verified and the likes / quotes / replies / reposts / views of the last 7 days); profile_posts (username): its posts. Only public profiles with at least 100 followers; 1,000 lookups per account per rolling 24 h. " +
+        "locations (q, or latitude + longitude): places to tag (id, name, address, city, country, latitude, longitude, postal_code), not paginated; location (location_id): one place." +
+        sdkSends("threadsLocationId", " Tag a post with the id: platformOptions.threadsLocationId on upload.") +
+        " " +
+        "ghost_posts: the account's ghost posts (text posts Threads archives 24 hours after publishing) with ghost_post_status (ACTIVE or ARCHIVED) and ghost_post_expiration_timestamp. " +
+        "geo_gating: `eligible` true when the account can limit posts to some countries" +
+        sdkSends("threadsAllowlistedCountryCodes", " (platformOptions.threadsAllowlistedCountryCodes on upload)") +
+        ". " +
+        "pending_replies (post_id, the numeric Threads media id of a post published with reply approvals on): its replies waiting for approval; approval_status pending|ignored, reverse; not cached. Approve or ignore each with approve_comment / ignore_comment. " +
+        "Paging: limit (1-100, default 25; not on pending_replies) and after / before = the next_cursor / previous_cursor of a previous answer (search: after only); since / until (Unix or YYYY-MM-DD) on mentions, search, profile_posts, ghost_posts and pending_replies. " +
+        "A Threads account connected before a permission was available answers 403 threads_reconnect_required with `required_permission`: ask the user to reconnect Threads once (get_connect_link), then try again.",
       inputSchema: {
+        action: actionEnum(THREADS_READS),
         user: z.string().describe("Upload-Post profile name with Threads connected."),
-        limit: z.number().int().min(1).max(100).optional(),
-        after: z.string().optional(),
-        before: z.string().optional(),
-        since: z.string().optional(),
-        until: z.string().optional(),
+        username: z.string().optional().describe("profile, profile_posts: the exact Threads username, without @."),
+        location_id: z.string().optional().describe("location: the numeric Threads location id."),
+        params: paramsField(
+          "q, search_type, search_mode, media_type, author_username, latitude, longitude, post_id, approval_status, reverse, limit, after, before, since, until."
+        ),
       },
       outputSchema: genericResultOutputSchema,
-      annotations: { title: "List Threads ghost posts", readOnlyHint: true, openWorldHint: true, destructiveHint: false },
+      annotations: { title: "Read Threads", readOnlyHint: true, openWorldHint: true, destructiveHint: false },
     },
-    safe(async (args) => callRoute(client, { method: "GET", path: "/uploadposts/threads/ghost-posts" }, args as Record<string, unknown>))
+    safe(async (args) => {
+      const a = args as { action: string };
+      return callRoute(client, THREADS_READS[a.action], mergeArgs(args as Record<string, unknown>));
+    })
   );
 
   const xRead = server.registerTool(
@@ -363,5 +400,5 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
     })
   );
 
-  return [facebookRead, facebookCaptions, pinterestRead, pinterestWrite, instagramRead, threadsGhost, xRead, xLists, instagramMessaging];
+  return [facebookRead, facebookCaptions, pinterestRead, pinterestWrite, instagramRead, threadsRead, xRead, xLists, instagramMessaging];
 }

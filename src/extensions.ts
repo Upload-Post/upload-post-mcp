@@ -686,6 +686,7 @@ export function applySecondWaveParameters(server: McpServer): void {
   }, "WhatsApp (available to every account) lists the conversations of the profile's WhatsApp Business number, stored as they arrive, with `participant_id` = the person's phone number (what send_dm takes as recipient_id); files people send come with a `media_id`. Telegram (`platform: \"telegram\"`): the private chats of the profile's own bot, with `participant_id` = the person's numeric chat id (what send_dm takes as recipient_id). It needs the bot's updates on (manage_telegram_bot set_updates); otherwise 409 telegram_updates_not_enabled. Files people send come with a `media_id` (a Telegram file_id), which send_dm attachments can send again. Messenger (`platform: \"facebook\"`): the conversations of the profile's Facebook Page (or `page_id`), with each person's name and picture; `participant_id` is their PSID, what send_dm takes as recipient_id. " + MESSENGER_RECONNECT_HELP);
 
   applyNetworkExtrasOnExistingTools(widen, tools);
+  applyThreadsExtras(widen, tools);
   applyXAllowanceNotes(widen, tools);
 }
 
@@ -717,9 +718,10 @@ function applyXAllowanceNotes(widen: Widen, tools: Record<string, RegisteredTool
 // ---- Switched on in the API on 2026-11-25 -----------------------------------------
 // Parameters of features that are live in production, on tools ChatGPT also has
 // (its reviewed schemas stay as they are). The upload options of the same round
-// (Threads GIFs, spoilers and ghost posts, the X video card and clips, Facebook
-// backdating, the Reel fields of a single video on upload_photos) go through the
-// upload-post SDK, which does not send them yet: they are not offered here until it does.
+// (the X video card and clips, Facebook backdating, the Reel fields of a single
+// video on upload_photos) go through the upload-post SDK, which does not send them
+// yet: they are not offered here until it does. Threads upload options: see
+// applyThreadsExtras (each offered once the installed SDK sends it).
 
 type Widen = (name: string, edit: (shape: Shape) => void, descriptionSuffix?: string) => void;
 
@@ -867,5 +869,96 @@ function applyNetworkExtrasOnExistingTools(widen: Widen, tools: Record<string, R
         );
     },
     "Facebook: also pass `postId` (the `{pageId}_{postId}` post id from get_post_comments), so the comment is hidden with the Page that owns the post."
+  );
+}
+
+// ---- Threads (Meta approved the remaining permissions on 2026-12-17) ---------------
+// Deleting posts and replies, location tagging, sharing to the Instagram Story,
+// reply approvals and geo-gating, on top of the GIFs, spoilers and ghost posts of
+// 2026-11-25. Upload options go through the upload-post SDK: each one is offered
+// only once the installed SDK sends it (whenSdkSends).
+
+const THREADS_RECONNECT =
+  "A Threads account connected before this was available answers 403 threads_reconnect_required (with `required_permission`): ask the user to reconnect Threads once (get_connect_link), then try again.";
+
+const THREADS_UPLOAD_COMMON: Shape = {
+  threadsTextSpoilers: z
+    .array(z.object({ offset: z.number().int().min(0), length: z.number().int().min(1) }))
+    .max(10)
+    .optional()
+    .describe("Threads: hide up to 10 ranges of the first post's text behind spoilers, as { offset, length } in characters; a range past the end of the text fails the Threads result."),
+  threadsEnableReplyApprovals: z
+    .boolean()
+    .optional()
+    .describe("Threads: true = replies to the post wait for the account's approval; list them with threads_read pending_replies and approve or ignore each with approve_comment / ignore_comment."),
+  threadsAllowlistedCountryCodes: z
+    .string()
+    .optional()
+    .describe("Threads: show the post (every post of the thread) only in these countries, comma-separated ISO 3166-1 alpha-2 codes, e.g. 'US,CA'. Only accounts Meta made eligible (threads_read geo_gating); on any other the Threads result fails with threads_geo_gating_not_eligible."),
+  threadsLocationId: z
+    .string()
+    .regex(/^\d+$/)
+    .optional()
+    .describe("Threads: tag a place, the numeric location id from threads_read locations. Needs the location permission on the Threads connection: without it the Threads result fails with account_permission_denied (reconnect Threads)."),
+  threadsShareToInstagram: z
+    .boolean()
+    .optional()
+    .describe("Threads: true = also share the post to the Instagram Story of the account; the Threads result carries crossreshare_to_ig_status (SUCCESS or FAILED). Needs the share permission on the Threads connection: without it the Threads result fails with account_permission_denied (reconnect Threads)."),
+  threadsShareToInstagramDarkMode: z
+    .boolean()
+    .optional()
+    .describe("Threads: same as threadsShareToInstagram, with the Story in dark mode."),
+};
+
+const THREADS_UPLOAD_TEXT: Shape = {
+  threadsGifId: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,64}$/)
+    .optional()
+    .describe("Threads text posts: attach a GIF, the id of a GIPHY GIF."),
+  threadsGhostPost: z
+    .boolean()
+    .optional()
+    .describe("Threads: a ghost post, one text post of up to 500 characters that Threads archives 24 hours after publishing (threads_read ghost_posts lists them). Only threadsTextSpoilers can go with it: no thread, topic tag, poll, link, reply, quote, GIF, location or other Threads option."),
+};
+
+const THREADS_UPLOAD_MEDIA: Shape = {
+  threadsSpoilerMedia: z
+    .boolean()
+    .optional()
+    .describe("Threads: true = blur the images or video behind a spoiler (image, video or carousel posts)."),
+};
+
+function applyThreadsExtras(widen: Widen, tools: Record<string, RegisteredTool>): void {
+  const text = whenSdkSends({ ...THREADS_UPLOAD_COMMON, ...THREADS_UPLOAD_TEXT });
+  const media = whenSdkSends({ ...THREADS_UPLOAD_COMMON, ...THREADS_UPLOAD_MEDIA });
+  if (Object.keys(text).length) widen("upload_text", (s) => widenObjectField(s, "platformOptions", text));
+  if (Object.keys(media).length) {
+    for (const name of ["upload_photos", "upload_video"]) widen(name, (s) => widenObjectField(s, "platformOptions", media));
+  }
+
+  // Deleting a Threads post: the reviewed text (ChatGPT keeps it) said it was impossible.
+  const unpublish = tools["unpublish_post"];
+  if (unpublish) {
+    widen("unpublish_post", (s) => retype(s, "platform", enumPlus(s, "platform", ["threads"])));
+    const stale = "Instagram, TikTok, Threads and Reddit posts cannot be deleted";
+    if (unpublish.description?.includes(stale)) {
+      unpublish.update({ description: unpublish.description.replace(stale, "Instagram, TikTok and Reddit posts cannot be deleted") });
+    }
+    widen(
+      "unpublish_post",
+      () => undefined,
+      `Threads posts can be deleted too: postId = the numeric Threads media id the upload returned. Threads allows 100 deletions (posts and replies together) per account per 24 hours (429 threads_rate_limited past that); a delete that got no answer returns 502 threads_write_outcome_unknown and is not retried, so check the post before sending it again. ${THREADS_RECONNECT}`
+    );
+  }
+
+  widen(
+    "delete_comment",
+    (s) => {
+      s.platform = enumPlus(s, "platform", ["threads"])
+        .default("instagram")
+        .describe("Social platform. One of instagram, facebook, youtube, linkedin, tiktok, x, bluesky, threads.");
+    },
+    `Threads: deletes one of the account's own replies (commentId = its numeric Threads media id); same 100 deletions per 24 hours as unpublish_post. ${THREADS_RECONNECT}`
   );
 }
