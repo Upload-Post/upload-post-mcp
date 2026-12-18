@@ -11,6 +11,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { buildServer } from "../dist/server.js";
 import { UploadPostMcpClient } from "../dist/client.js";
+import { X_ALLOWANCE_NOTE, X_ALLOWANCE_NOTE_CHATGPT } from "../dist/plan.js";
 
 const upClient = new UploadPostMcpClient({ apiKey: "test", baseUrl: "https://example.invalid/api" });
 const server = buildServer(upClient);
@@ -42,7 +43,7 @@ assert.match(description, /\d+\s*min/, "get_status gives a polling limit");
   const chatgpt = new Client({ name: "openai-mcp", version: "0.0.0-test" });
   await chatgpt.connect(ct);
   const chatgptStatus = (await chatgpt.listTools()).tools.find((t) => t.name === "get_status").description;
-  assert.equal(chatgptStatus, description, "ChatGPT's get_status says the same");
+  assert.equal(chatgptStatus, description.replace(X_ALLOWANCE_NOTE, X_ALLOWANCE_NOTE_CHATGPT), "ChatGPT's get_status says the same (X note without the upsell)");
 }
 
 console.log("check-status-guidance: ok");

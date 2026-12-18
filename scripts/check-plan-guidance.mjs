@@ -16,7 +16,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { buildServer } from "../dist/server.js";
 import { UploadPostMcpClient } from "../dist/client.js";
-import { UPGRADE_URL, X_ALLOWANCE_NOTE, X_LIMITS_DOCS_URL, classifyPlanError, upgradeUrlFrom } from "../dist/plan.js";
+import { UPGRADE_URL, X_ALLOWANCE_NOTE, X_ALLOWANCE_NOTE_CHATGPT, X_LIMITS_DOCS_URL, classifyPlanError, upgradeUrlFrom } from "../dist/plan.js";
 
 const MONTHLY =
   "Upload-Post API error: This upload (3 platforms) would exceed your monthly limit of 10 uploads. " +
@@ -170,15 +170,19 @@ assert.equal(upgradeUrlFrom("no link here"), UPGRADE_URL, "falls back to the Bas
   await s.close();
 }
 
-// --- daily X allowance: instructions and the X tools point to the guide, ChatGPT included ---
+// --- daily X allowance: instructions and the X tools point to the guide; ChatGPT gets the
+// note without the upgrade suggestion and the URL (its scanner held those tools) ---
 for (const clientName of ["claude-ai", "openai-mcp"]) {
   const s = await connect(fakeAccount(), clientName);
-  assert.match(s.client.getInstructions() ?? "", /daily allowance per Upload-Post plan/);
-  assert.ok((s.client.getInstructions() ?? "").includes(X_LIMITS_DOCS_URL), "instructions link the X limits guide");
+  if (clientName === "claude-ai") {
+    assert.match(s.client.getInstructions() ?? "", /daily allowance per Upload-Post plan/);
+    assert.ok((s.client.getInstructions() ?? "").includes(X_LIMITS_DOCS_URL), "instructions link the X limits guide");
+  }
+  const note = clientName === "openai-mcp" ? X_ALLOWANCE_NOTE_CHATGPT : X_ALLOWANCE_NOTE;
   const { tools } = await s.client.listTools();
   for (const name of ["upload_text", "get_post_analytics", "get_post_comments", "get_status"]) {
     const tool = tools.find((t) => t.name === name);
-    assert.ok(tool?.description?.includes(X_ALLOWANCE_NOTE), `${name} explains the daily X allowance`);
+    assert.ok(tool?.description?.includes(note), `${clientName} ${name} explains the daily X allowance`);
   }
   assert.doesNotMatch(tools.find((t) => t.name === "get_post_analytics").description, /X's daily limit on live post reads/);
   await s.close();

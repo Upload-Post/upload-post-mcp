@@ -35,7 +35,7 @@ import { registerWhatsappTools } from "./tools/whatsapp.js";
 import { registerNetworkExtraTools } from "./tools/network_extras.js";
 import { registerPhoneNumberTools } from "./tools/phone_numbers.js";
 import { applySecondWaveParameters } from "./extensions.js";
-import { UPGRADE_URL, X_ALLOWANCE_NOTE } from "./plan.js";
+import { UPGRADE_URL, X_ALLOWANCE_NOTE, X_ALLOWANCE_NOTE_CHATGPT } from "./plan.js";
 import { applyConfirmationGates } from "./confirm.js";
 import {
   detectClientProfile,
@@ -240,6 +240,14 @@ function buildTemplate(profile: ClientProfile | undefined, allowLocalFiles: bool
     mediaTools.applyClientProfile(templateCtx);
     applySecondWaveParameters(server);
     if (!chatgpt) applyConfirmationGates(server);
+    if (chatgpt) {
+      const tools = (server as unknown as { _registeredTools: Record<string, { description?: string; update: (u: { description: string }) => void }> })._registeredTools;
+      for (const tool of Object.values(tools)) {
+        if (tool.description?.includes(X_ALLOWANCE_NOTE)) {
+          tool.update({ description: tool.description.split(X_ALLOWANCE_NOTE).join(X_ALLOWANCE_NOTE_CHATGPT) });
+        }
+      }
+    }
   }
 
   const internals = server as unknown as {

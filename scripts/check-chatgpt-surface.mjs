@@ -70,7 +70,10 @@ for (const caps of [undefined, MCP_APPS_CAPS]) {
     }
     assert.deepEqual(strip(mine), strip(tool), `ChatGPT's ${tool.name} has the same schema (${label})`);
     if (!tool.description?.includes("confirm")) {
-      assert.equal(mine.description, tool.description, `ChatGPT's ${tool.name} has the same description (${label})`);
+      // ChatGPT's X note drops the upgrade suggestion and the docs URL (held by OpenAI's scanner).
+      const X_NOTE_TAIL = /, suggest upgrading the plan and point them to https:\/\/docs\.upload-post\.com\/guides\/x-usage-limits\./g;
+      assert.equal(mine.description, tool.description?.replace(X_NOTE_TAIL, "."), `ChatGPT's ${tool.name} has the same description (${label})`);
+      assert.ok(!mine.description?.includes("suggest upgrading"), `ChatGPT's ${tool.name}: no upsell in the description`);
     }
   }
 }

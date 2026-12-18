@@ -38,6 +38,13 @@ export const X_ALLOWANCE_NOTE =
   X_LIMITS_DOCS_URL +
   ".";
 
+/**
+ * The same note for ChatGPT, without the upgrade suggestion and the URL: OpenAI's
+ * scanner held every tool whose description carried them (2026-12-18).
+ */
+export const X_ALLOWANCE_NOTE_CHATGPT =
+  "X usage has a daily allowance per Upload-Post plan: past it, X reads return stored data (`from_snapshot`, `as_of`, `notice`; `quota_exceeded` or 429 `x_daily_read_budget` when nothing is stored) and X posting fails with `x_daily_budget_reached` until 00:00 UTC; tell the user.";
+
 /** Checkout for the Basic plan, the cheapest one that lifts both limits. */
 export const UPGRADE_URL = tagUpgradeUrl("https://app.upload-post.com/pricing?plan=basic&interval=monthly&autostart=1");
 
