@@ -344,6 +344,16 @@ export function applySecondWaveParameters(server: McpServer): void {
       ),
   });
   if (Object.keys(clientApproval).length) widen("generate_jwt", (s) => Object.assign(s, clientApproval));
+  // Revocable connect links (API, 2026-12-18). The SDK sends the field from 2.34.0.
+  const revokeLinks = whenSdkSends({
+    revokePreviousLinks: z
+      .boolean()
+      .optional()
+      .describe(
+        "true invalidates every link generated before for this profile; the link returned by this call keeps working. Use it when a link reached the wrong person or someone should lose access. Without it, earlier links stay valid until they expire (48 hours)."
+      ),
+  });
+  if (Object.keys(revokeLinks).length) widen("generate_jwt", (s) => Object.assign(s, revokeLinks));
   // The connect page ships 16 languages.
   widen("generate_jwt", (s) =>
     retype(

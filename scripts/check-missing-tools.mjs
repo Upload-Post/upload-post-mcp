@@ -427,6 +427,7 @@ await s.close();
     assert.equal("telegramAllowPaidBroadcast" in opts, sdkKeys.has("telegramAllowPaidBroadcast"), `${name} telegramAllowPaidBroadcast follows the SDK`);
   }
   assert.equal("clientApproval" in s.tools.get("generate_jwt").inputSchema.properties, sdkKeys.has("clientApproval"), "generate_jwt clientApproval follows the SDK");
+  assert.equal("revokePreviousLinks" in s.tools.get("generate_jwt").inputSchema.properties, sdkKeys.has("revokePreviousLinks"), "generate_jwt revokePreviousLinks follows the SDK");
   // Facebook Reels over 90 s: the behavior is always described; the option
   // (and the hint to use it) only when the SDK sends it (2.30.2+).
   const video = s.tools.get("upload_video");
