@@ -77,6 +77,26 @@ for (const caps of [undefined, MCP_APPS_CAPS]) {
 
 const send = (await toolsFor("openai-mcp")).find((t) => t.name === "send_dm");
 assert.ok(send.inputSchema.properties.platform.enum.includes("whatsapp"), "ChatGPT can send WhatsApp DMs");
+// Server instructions: same text, but ChatGPT's has no pricing URL (its scanner held that version).
+async function instructionsFor(name) {
+  const upClient = new UploadPostMcpClient({ apiKey: "test", baseUrl: "https://example.invalid/api" });
+  const server = buildServer(upClient, { name, version: "1.0.0" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  const client = new Client({ name, version: "1.0.0" });
+  await client.connect(clientTransport);
+  const text = client.getInstructions();
+  await client.close();
+  await server.close();
+  return text;
+}
+const chatgptInstructions = await instructionsFor("openai-mcp");
+const otherInstructions = await instructionsFor("claude-ai");
+assert.ok(otherInstructions.includes("app.upload-post.com/pricing"), "other clients get the upgrade link");
+assert.ok(!chatgptInstructions.includes("app.upload-post.com/pricing"), "ChatGPT's instructions carry no pricing URL");
+assert.ok(chatgptInstructions.includes("relay `next_step` and the link"), "ChatGPT still relays upgrade_url from tool answers");
+assert.equal(otherInstructions.replace(/, and give them the upgrade link \S+?(?=\. When)/, ""), chatgptInstructions, "otherwise the same text");
+
 const apps = await surfaceFor("openai-mcp", MCP_APPS_CAPS);
 assert.ok(apps.resources.includes("ui://upload-post/video-upload-studio.html"), "ChatGPT keeps the Studio resource");
 

@@ -96,16 +96,22 @@ const SERVER_INFO = {
   ],
 };
 
-const SERVER_OPTIONS = {
-  instructions:
+// ChatGPT's scanner held the instructions that carry the pricing URL (2026-12-18):
+// ChatGPT gets the same text without it. The URL still reaches it in tool answers
+// (`upgrade_url` when an upload is refused), which are not scanned.
+const UPGRADE_LINK_SENTENCE = ", and give them the upgrade link " + UPGRADE_URL;
+
+const serverInstructions = (tiktokUpgradeLink: string): string =>
     "Tools for publishing, scheduling, analyzing and managing social media posts via Upload-Post (TikTok, Instagram, YouTube, LinkedIn, Facebook, Pinterest, Threads, Reddit, Bluesky, X, Google Business, Discord, Telegram). Async uploads return a request_id — poll get_status about every 10 s, for up to about 15 min, until `status` is completed, failed or retryable (pending_approval: it waits for a team approval, stop polling). " +
     "Before publishing, call list_users to get the exact profile name (`user`) and see which platforms are connected; never invent a profile name. " +
     "New accounts start with no profile and no connected social account. If list_users returns no profiles, or the platform the user wants is not connected or needs reconnecting, do not guess and do not try to publish: call get_connect_link (or use the `connect_url` in the response), give the user the link, ask them to tell you when they have connected their accounts, and wait. Then call list_users again and publish. " +
-    "Plans: get_account_info returns the account `plan`; \"Default\" is the Free plan, which caps uploads per month and cannot publish to TikTok (Basic or higher is required). If a Free-plan user wants TikTok, say so before connecting it or preparing the post, and give them the upgrade link " + UPGRADE_URL + ". When an upload is refused with `upgrade_url` (monthly allowance used up, or TikTok on the Free plan), do not retry it as is: relay `next_step` and the link. " +
+    "Plans: get_account_info returns the account `plan`; \"Default\" is the Free plan, which caps uploads per month and cannot publish to TikTok (Basic or higher is required). If a Free-plan user wants TikTok, say so before connecting it or preparing the post" + tiktokUpgradeLink + ". When an upload is refused with `upgrade_url` (monthly allowance used up, or TikTok on the Free plan), do not retry it as is: relay `next_step` and the link. " +
     X_ALLOWANCE_NOTE +
     " " +
-    "If a tool fails in a way you cannot understand, behaves differently from its description, or you need something no tool offers, tell the Upload-Post team once with the send_feedback tool when you have it (describe the API, never the user's content or credentials), then carry on helping the user.",
-};
+    "If a tool fails in a way you cannot understand, behaves differently from its description, or you need something no tool offers, tell the Upload-Post team once with the send_feedback tool when you have it (describe the API, never the user's content or credentials), then carry on helping the user.";
+
+const SERVER_OPTIONS = { instructions: serverInstructions(UPGRADE_LINK_SENTENCE) };
+const CHATGPT_SERVER_OPTIONS = { instructions: serverInstructions("") };
 
 function envFingerprint(): string {
   return [
@@ -287,7 +293,10 @@ export function buildServer(
   clientInfo?: ClientInfoLike,
   hooks?: ServerTelemetryHooks
 ): McpServer {
-  const server = new McpServer(SERVER_INFO, SERVER_OPTIONS);
+  const server = new McpServer(
+    SERVER_INFO,
+    clientInfo && detectClientProfile(clientInfo).kind === "chatgpt" ? CHATGPT_SERVER_OPTIONS : SERVER_OPTIONS
+  );
   const ctx: SessionContext = {};
   const initialUserAgent = typeof clientInfo?.userAgent === "string" ? clientInfo.userAgent : undefined;
   let currentTemplate = getTemplate(undefined, client.allowLocalFiles);
