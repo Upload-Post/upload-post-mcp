@@ -11,9 +11,9 @@
 // Usage: npm run build && node scripts/check-hosted-guard.mjs
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 const {
   findServerPath,
@@ -21,6 +21,9 @@ const {
   namesServerFile,
   registerOwnFile,
   releaseOwnFile,
+  enterEmptyWorkDir,
+  MAX_TEXT_VALUES,
+  FIRST_COMMENT_MEDIA_MAX,
   isPublicAddress,
   publicOnlyLookup,
   downloadPublicUrl,
@@ -92,6 +95,15 @@ async function main() {
   assert.equal(guarded.upload("https://cdn.example.com/v.mp4", { title: "t" }), "sent:https://cdn.example.com/v.mp4");
   assert.throws(() => guarded.upload("https://cdn.example.com/v.mp4", { thumbnail: secret }), /cannot read file paths/);
   assert.throws(() => guarded.upload(secret, {}), /cannot read file paths/);
+  assert.throws(
+    () => guarded.upload("https://cdn.example.com/v.mp4", { title: secret }),
+    (err) => /`\[1\]\.title` is a file path on this server/.test(err.message) && /plain text/.test(err.message),
+    "says what the value was taken for and what to do when it is text"
+  );
+  // A call cannot make the shared process stat an unbounded number of values.
+  const many = Array.from({ length: MAX_TEXT_VALUES }, (_, i) => `tag${i}`);
+  assert.equal(findServerPath({ tags: many }), undefined, "the largest accepted call passes");
+  assert.throws(() => guarded.upload("https://cdn.example.com/v.mp4", { tags: [...many, "one more"] }), /smaller calls/);
   assert.equal(calls.length, 1, "a refused call never reaches the SDK");
   guarded.baseUrl = "https://api.example.com";
   assert.equal(fake.baseUrl, "https://api.example.com", "plain properties still go through");
@@ -115,10 +127,16 @@ async function main() {
     "127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.254", "192.168.1.1", "169.254.169.254", "100.64.0.1",
     "100.117.9.37", "0.0.0.0", "224.0.0.1", "255.255.255.255", "::1", "::", "fe80::1", "fc00::1", "fd12::1",
     "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:a9fe:a9fe", "64:ff9b::7f00:1", "[::1]", "not-an-ip", "",
+    // An IPv4 carried by 6to4, Teredo or SIIT, and site-local addresses.
+    "2002:7f00:1::", "2002:a00:1::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2", "::ffff:0:127.0.0.1", "::ffff:0:7f00:1",
+    "fec0::1",
   ]) {
     assert.equal(isPublicAddress(address), false, address);
   }
-  for (const address of ["1.1.1.1", "8.8.8.8", "93.184.216.34", "172.32.0.1", "2606:4700:4700::1111", "::ffff:8.8.8.8"]) {
+  for (const address of [
+    "1.1.1.1", "8.8.8.8", "93.184.216.34", "172.32.0.1", "2606:4700:4700::1111", "::ffff:8.8.8.8",
+    "2001:4860:4860::8888", "2a00:1450:4003:80f::200e", "2003::1",
+  ]) {
     assert.equal(isPublicAddress(address), true, address);
   }
   const loopback = await lookup("localhost");
@@ -164,8 +182,50 @@ async function main() {
     await resolveFirstCommentMedia({ allowLocalFiles: false }, none);
     assert.deepEqual(none, { title: "t" });
     assert.equal(hits, 0);
+    // Each file is held in memory in the shared process: a call takes a few.
+    const tooMany = Array.from({ length: FIRST_COMMENT_MEDIA_MAX + 1 }, (_, i) => `https://cdn.example.com/${i}.jpg`);
+    await assert.rejects(
+      () => resolveFirstCommentMedia({ allowLocalFiles: false }, { firstCommentMedia: tooMany }),
+      /at most/
+    );
   } finally {
     inner.close();
+  }
+
+  // --- 5. Plain text is never taken for a file ------------------------------
+  // The process starts next to its own files (package.json, README.md, LICENSE,
+  // dist/): a post titled "README.md" used to be refused. The hosted server
+  // works from an empty directory, where no relative name exists.
+  const startDir = process.cwd();
+  const ownNames = ["package.json", "README.md", "LICENSE", "dist/hosted_guard.js"].filter((n) => existsSync(n));
+  assert.ok(ownNames.includes("package.json"), "run from the repository root");
+  for (const name of ownNames) assert.equal(findServerPath({ title: name }), "title", `${name} before`);
+  const workDir = enterEmptyWorkDir();
+  try {
+    assert.ok(workDir && process.cwd() !== startDir, "moved to a new directory");
+    assert.deepEqual(readdirSync(workDir), [], "which is empty");
+    for (const name of [...ownNames, "./package.json", "node_modules/upload-post/index.js", "LICENSE "]) {
+      assert.equal(findServerPath({ title: name, description: name, caption: name }), undefined, `${name} after`);
+    }
+    const textHosted = new UploadPostMcpClient({ apiKey: "k", allowLocalFiles: false, baseUrl: "http://127.0.0.1:9" });
+    for (const name of ownNames) {
+      // Not refused by the guard: the call goes on to the (unreachable) API.
+      await assert.rejects(
+        async () => textHosted.sdk.uploadText({ user: "u", platforms: ["x"], title: name }),
+        (err) => !/file path|cannot read/.test(err.message),
+        `${name} as a title reaches the API`
+      );
+    }
+    // Real files are still refused: absolute, and relative ones that climb out.
+    assert.equal(findServerPath({ thumbnail: secret }), "thumbnail");
+    assert.equal(findServerPath({ thumbnail: join(startDir, "package.json") }), "thumbnail");
+    assert.equal(findServerPath({ thumbnail: `../${basename(dir)}/secret.env` }), "thumbnail");
+    if (process.getuid?.() !== 0) {
+      assert.throws(() => writeFileSync(join(workDir, "x"), "x"), "nothing can be written there");
+    }
+  } finally {
+    process.chdir(startDir);
+    if (workDir) rmSync(workDir, { recursive: true, force: true });
   }
 
   console.log("check-hosted-guard: OK");

@@ -1,8 +1,10 @@
-import { statSync } from "node:fs";
+import { chmodSync, mkdtempSync, statSync } from "node:fs";
 import dns from "node:dns";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import axios from "axios";
 
 /**
@@ -15,6 +17,10 @@ import axios from "axios";
  *    them tool by tool missed some, and a caller could have the server publish
  *    one of its own files. Every call into the SDK now goes through a proxy that
  *    refuses any argument naming something that exists on this machine.
+ *    So that plain text is never taken for one ("README.md" as a title, when
+ *    the process runs next to its own README.md), the hosted server works
+ *    from an empty directory (`enterEmptyWorkDir`): no relative name exists
+ *    there, for the guard or for the SDK.
  * 2. `downloadPublicUrl`: the SDK downloads `firstCommentMedia` URLs from the
  *    process that runs it. Here that would be a request from inside our network
  *    to whatever host the caller names, so the hosted server downloads those
@@ -35,6 +41,31 @@ export function releaseOwnFile(path: string): void {
 
 const MAX_PATH_CHARS = 4096;
 const MAX_DEPTH = 8;
+// Every text value of a call costs one stat (about 2 µs). A request body may
+// hold millions, and the stats run on the event loop every tenant shares.
+export const MAX_TEXT_VALUES = 50_000;
+
+/**
+ * Hosted server only, once at start: work from a new, empty, read-only
+ * directory, so that no relative name ("LICENSE", "package.json", "dist/x.js")
+ * names a file. The server reads its own files by module path, never by a path
+ * relative to the working directory. Returns the directory, or undefined when
+ * it could not be set up (the guard then works as before: safe, but a text
+ * equal to a file name of the old working directory is refused).
+ */
+export function enterEmptyWorkDir(): string | undefined {
+  try {
+    const dir = mkdtempSync(join(tmpdir(), "uppost-cwd-"));
+    chmodSync(dir, 0o500);
+    process.chdir(dir);
+    return dir;
+  } catch (err) {
+    process.stderr.write(
+      `[upload-post-mcp] could not move to an empty working directory: ${(err as Error)?.message ?? err}\n`
+    );
+    return undefined;
+  }
+}
 
 function isHttpUrl(value: string): boolean {
   return /^https?:\/\//i.test(value);
@@ -58,8 +89,16 @@ export function namesServerFile(value: string): boolean {
  * Where in `value` (arguments of an SDK call) a server file is named, as a
  * dotted path for the error message; undefined when there is none.
  */
-export function findServerPath(value: unknown, where = "", depth = 0): string | undefined {
-  if (typeof value === "string") return namesServerFile(value) ? where || "value" : undefined;
+export function findServerPath(
+  value: unknown,
+  where = "",
+  depth = 0,
+  budget: { left: number } = { left: MAX_TEXT_VALUES }
+): string | undefined {
+  if (typeof value === "string") {
+    if (budget.left-- <= 0) throw new TooManyValuesError();
+    return namesServerFile(value) ? where || "value" : undefined;
+  }
   if (!value || typeof value !== "object" || depth > MAX_DEPTH) return undefined;
   if (Buffer.isBuffer(value) || ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return undefined;
   if (typeof (value as { pipe?: unknown }).pipe === "function") return undefined;
@@ -67,13 +106,13 @@ export function findServerPath(value: unknown, where = "", depth = 0): string | 
   if (Buffer.isBuffer((value as { buffer?: unknown }).buffer)) return undefined;
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length; i++) {
-      const hit = findServerPath(value[i], `${where}[${i}]`, depth + 1);
+      const hit = findServerPath(value[i], `${where}[${i}]`, depth + 1, budget);
       if (hit) return hit;
     }
     return undefined;
   }
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-    const hit = findServerPath(item, where ? `${where}.${key}` : key, depth + 1);
+    const hit = findServerPath(item, where ? `${where}.${key}` : key, depth + 1, budget);
     if (hit) return hit;
   }
   return undefined;
@@ -82,6 +121,21 @@ export function findServerPath(value: unknown, where = "", depth = 0): string | 
 export const SERVER_PATH_MESSAGE =
   "This hosted server cannot read file paths: pass a public http(s) URL. To publish a file from the user's device, " +
   "stage it first (create_media_upload, or open_upload_studio in ChatGPT) and pass the returned media_url.";
+
+/** What a refused call is told: `where` is the argument that holds the path. */
+export function serverPathError(where: string): Error {
+  return new Error(
+    `\`${where}\` is a file path on this server, not a public URL. ${SERVER_PATH_MESSAGE} ` +
+      "If that value is meant as plain text, word it differently."
+  );
+}
+
+export class TooManyValuesError extends Error {
+  constructor() {
+    super(`This call carries more than ${MAX_TEXT_VALUES} text values: send them in several smaller calls.`);
+    this.name = "TooManyValuesError";
+  }
+}
 
 /**
  * The SDK, with every public method refusing arguments that name a file of
@@ -97,7 +151,7 @@ export function guardSdk<T extends object>(sdk: T): T {
       }
       return (...args: unknown[]) => {
         const hit = findServerPath(args.length === 1 ? args[0] : args, "");
-        if (hit) throw new Error(`\`${hit}\` is not a public URL. ${SERVER_PATH_MESSAGE}`);
+        if (hit) throw serverPathError(hit);
         return (member as (...a: unknown[]) => unknown).apply(target, args);
       };
     },
@@ -119,6 +173,9 @@ for (const [prefix, bits] of [
 for (const [prefix, bits] of [
   ["::", 127], ["64:ff9b::", 96], ["64:ff9b:1::", 48], ["100::", 64], ["2001:db8::", 32],
   ["fc00::", 7], ["fe80::", 10], ["ff00::", 8],
+  // Ranges that carry an IPv4 inside (6to4, Teredo, SIIT) or are site-local:
+  // nothing a caller's media lives on, and the IPv4 inside could be private.
+  ["2002::", 16], ["2001::", 32], ["::ffff:0:0:0", 96], ["fec0::", 10],
 ] as Array<[string, number]>) {
   blocked.addSubnet(prefix, bits, "ipv6");
 }
@@ -185,6 +242,7 @@ export interface DownloadedFile {
 }
 
 export const DOWNLOAD_MAX_BYTES = 50 * 1024 * 1024;
+export const FIRST_COMMENT_MEDIA_MAX = 10;
 
 /**
  * Download `rawUrl` for a caller of the hosted server. Refuses anything that is
@@ -239,6 +297,11 @@ export async function resolveFirstCommentMedia(
   const value = options.firstCommentMedia;
   if (value === undefined || value === null || value === "") return;
   const items = Array.isArray(value) ? value : [value];
+  // Each one is downloaded into memory (up to DOWNLOAD_MAX_BYTES) in the
+  // process every tenant shares.
+  if (items.length > FIRST_COMMENT_MEDIA_MAX) {
+    throw new Error(`\`firstCommentMedia\` takes at most ${FIRST_COMMENT_MEDIA_MAX} files.`);
+  }
   const resolved: unknown[] = [];
   for (const item of items) {
     resolved.push(typeof item === "string" && isHttpUrl(item) ? await downloadPublicUrl(item, "firstCommentMedia") : item);

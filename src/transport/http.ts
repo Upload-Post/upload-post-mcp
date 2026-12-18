@@ -38,6 +38,7 @@ import {
 } from "./session_token.js";
 import { createHash } from "node:crypto";
 import { DEFAULT_BASE_URL } from "../client.js";
+import { enterEmptyWorkDir } from "../hosted_guard.js";
 
 export interface HttpOptions {
   port: number;
@@ -111,9 +112,11 @@ const ALLOW_LOCAL_FILES = (process.env.UPLOAD_POST_MCP_ALLOW_LOCAL_FILES ?? "fal
 // Refuse session requests that carry no Authorization: the session id is not a
 // credential (it shows up in client and proxy logs) and, accepted alone, it kept
 // working after the token behind it was revoked. On by default (production has
-// run with it on, with no client relying on the id alone); "false" only logs.
-const REQUIRE_SESSION_AUTH =
-  (process.env.UPLOAD_POST_MCP_REQUIRE_SESSION_AUTH ?? "true").toLowerCase() !== "false";
+// run with it on, with no client relying on the id alone); "false" (or "0",
+// "off", "no") only logs.
+const REQUIRE_SESSION_AUTH = !["false", "0", "off", "no"].includes(
+  (process.env.UPLOAD_POST_MCP_REQUIRE_SESSION_AUTH ?? "true").trim().toLowerCase()
+);
 const KEY_CHECK_TTL_MS = Number(process.env.UPLOAD_POST_MCP_KEY_CHECK_TTL_MS ?? 10 * 60 * 1000);
 // A source (client IP) that collects this many 401s on /mcp within the window
 // is answered 429 + Retry-After instead, apart from one probe per interval and
@@ -174,6 +177,8 @@ const FAVICON_REDIRECTS: Record<string, string> = {
  * cache is a TTL'd lookup table keyed by SHA-256(token), not raw plaintexts.
  */
 export async function runHttp(opts: HttpOptions): Promise<void> {
+  // On a shared host no relative name may name a file: see enterEmptyWorkDir.
+  if (!ALLOW_LOCAL_FILES) enterEmptyWorkDir();
   const sessions = new Map<string, Session>();
   // Secondary O(1) index of session IDs per keyId (in LRU order via Set).
   const sessionsByKey = new Map<string, Set<string>>();
