@@ -602,8 +602,12 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
       // uninitialized server, here, without building one for it.
       if (!sessionId && answersNotInitialized(req, body)) {
         // Which calls arrive without a session (method names only, never params).
-        process.stderr.write(
-          `[upload-post-mcp] not-initialized ${req.method ?? "?"} methods=${jsonRpcMethods(body)} ` +
+        // `server/discover` is how 2026-07-28 clients probe before falling back to
+        // `initialize`; this 400 is the fallback signal the spec expects, so it is
+        // not logged (hundreds a minute).
+        const methods = jsonRpcMethods(body);
+        if (methods !== "server/discover") process.stderr.write(
+          `[upload-post-mcp] not-initialized ${req.method ?? "?"} methods=${methods} ` +
             `ua="${String(req.headers["user-agent"] ?? "-").slice(0, 120)}"\n`
         );
         return sendNotInitialized(res);
