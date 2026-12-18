@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { UploadPostMcpClient } from "../client.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
+import { resolveProfileArg } from "../connect.js";
 import { apiConfirmField, callRoute, mergeArgs, paramsField, type Route } from "./resource.js";
 
 /**
@@ -54,6 +55,9 @@ const READ_ROUTES: Record<string, Route> = {
   search_google_locations: { method: "POST", path: `${G}/google-locations/search` },
   recommended_locations: { method: "GET", path: `${G}/google-locations/recommended` },
 };
+
+/** Reads of Google's own catalogs, which need no connected profile. */
+const NO_PROFILE_READS = new Set(["categories", "batch_categories", "chains", "get_chain", "place_action_types"]);
 
 const MANAGE_ROUTES: Record<string, Route> = {
   update_attributes: { method: "PATCH", path: `${G}/attributes` },
@@ -109,7 +113,12 @@ export function registerGoogleBusinessTools(server: McpServer, client: UploadPos
     },
     safe(async (args) => {
       const a = args as { action: string };
-      return callRoute(client, READ_ROUTES[a.action], mergeArgs(args as Record<string, unknown>));
+      const fields = mergeArgs(args as Record<string, unknown>);
+      // Google's catalogs are not tied to a location; everything else reads the profile's.
+      if (!NO_PROFILE_READS.has(a.action) && !fields.user && !fields.profile) {
+        fields.user = await resolveProfileArg(client, fields.user, "user");
+      }
+      return callRoute(client, READ_ROUTES[a.action], fields);
     })
   );
 

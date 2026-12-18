@@ -775,7 +775,7 @@ const called = (account, method) => account.calls.filter((c) => c[0] === method)
       "libraryButton", "dropTarget", "fileMeta", "preview", "thumbs", "profile",
       "instagramFormatField", "instagramFormat", "platforms", "caption",
       "firstComment", "handoffButton", "handoffHint", "publishButton", "result",
-      "connectButton",
+      "connectButton", "upgradeButton",
     ];
     const byId = Object.fromEntries(ids.map((id) => [id, makeEl("div", id)]));
     const winListeners = new Map();
@@ -986,6 +986,52 @@ const called = (account, method) => account.calls.filter((c) => c[0] === method)
     await flush();
     assert.equal(followUps.length, 2, "blocked upload_document falls back to sendFollowUpMessage");
     assert.match(followUps[1].prompt, /documentPathOrUrl: https:\/\/r2\.example\/get\/up_pdf\.pdf/);
+    assert.match(byId.result.textContent, /could not publish the document itself \(Tool upload_document is not widgetAccessible\)/, "the reason upload_document failed is shown");
+  }
+
+  // 4) A plan refusal shows an Upgrade button and the next step; the staging PUT carries a timeout signal.
+  {
+    const puts = [];
+    const { win, byId } = mountStudio({
+      fetchImpl: async (url, init) => {
+        puts.push(init);
+        return { ok: true, status: 200 };
+      },
+    });
+    const opened = [];
+    win.openai = {
+      toolOutput: { user: "default", platforms: ["tiktok"], title: "Clip" },
+      callTool: async (name, args) => {
+        if (name === "create_media_upload") {
+          return { structuredContent: { result: { success: true, upload_id: "up_v", upload_url: "https://r2.example/put/v", headers: { "Content-Type": args.contentType } } } };
+        }
+        if (name === "complete_media_upload") {
+          return { structuredContent: { result: { success: true, media_url: "https://r2.example/get/up_v.mp4" } } };
+        }
+        if (name === "upload_video") {
+          return {
+            isError: true,
+            content: [{ type: "text", text: "Upload-Post API error: TikTok needs a paid plan" }],
+            structuredContent: { result: { error_code: "plan_required", upgrade_url: "https://app.upload-post.com/pricing?plan=basic", next_step: "TikTok needs the Basic plan: upgrade, then publish again." } },
+          };
+        }
+        throw new Error(`unexpected ${name}`);
+      },
+      openExternal: (o) => opened.push(o.href),
+      sendFollowUpMessage: async () => {},
+      setWidgetState: () => {},
+      notifyIntrinsicHeight: () => {},
+    };
+    win.dispatch("openai:set_globals");
+    byId.fileInput.dispatch("change", { target: { files: [localFile([1, 2, 3], { type: "video/mp4" })], value: "" } });
+    byId.publishButton.click();
+    await flush();
+    assert.ok(puts.length >= 1 && puts[0].signal, "the staging PUT can be aborted on a timeout");
+    assert.equal(byId.upgradeButton.hidden, false, "Upgrade button shown for upgrade_url");
+    assert.equal(byId.connectButton.hidden, true, "no connect button for a plan refusal");
+    assert.match(byId.statusText.textContent, /TikTok needs the Basic plan/, "next_step shown");
+    byId.upgradeButton.click();
+    assert.deepEqual(opened, ["https://app.upload-post.com/pricing?plan=basic"], "the button opens upgrade_url");
   }
 
   await s.close();

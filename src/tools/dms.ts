@@ -4,6 +4,10 @@ import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
 
+/** Defaults of list_dm_conversations when the caller sets none. */
+export const DM_CONVERSATIONS_DEFAULT_LIMIT = 10;
+export const DM_MESSAGES_DEFAULT_LIMIT = 5;
+
 export function registerDmTools(
   server: McpServer,
   client: UploadPostMcpClient
@@ -159,7 +163,7 @@ export function registerDmTools(
           .positive()
           .max(200)
           .optional()
-          .describe("Conversations per page. Default 20; the API returns at most 50 per page (25 on Bluesky)."),
+          .describe("Conversations per page. Default 10; the API returns at most 50 per page (25 on Bluesky)."),
         cursor: z
           .string()
           .optional()
@@ -185,7 +189,7 @@ export function registerDmTools(
           .max(25)
           .optional()
           .describe(
-            "Latest messages returned per conversation, 1-25. Default 10. When raising it, lower `limit` (10-20 conversations): " +
+            "Latest messages returned per conversation, 1-25. Default 5 (10 with participant_id or conversation_id). When raising it, lower `limit` (10-20 conversations): " +
               "a large page with many messages is slow, and Instagram may then answer with text only, without attachments."
           ),
         conversation_id: z
@@ -213,11 +217,19 @@ export function registerDmTools(
         destructiveHint: false,
       },
     },
-    safe(async (args) =>
-      client.request("GET", "/uploadposts/dms/conversations", {
-        query: compact(args as Record<string, unknown>),
-      })
-    )
+    safe(async (args) => {
+      const a = args as Record<string, unknown>;
+      // Small pages by default: a full inbox with 10 messages per thread is
+      // slow and floods the context. `cursor` still pages through the rest.
+      const oneThread = Boolean(a.participant_id || a.conversation_id);
+      return client.request("GET", "/uploadposts/dms/conversations", {
+        query: compact({
+          ...a,
+          limit: a.limit ?? (oneThread ? undefined : DM_CONVERSATIONS_DEFAULT_LIMIT),
+          messages_limit: a.messages_limit ?? (oneThread ? undefined : DM_MESSAGES_DEFAULT_LIMIT),
+        }),
+      });
+    })
   );
 
   const manageAutodms = server.registerTool(

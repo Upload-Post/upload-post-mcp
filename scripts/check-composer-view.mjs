@@ -19,7 +19,7 @@
  * Run after `npm run build`, without UPLOAD_POST_* / OAUTH_ISSUER variables set.
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { buildServer } from "../dist/server.js";
@@ -336,6 +336,12 @@ async function studioCapture() {
   const off = await studioCapture();
   // ChatGPT always lists the social accounts view too; the Studio itself is unchanged.
   const offList = off.list.filter((r) => r.uri !== "ui://upload-post/social-accounts.html");
+  // After a deliberate change to the Studio widget: UPDATE_STUDIO_FIXTURE=1 rewrites the fixture.
+  if (process.env.UPDATE_STUDIO_FIXTURE) {
+    const fresh = JSON.parse(JSON.stringify({ list: offList, read: off.read, call: off.call }));
+    writeFileSync(new URL("./fixtures/chatgpt-studio-resource.json", import.meta.url), JSON.stringify(fresh, null, 1) + "\n");
+    Object.assign(STUDIO_FIXTURE, fresh);
+  }
   assert.equal(
     JSON.stringify({ list: offList, read: off.read, call: off.call }, null, 1),
     JSON.stringify(STUDIO_FIXTURE, null, 1),

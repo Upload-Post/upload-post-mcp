@@ -111,14 +111,31 @@ const byTimestamp = await client.callTool({
 assert.ok(!byTimestamp.isError, `call failed: ${JSON.stringify(byTimestamp.content)}`);
 assert.equal(calls[0].params.since, 1762000000);
 
-// Old-style call (WhatsApp, no new fields): nothing extra is sent.
+// Old-style call (WhatsApp, no new fields): only the small messages_limit default is added.
 calls.length = 0;
 const plain = await client.callTool({
   name: "list_dm_conversations",
   arguments: { user: "talkiid", platform: "whatsapp", limit: 5 },
 });
 assert.ok(!plain.isError);
-assert.deepEqual(calls[0].params, { user: "talkiid", platform: "whatsapp", limit: 5 });
+assert.deepEqual(calls[0].params, { user: "talkiid", platform: "whatsapp", limit: 5, messages_limit: 5 });
+
+// No limit given: small pages by default (10 threads, 5 messages each); the cursor still pages.
+calls.length = 0;
+const defaults = await client.callTool({
+  name: "list_dm_conversations",
+  arguments: { user: "talkiid", platform: "instagram", cursor: "QVFIUk5" },
+});
+assert.ok(!defaults.isError);
+assert.deepEqual(calls[0].params, { user: "talkiid", platform: "instagram", cursor: "QVFIUk5", limit: 10, messages_limit: 5 });
+
+// One thread (participant_id): the API's own defaults apply.
+calls.length = 0;
+await client.callTool({
+  name: "list_dm_conversations",
+  arguments: { user: "talkiid", platform: "instagram", participant_id: "111" },
+});
+assert.deepEqual(calls[0].params, { user: "talkiid", platform: "instagram", participant_id: "111" });
 
 // The API's own limit is enforced by the schema: 26 messages is refused before any call.
 calls.length = 0;

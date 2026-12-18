@@ -600,7 +600,14 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
       // Without a session id only `initialize` can open a session (MCP
       // lifecycle). Anything else gets the answer the SDK transport gives an
       // uninitialized server, here, without building one for it.
-      if (!sessionId && answersNotInitialized(req, body)) return sendNotInitialized(res);
+      if (!sessionId && answersNotInitialized(req, body)) {
+        // Which calls arrive without a session (method names only, never params).
+        process.stderr.write(
+          `[upload-post-mcp] not-initialized ${req.method ?? "?"} methods=${jsonRpcMethods(body)} ` +
+            `ua="${String(req.headers["user-agent"] ?? "-").slice(0, 120)}"\n`
+        );
+        return sendNotInitialized(res);
+      }
 
       // A client that sends `initialize` is starting over: it gets a new
       // session, whatever id it still carries.
@@ -889,6 +896,17 @@ function answersNotInitialized(req: IncomingMessage, body: unknown): boolean {
   }
 }
 
+/** JSON-RPC method names of a request body, for logs: at most 5, nothing else. */
+export function jsonRpcMethods(body: unknown): string {
+  const messages = Array.isArray(body) ? body : body === undefined ? [] : [body];
+  const names = messages
+    .slice(0, 5)
+    .map((m) => (m && typeof m === "object" ? (m as { method?: unknown }).method : undefined))
+    .map((m) => (typeof m === "string" ? m.replace(/[^A-Za-z0-9/_.-]/g, "").slice(0, 60) || "?" : "-"));
+  if (messages.length > 5) names.push(`+${messages.length - 5}`);
+  return names.length ? names.join(",") : "-";
+}
+
 function sendNotInitialized(res: ServerResponse): void {
   res.statusCode = 400;
   res.setHeader("content-type", "application/json");
@@ -1013,12 +1031,36 @@ function requestPath(url: string): string {
 const ACCESS_LOG = (process.env.UPLOAD_POST_MCP_ACCESS_LOG ?? "errors").toLowerCase();
 const OAUTH_PATHS = new Set(["/register", "/authorize", "/token", "/revoke"]);
 
+const LOG_PATH_MAX = 120;
+const JWT_SEGMENT = /^eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*(\.[A-Za-z0-9_-]*)?$/;
+const TOKENISH_SEGMENT = /^[A-Za-z0-9_\-.~%+=]{24,}$/;
+
+/**
+ * A request path as written to the access log: segments that look like a
+ * credential (JWT, API key, long random token) are masked, and the whole is
+ * cut to a fixed length, so probes that put secrets or junk in the URL do not
+ * end up in the logs.
+ */
+export function maskLogPath(path: string): string {
+  const masked = path
+    .split("/")
+    .map((segment) => {
+      if (!segment) return segment;
+      if (JWT_SEGMENT.test(segment)) return "<jwt>";
+      if (TOKENISH_SEGMENT.test(segment) && /\d/.test(segment) && /[A-Za-z]/.test(segment)) return "<token>";
+      return segment.replace(/[^\x21-\x7e]/g, "?");
+    })
+    .join("/");
+  return masked.length > LOG_PATH_MAX ? `${masked.slice(0, LOG_PATH_MAX)}…` : masked;
+}
+
 function logAccess(req: IncomingMessage, res: ServerResponse): void {
   if (ACCESS_LOG === "off") return;
   const startedAt = Date.now();
   res.on("finish", () => {
     const path = requestPath(req.url ?? "");
     const oauthSurface = path.startsWith("/.well-known/") || OAUTH_PATHS.has(path);
+    const logged = maskLogPath(path);
     if (ACCESS_LOG !== "all" && res.statusCode < 400 && !oauthSurface) return;
     // Some clients send a bare credential with no scheme, so only a known
     // scheme name is ever echoed back.
@@ -1027,7 +1069,7 @@ function logAccess(req: IncomingMessage, res: ServerResponse): void {
     const auth = !scheme ? "none" : ["bearer", "apikey", "basic"].includes(scheme) ? scheme : "other";
     const agent = String(req.headers["user-agent"] ?? "-").slice(0, 120);
     process.stderr.write(
-      `[upload-post-mcp] access ${req.method ?? "?"} ${path} ${res.statusCode} ` +
+      `[upload-post-mcp] access ${req.method ?? "?"} ${logged} ${res.statusCode} ` +
         `${Date.now() - startedAt}ms auth=${auth} ua="${agent}"\n`
     );
   });

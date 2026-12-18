@@ -442,6 +442,57 @@ export function safeUpload<TArgs>(
     }
     // A team member's post that went to the approval queue is a 2xx with
     // nothing published yet: say so, so it does not read as a failure.
-    return ok(withApprovalNote(result));
+    return ok(withBackgroundUploadNote(withApprovalNote(result)));
   };
+}
+
+/**
+ * An upload accepted in the background answers with a `request_id` and no
+ * per-platform `results` yet: say how to follow it, and when to stop.
+ */
+export function withBackgroundUploadNote(result: unknown): unknown {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return result;
+  const r = result as Record<string, unknown>;
+  if (typeof r.next_step === "string" && r.next_step) return result;
+  if (typeof r.request_id !== "string" || !r.request_id) return result;
+  if (r.results !== undefined || r.job_id || r.scheduled_date || r.scheduledDate) return result;
+  return {
+    ...r,
+    next_step:
+      "The upload was accepted and runs in the background. Call get_status with this request_id about every 10 s until `status` is completed, failed or retryable; after about 15 min, tell the user it is still processing and stop polling.",
+  };
+}
+
+/**
+ * The profile a read tool needs when the model left it out. The API answers
+ * 400 without it, and the model tends to retry the same call: an account with
+ * a single profile uses that one; with several, the error names them so the
+ * next call can pick one.
+ */
+export async function resolveProfileArg(
+  client: UploadPostMcpClient,
+  given: unknown,
+  field: string
+): Promise<string> {
+  if (typeof given === "string" && given.trim()) return given.trim();
+  let listed: unknown;
+  try {
+    listed = await client.sdk.listUsers();
+  } catch {
+    throw new Error(`\`${field}\` is required: pass the Upload-Post profile name (list_users shows them).`);
+  }
+  const names = profilesOf(listed)
+    .map((p) => String(p.username ?? "").trim())
+    .filter(Boolean);
+  if (names.length === 1) return names[0];
+  if (!names.length) {
+    throw new Error(
+      `\`${field}\` is required, and this account has no Upload-Post profile yet. Create one and connect a social account first (get_connect_link gives the link).`
+    );
+  }
+  const shown = names.slice(0, 50);
+  const more = names.length > shown.length ? ` (and ${names.length - shown.length} more)` : "";
+  throw new Error(
+    `\`${field}\` is required: this account has ${names.length} profiles, so pass the one to use. Profiles: ${shown.join(", ")}${more}.`
+  );
 }

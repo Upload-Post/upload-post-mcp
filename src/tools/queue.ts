@@ -3,6 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
+import { resolveProfileArg } from "../connect.js";
 
 export function registerQueueTools(server: McpServer, client: UploadPostMcpClient): void {
   server.registerTool(
@@ -21,11 +22,13 @@ export function registerQueueTools(server: McpServer, client: UploadPostMcpClien
         destructiveHint: false,
       },
     },
-    safe(async (args) =>
-      client.request("GET", "/uploadposts/queue/settings", {
-        query: compact(args as Record<string, unknown>),
-      })
-    )
+    safe(async (args) => {
+      const a = args as Record<string, unknown>;
+      const profile_username = await resolveProfileArg(client, a.profile_username, "profile_username");
+      return client.request("GET", "/uploadposts/queue/settings", {
+        query: compact({ ...a, profile_username }),
+      });
+    })
   );
 
   server.registerTool(
@@ -100,7 +103,8 @@ export function registerQueueTools(server: McpServer, client: UploadPostMcpClien
     safe(async (args) => {
       const { nextSlot, ...rest } = args as { nextSlot?: boolean; [k: string]: unknown };
       const path = nextSlot ? "/uploadposts/queue/next-slot" : "/uploadposts/queue/preview";
-      return client.request("GET", path, { query: compact(rest) });
+      const profile_username = await resolveProfileArg(client, rest.profile_username, "profile_username");
+      return client.request("GET", path, { query: compact({ ...rest, profile_username }) });
     })
   );
 }

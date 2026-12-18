@@ -1,6 +1,7 @@
 import axios, { AxiosInstance, AxiosRequestConfig } from "axios";
 import UploadPost from "upload-post";
 
+import { createHash } from "node:crypto";
 import { createRequire } from "module";
 
 // Read from package.json so the version reported to the MCP host and sent in
@@ -86,6 +87,8 @@ export class UploadPostMcpClient {
   readonly http: AxiosInstance;
   readonly baseUrl: string;
   readonly allowLocalFiles: boolean;
+  /** Short hash of the API key: names this caller in in-memory state, never the key itself. */
+  readonly keyId: string;
 
   constructor(opts: UploadPostMcpClientOptions) {
     if (!opts.apiKey) {
@@ -94,6 +97,7 @@ export class UploadPostMcpClient {
       );
     }
     this.baseUrl = (opts.baseUrl ?? DEFAULT_BASE_URL).replace(/\/$/, "");
+    this.keyId = createHash("sha256").update(opts.apiKey).digest("hex").slice(0, 16);
     this.allowLocalFiles = opts.allowLocalFiles ?? true;
     const actAsUser = opts.actAsUser?.trim() || undefined;
     this.sdk = new UploadPost(opts.apiKey, actAsUser ? { actAsUser } : {});
@@ -130,7 +134,7 @@ export class UploadPostMcpClient {
     const res = await this.http.request<T>(config);
     const data = options.mayBeFile ? (decodeAnswer(res.data, res.headers?.["content-type"]) as T) : res.data;
     if (res.status < 200 || res.status >= 300) {
-      throw apiError(method, path, res.status, data);
+      throw apiError(method, path, res.status, data, res.headers?.["retry-after"]);
     }
     return data;
   }
@@ -175,12 +179,31 @@ export class UploadPostMcpClient {
 }
 
 /** The Error every tool surfaces for a non-2xx API answer. */
-export function apiError(method: string, path: string, status: number, data: unknown): Error {
+export function apiError(method: string, path: string, status: number, data: unknown, retryAfter?: unknown): Error {
   if (data && typeof data === "object" && !Array.isArray(data) && "feedback" in data) {
     (data as Record<string, unknown>).feedback = MCP_FEEDBACK_HINT;
   }
   const body = typeof data === "string" ? data : JSON.stringify(data);
-  return new Error(`Upload-Post API ${method} ${path} failed (${status}): ${body}`);
+  const err = new Error(`Upload-Post API ${method} ${path} failed (${status}): ${body}`) as Error & {
+    status?: number;
+    retryAfter?: number;
+  };
+  // Same fields the SDK puts on its errors, so a 429 reads the same either way.
+  err.status = status;
+  const seconds = retryAfterSeconds(retryAfter);
+  if (seconds !== undefined) err.retryAfter = seconds;
+  return err;
+}
+
+/** Seconds from a Retry-After header (delta-seconds or an HTTP date). */
+export function retryAfterSeconds(value: unknown): number | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const raw = Array.isArray(value) ? value[0] : value;
+  const n = Number(raw);
+  if (Number.isFinite(n) && n >= 0) return Math.ceil(n);
+  const at = Date.parse(String(raw));
+  if (Number.isFinite(at)) return Math.max(0, Math.ceil((at - Date.now()) / 1000));
+  return undefined;
 }
 
 /** Strip undefined keys so we don't send `?foo=undefined` upstream. */

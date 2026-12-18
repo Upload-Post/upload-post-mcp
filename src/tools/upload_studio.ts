@@ -417,10 +417,12 @@ const uploadStudioHtml = `<!doctype html>
         cursor: not-allowed;
         opacity: .58;
       }
-      #connectButton {
+      #connectButton,
+      #upgradeButton {
         margin-top: 12px;
       }
-      #connectButton[hidden] {
+      #connectButton[hidden],
+      #upgradeButton[hidden] {
         display: none;
       }
       .fileMeta {
@@ -658,6 +660,7 @@ const uploadStudioHtml = `<!doctype html>
           <p id="handoffHint" class="hint" hidden>Asked ChatGPT for other settings, such as a TikTok cover frame, privacy or a publish date? Use Send to ChatGPT so it publishes with them.</p>
           <pre id="result"></pre>
           <button id="connectButton" class="primary" type="button" hidden>Connect accounts</button>
+          <button id="upgradeButton" class="primary" type="button" hidden>Upgrade plan</button>
         </section>
       </main>
     </div>
@@ -729,9 +732,11 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
           handoffHint: document.getElementById("handoffHint"),
           publishButton: document.getElementById("publishButton"),
           result: document.getElementById("result"),
-          connectButton: document.getElementById("connectButton")
+          connectButton: document.getElementById("connectButton"),
+          upgradeButton: document.getElementById("upgradeButton")
         };
         var connectUrl = "";
+        var upgradeUrl = "";
         // Kind the platform list and Instagram formats were last drawn for.
         var renderedKind = "";
 
@@ -994,6 +999,15 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
         // Pauses before each new attempt of the staging upload. The signed
         // upload URL stays valid long enough to be reused.
         var PUT_RETRY_DELAYS_MS = [1000, 3000];
+        // A stalled staging upload must not spin forever: give up after a
+        // base time plus what the file needs at a slow 128 KB/s, at most 1 h.
+        var PUT_TIMEOUT_BASE_MS = 120 * 1000;
+        var PUT_TIMEOUT_MAX_MS = 60 * 60 * 1000;
+        function putTimeoutMs(body) {
+          var size = body && typeof body.size === "number" ? body.size
+            : body && typeof body.byteLength === "number" ? body.byteLength : 0;
+          return Math.min(PUT_TIMEOUT_MAX_MS, PUT_TIMEOUT_BASE_MS + Math.ceil(size / (128 * 1024)) * 1000);
+        }
         var UPLOAD_HELP = "Check your connection and try again, or upload it from the Upload-Post dashboard (app.upload-post.com).";
 
         function errorDetail(error) {
@@ -1040,14 +1054,20 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
               await wait(PUT_RETRY_DELAYS_MS[attempt - 1]);
             }
             var retryable = false;
+            var timeoutMs = putTimeoutMs(init && init.body);
+            var controller = typeof AbortController === "function" ? new AbortController() : null;
+            var timedOut = false;
+            var timer = controller ? setTimeout(function () { timedOut = true; controller.abort(); }, timeoutMs) : null;
             try {
-              var res = await fetch(url, init);
+              var res = await fetch(url, controller ? Object.assign({}, init, { signal: controller.signal }) : init);
               if (res.ok) return res;
               detail = "HTTP " + res.status;
               retryable = res.status >= 500;
             } catch (error) {
-              detail = errorDetail(error);
-              retryable = !!error && error.name === "TypeError";
+              detail = timedOut ? "timed out after " + Math.round(timeoutMs / 1000) + " s" : errorDetail(error);
+              retryable = !timedOut && !!error && error.name === "TypeError";
+            } finally {
+              if (timer) clearTimeout(timer);
             }
             if (!retryable) break;
           }
@@ -1444,6 +1464,34 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
           els.connectButton.hidden = !connectUrl;
         }
 
+        // A plan refusal (monthly allowance used up, TikTok on the Free plan)
+        // carries upgrade_url and next_step in the structured answer.
+        function findUpgrade(result) {
+          var structured = result && result.structuredContent && result.structuredContent.result;
+          if (!structured || typeof structured.upgrade_url !== "string" || !structured.upgrade_url) return null;
+          return {
+            url: structured.upgrade_url,
+            text: typeof structured.next_step === "string" ? structured.next_step : ""
+          };
+        }
+
+        function showUpgrade(upgrade) {
+          upgradeUrl = upgrade && upgrade.url ? upgrade.url : "";
+          els.upgradeButton.hidden = !upgradeUrl;
+        }
+
+        // Shows the connect or upgrade button the answer calls for; returns
+        // the status line to show when the call failed.
+        function showResultActions(result, fallback) {
+          showConnect(findConnectUrl(result));
+          var upgrade = findUpgrade(result);
+          showUpgrade(upgrade);
+          if (upgradeUrl) {
+            return upgrade.text || "Your Upload-Post plan does not allow this upload. Upgrade the plan, then publish again.";
+          }
+          return connectUrl ? "Connect your social accounts, then publish again." : fallback;
+        }
+
         function requireForm() {
           var form = currentForm();
           if (!form.user) throw new Error("Profile is required.");
@@ -1544,17 +1592,19 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
               docResult = await api.callTool("upload_document", docPayload);
             } catch (err) {
               // If the host blocks direct widget calls to upload_document,
-              // hand the already-staged PDF URL back to ChatGPT.
+              // hand the already-staged PDF URL back to ChatGPT, and say why.
               await sendHandoff(urls, form);
+              els.result.style.display = "block";
+              els.result.textContent =
+                "The Studio could not publish the document itself (" + errorDetail(err) + "), so it was handed to ChatGPT to publish." +
+                (els.result.textContent ? "\\n\\n" + els.result.textContent : "");
               return;
             }
             els.result.style.display = "block";
             els.result.textContent = resultText(docResult);
-            showConnect(findConnectUrl(docResult));
+            var docFailure = showResultActions(docResult, "Upload-Post could not publish this document.");
             if (docResult && docResult.isError) {
-              setStatus(connectUrl
-                ? "Connect your social accounts, then publish again."
-                : "Upload-Post could not publish this document.", "bad");
+              setStatus(docFailure, "bad");
               return;
             }
             setStatus("Document upload queued. You can close this window; request_id is only for optional status checks.", "ok");
@@ -1592,11 +1642,12 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
           var result = await api.callTool(toolName, payload);
           els.result.style.display = "block";
           els.result.textContent = resultText(result);
-          showConnect(findConnectUrl(result));
+          var failure = showResultActions(
+            result,
+            photos ? "Upload-Post could not publish these images." : "Upload-Post could not publish this video."
+          );
           if (result && result.isError) {
-            setStatus(connectUrl
-              ? "Connect your social accounts, then publish again."
-              : (photos ? "Upload-Post could not publish these images." : "Upload-Post could not publish this video."), "bad");
+            setStatus(failure, "bad");
             return;
           }
           setStatus("Upload queued. You can close this window; request_id is only for optional status checks.", "ok");
@@ -1656,6 +1707,15 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
             window.open(connectUrl, "_blank", "noopener");
           }
         });
+        els.upgradeButton.addEventListener("click", function () {
+          if (!upgradeUrl) return;
+          var api = oa();
+          if (api.openExternal) {
+            api.openExternal({ href: upgradeUrl });
+          } else {
+            window.open(upgradeUrl, "_blank", "noopener");
+          }
+        });
 
         function runAction(action) {
           busy = true;
@@ -1663,6 +1723,7 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
           els.handoffButton.disabled = true;
           els.result.style.display = "none";
           showConnect("");
+          showUpgrade(null);
           state.lastError = null;
           action()
             .catch(function (error) {

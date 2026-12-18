@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { logToolErrors } from "./tool_error_log.js";
+import { installRateLimitBackoff } from "./rate_limit.js";
 import { PACKAGE_VERSION, UploadPostMcpClient } from "./client.js";
 import { registerUploadTools } from "./tools/upload.js";
 import { registerStatusTools } from "./tools/status.js";
@@ -428,6 +429,7 @@ export function buildServer(
   };
 
   if (clientInfo) applyProfile(clientInfo);
+  installRateLimitBackoff(server, () => client.keyId ?? "anonymous");
   if (!client.allowLocalFiles) logToolErrors(server, () => ctx.profile?.name ?? "unknown");
   server.server.oninitialized = () =>
     applyProfile({

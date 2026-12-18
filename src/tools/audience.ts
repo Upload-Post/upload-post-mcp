@@ -18,6 +18,18 @@ const AudiencePlatform = z
     "Which connected network answers the question. Any other value comes back as a 400 `platform_not_supported` listing the ones that do."
   );
 
+/**
+ * TikTok answers "Keyword cannot contain blank space" to a hashtag seed with
+ * spaces, and models naturally send phrases: send it as one word.
+ */
+export function suggestionSeed(platform: string, type: string, q: string | undefined): string | undefined {
+  if (typeof q !== "string") return q;
+  if (String(platform).toLowerCase() === "tiktok" && type === "hashtags") {
+    return q.replace(/^#+/, "").replace(/\s+/g, "");
+  }
+  return q;
+}
+
 export function registerAudienceTools(server: McpServer, client: UploadPostMcpClient): void {
   server.registerTool(
     "get_audience",
@@ -90,7 +102,7 @@ export function registerAudienceTools(server: McpServer, client: UploadPostMcpCl
         type: z
           .enum(["hashtags", "keywords"])
           .describe("Which suggestions to ask for: 'hashtags' (with view counts) or 'keywords' (related searches)."),
-        q: z.string().optional().describe("Seed word to get suggestions around, e.g. 'coffee recipe'. Without the '#'."),
+        q: z.string().optional().describe("Seed word to get suggestions around, e.g. 'coffee'. Without the '#'. TikTok hashtags take one word: spaces are removed."),
         countryCode: z
           .string()
           .optional()
@@ -121,7 +133,7 @@ export function registerAudienceTools(server: McpServer, client: UploadPostMcpCl
           user: a.user,
           platform: a.platform,
           type: a.type,
-          q: a.q,
+          q: suggestionSeed(a.platform, a.type, a.q),
           country_code: a.countryCode,
           language: a.language,
           personalized: a.personalized,

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { rateLimitedResult, rateLimitWait } from "./rate_limit.js";
 
 /** Agents must not treat Reddit as a working publish target until the app is restored. */
 export const REDDIT_UNAVAILABLE =
@@ -144,6 +145,8 @@ export function ok(payload: unknown): ToolResult {
 export function fail(err: unknown): ToolResult {
   const message =
     err instanceof Error ? err.message : typeof err === "string" ? err : JSON.stringify(err);
+  const wait = rateLimitWait(err);
+  if (wait !== undefined) return rateLimitedResult(message, wait);
   return {
     isError: true,
     content: [{ type: "text", text: message }],

@@ -457,6 +457,15 @@ function uploadIdempotencyKey(tool: string, args: unknown): string {
 const REPEATED_CALL_NOTE =
   "An identical call repeated in the following minutes (same arguments, e.g. after a timeout) returns the earlier result, marked `idempotent_replay: true`, instead of publishing again. To retry the platforms of an upload that failed, use retry_post.";
 
+/**
+ * Uploads run in the background unless the caller asks otherwise: the API
+ * waits for every platform when `async_upload` is not sent (up to about a
+ * minute), which reads as a hung tool call to chat clients.
+ */
+export function asyncUploadDefault(value: unknown): boolean {
+  return typeof value === "boolean" ? value : true;
+}
+
 async function resolvePlatformRouting(
   client: UploadPostMcpClient,
   options: Record<string, unknown>
@@ -783,6 +792,7 @@ export function registerUploadTools(
           ...(rest as Record<string, unknown>),
           ...(platformOptions ?? {}),
         })),
+        asyncUpload: asyncUploadDefault(rest.asyncUpload),
         idempotencyKey: uploadIdempotencyKey("upload_video", args),
       } as never;
       const ignored = ignoredPlatformOptions(platformOptions);
@@ -875,6 +885,7 @@ export function registerUploadTools(
           ...(rest as Record<string, unknown>),
           ...(platformOptions ?? {}),
         })),
+        asyncUpload: asyncUploadDefault(rest.asyncUpload),
         idempotencyKey: uploadIdempotencyKey("upload_photos", args),
       } as never;
       assertNoServerPaths(client, { photosPathsOrUrls }, options as unknown as Record<string, unknown>);
@@ -920,6 +931,7 @@ export function registerUploadTools(
           ...(rest as Record<string, unknown>),
           ...(platformOptions ?? {}),
         })),
+        asyncUpload: asyncUploadDefault(rest.asyncUpload),
         idempotencyKey: uploadIdempotencyKey("upload_text", args),
       } as never;
       // Text posts take files too (firstCommentMedia): same hosted-path guard.
@@ -981,6 +993,7 @@ export function registerUploadTools(
       assertNoServerPaths(client, { documentPathOrUrl }, rest);
       return client.sdk.uploadDocument(documentPathOrUrl, {
         ...rest,
+        asyncUpload: asyncUploadDefault(rest.asyncUpload),
         idempotencyKey: uploadIdempotencyKey("upload_document", args),
       } as never);
     })

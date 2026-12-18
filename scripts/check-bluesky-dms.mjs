@@ -169,7 +169,7 @@ assert.deepEqual(s.calls[0].params, {
 s.calls.length = 0;
 r = await s.call("list_dm_conversations", { user: "brand", platform: "bluesky", status: "request", read_state: "unread", limit: 25 });
 assert.ok(!r.isError);
-assert.deepEqual(s.calls[0].params, { user: "brand", platform: "bluesky", status: "request", read_state: "unread", limit: 25 });
+assert.deepEqual(s.calls[0].params, { user: "brand", platform: "bluesky", status: "request", read_state: "unread", limit: 25, messages_limit: 5 });
 r = await s.call("list_dm_conversations", { user: "brand", platform: "bluesky", status: "pending" });
 assert.ok(r.isError, "status is request or accepted");
 

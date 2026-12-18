@@ -4,6 +4,25 @@ import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
 import { genericResultOutputSchema, requiresTiktokCapability, safe } from "../schemas.js";
 
+/** reply_to_comment sends a DM; models reach for it to answer in public. */
+export const PRIVATE_REPLY_NOTE =
+  "Note: reply_to_comment sends a private DM to the commenter (Instagram allows a limited number of these). To reply publicly under the comment, use public_reply_to_comment instead; do not retry this call as is.";
+
+/**
+ * An empty comment list is a final answer, not a reason to re-read the post
+ * in a loop: say so, and point to the webhook for watching new comments.
+ */
+export function withNoCommentsNextStep(result: unknown): unknown {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return result;
+  const r = result as Record<string, unknown>;
+  if (!Array.isArray(r.comments) || r.comments.length > 0 || r.next_step) return result;
+  return {
+    ...r,
+    next_step:
+      "This post has no comments right now. Tell the user; do not read the same post again soon (reads are cached for up to a minute and comments rarely arrive that fast). To be told about new comments, subscribe to the `comment_received` webhook event (create_webhook_subscription) instead of polling.",
+  };
+}
+
 export function registerCommentTools(server: McpServer, client: UploadPostMcpClient): { commentAction: RegisteredTool } {
   server.registerTool(
     "get_post_comments",
@@ -59,7 +78,7 @@ export function registerCommentTools(server: McpServer, client: UploadPostMcpCli
       };
       // The API reads snake_case query params and requires `platform`; the
       // tool surface stays camelCase, so map explicitly here.
-      return client.request("GET", "/uploadposts/comments", {
+      return withNoCommentsNextStep(await client.request("GET", "/uploadposts/comments", {
         query: compact({
           platform: a.platform ?? "instagram",
           user: a.user,
@@ -69,7 +88,7 @@ export function registerCommentTools(server: McpServer, client: UploadPostMcpCli
           after: a.after,
           limit: a.limit,
         }),
-      });
+      }));
     })
   );
 
@@ -111,15 +130,20 @@ export function registerCommentTools(server: McpServer, client: UploadPostMcpCli
         platform?: string;
         buttons?: Array<{ title: string; url: string }>;
       };
-      return client.request("POST", "/uploadposts/comments/reply", {
-        body: compact({
-          platform: a.platform ?? "instagram",
-          user: a.user,
-          comment_id: a.commentId,
-          message: a.message,
-          buttons: a.buttons,
-        }),
-      });
+      try {
+        return await client.request("POST", "/uploadposts/comments/reply", {
+          body: compact({
+            platform: a.platform ?? "instagram",
+            user: a.user,
+            comment_id: a.commentId,
+            message: a.message,
+            buttons: a.buttons,
+          }),
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        throw new Error(`${message}\n\n${PRIVATE_REPLY_NOTE}`);
+      }
     })
   );
 
