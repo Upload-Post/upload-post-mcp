@@ -157,7 +157,7 @@ export function registerPostActionTools(server: McpServer, client: UploadPostMcp
         title: "Act on a published post",
         readOnlyHint: false,
         openWorldHint: true,
-        destructiveHint: false,
+        destructiveHint: true,
         idempotentHint: true,
       },
     },

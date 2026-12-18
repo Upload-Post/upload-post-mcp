@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { UploadPostMcpClient } from "../client.js";
+import { isChatGpt, type SessionContext } from "../client_profile.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
 import { apiConfirmField, mergeArgs, paramsField, type Route } from "./resource.js";
 import { AREA_ROUTES, type AreaRoute } from "./tiktok_ads_routes.js";
@@ -376,49 +377,123 @@ export function tiktokAdsBody(action: string, fields: Record<string, unknown>): 
   return out;
 }
 
-export function registerTiktokAdsTools(server: McpServer, client: UploadPostMcpClient): RegisteredTool[] {
+/**
+ * The gateway actions: each runs any TikTok operation named in `endpoint`.
+ * ChatGPT reviews every model-callable operation on its own, so its TikTok Ads
+ * tools offer only the named actions (the area actions included).
+ */
+const PASSTHROUGH_READS = ["api_operations", "api_get"];
+const PASSTHROUGH_WRITES = ["api_call"];
+
+const readDescription = (chatgpt: boolean): string =>
+  [
+    "Read-only TikTok Ads data of the TikTok ad account the user connected to Upload-Post; nothing here changes or spends anything (spend on that account is charged by TikTok, never by Upload-Post). ",
+    "accounts (connected ad accounts with their linked profiles; reauth_required true = connect it again with manage_tiktok_ads connect); account (live name, currency, time zone, status, balance, country); ",
+    "identities (TikTok accounts the ad account can advertise as; params identity_type, page, page_size): use identity_id of the one that published the post; ",
+    "spark_posts (params identity_id, item_type VIDEO|CAROUSEL, count 1-20, cursor of the previous page while has_more, exclude_adsonly): posts of that TikTok account, use item_id as post_id in manage_tiktok_ads boost or create_ad; ",
+    "campaigns (params ids, page, page_size), adgroups (campaign_id, params ids), ads (campaign_id or adgroup_id, params ids): as TikTok has them, also those made in TikTok Ads Manager, read live; ",
+    "insights (params level advertiser|campaign|adgroup|ad, ids), campaign_insights (campaign_id), adgroup_insights (adgroup_id), ad_insights (ad_id): params start_date / end_date YYYY-MM-DD (default the last 7 days, UTC), breakdown day|age|gender|country|platform (day: at most 30 days, otherwise 365); answers totals (spend in the account currency, impressions, clicks, ctr, cpc, cpm) and rows; params web_events true (not with an age/gender/country/platform breakdown) adds what the pixel of the ads reported: user_registration, cost_per_user_registration, complete_payment, cost_per_complete_payment in each row and registrations / purchases in totals; ",
+    "locations (params goal reach|video_views|traffic|followers): the countries TikTok delivers that goal to; interests (params language): interest categories for targeting.interest_category_ids; audiences (params page, page_size): custom and lookalike audiences; pixels (params pixel_id, page, page_size up to 20): the ad account's TikTok pixels, newest first, each with pixel_id, pixel_code, name, active (TikTok received events from the site lately), script (the base code to install on the site) and events. ",
+    "capabilities: what the ad account authorized, per area (reporting, measurement, smart_plus, ads_extras, audiences, catalogs, commerce, creative, account, business_center, engagement): granted true/false, or null when unknown (just try); areas in reconnect_required_for need the ad account connected again (manage_tiktok_ads connect) before they work; spend_ops_enabled says whether operations that move or commit money are available. ",
+    ...(chatgpt ? [] : ["api_operations (params area, q): every TikTok Marketing API v1.3 operation Upload-Post accepts, with method, endpoint, area, required_params, flags (created paused, needs confirm, money, deprecated) and doc_url (TikTok's documentation of its parameters); api_get (endpoint, params = TikTok's query parameters with TikTok's own names; lists and objects are sent JSON-encoded): any GET of them, e.g. report/integrated/get, dmp/custom_audience/list, creative/fatigue/get, bc/get; the answer is TikTok's data as is. Upload-Post fills in the ad account. "]),
+    "Area actions, named <area>_<verb>_<object> (Upload-Post's routes of each area; fields in params with the API's names, path ids included: bc_id, catalog_id, task_id...; lists and objects are sent JSON-encoded): ",
+    chatgpt
+      ? "describe_actions (answered here, no API call; params area, q, or action / actions) gives the required and optional params and flags of the area actions below: call it before an area action you have not used. "
+      : "describe_actions (answered here, no API call; params area, q, or action / actions) gives each one's required and optional params, flags and TikTok endpoint: call it before an area action you have not used. ",
+    "reporting_* (async report tasks: create with manage_tiktok_ads reporting_create_report_task, then reporting_get_report_task and reporting_download_report_task; ad benchmarks, video performance, creative report and fatigue, Smart+ and GMV Max reports, bid protection, diagnoses, search health, reviews, change log and MMM tasks); ",
+    "measurement_* (pixel stats, apps and their optimization events, offline / CRM / message event sets, custom conversions, attribution sources and windows, URL validation); ",
+    "smart_plus_* (Upgraded Smart+ campaigns, ad groups, ads and their creatives, Smart Creative, quota, recommended creatives, value rules, copy tasks); ",
+    "ads_extras_* (campaign and ad group quotas, campaign copy tasks, split test results, Reach & Frequency estimates, contracts and time zones, negative keywords, search keyword ideas, identities, music authorization, LIVE sessions, series, campaign labels; ads_extras_estimate_audience_size); ",
+    "audiences_* (one audience, share and apply logs, overlap, insights, saved audiences, and every targeting catalog: locations, regions, languages, interest keywords, actions, hashtags, OS versions, device models, carriers, ISPs, contextual tags, content exclusions, time zones, phone region codes; bid suggestion); ",
+    "catalogs_* (DPA catalogs: overview, products, sets, feeds and their logs, videos, event sources, diagnostics, trending products and categories); ",
+    "commerce_* (GMV Max campaigns, sessions, recommendation, stores, identities, videos, custom posts, exclusive authorization; TikTok Shop stores and products; Showcase); ",
+    "creative_* (library images, videos and thumbnails, music, playables, portfolios, HTML files, instant pages, CTA recommendations, trending hashtags, pre-review and smart-fix tasks, previews); ",
+    "account_* (balance, transactions, user, terms and their status, ad network block list and audience packages, Business Centers with their balance, transactions, costs, budget changes, invoices); ",
+    "business_center_* (assets, asset groups, members, partners, billing groups, pixel links, TikTok accounts, industries, qualifications); ",
+    "engagement_* (lead form libraries and fields, leads, test leads, lead download tasks, ad comments and their exports, blocked words, automated rules and their results, welcome messages). ",
+    "Business Center actions take params.bc_id. 503 tiktok_ads_feature_disabled means that area is not available right now. ",
+    chatgpt
+      ? "403 tiktok_ads_permission_denied means TikTok has not authorized that operation for this ad account (see capabilities; an area in reconnect_required_for needs the ad account connected again), 400 tiktok_ads_missing_param lists the missing parameters in details.params. "
+      : "403 tiktok_ads_permission_denied means TikTok has not authorized that operation for this ad account (see capabilities; an area in reconnect_required_for needs the ad account connected again), 403 tiktok_ads_operation_out_of_scope that Upload-Post does not offer it, 404 tiktok_ads_operation_not_found that the endpoint or method is not in the list, 400 tiktok_ads_missing_param lists the missing parameters in details.params. ",
+    "404 means no TikTok ad account is connected, the profile has none linked, or the object does not exist; 401 tiktok_ads_reauth_required means it has to be connected again.",
+  ].join("");
+
+const manageDescription = (chatgpt: boolean): string =>
+  [
+    "Create and change TikTok ads in the TikTok ad account the user connected to Upload-Post. This can spend the user's money: TikTok charges the ad spend to their own ad account (Upload-Post never does), and an ad runs once its campaign, ad group and ad are all enabled and TikTok approved it. ",
+    "Everything is created PAUSED unless params.status is active: this tool sends status paused when none is given, and a boost also pauses its ad group and ad (pause_all_levels true) unless params.pause_all_levels is false. Fields go in `params` with the API's names. ",
+    "boost: promote an existing post in one call (campaign + ad group + Spark Ad): params identity_id and post_id (from tiktok_ads_read identities and spark_posts), goal reach|video_views|traffic|followers, budget {amount, type daily|lifetime} in the account currency (TikTok refuses less than about 20 EUR a day per ad group), targeting {countries (ISO), age_min, age_max or age_groups (default 18+), gender, interest_category_ids, languages, audience_ids, excluded_audience_ids}, schedule {start_date, end_date}, landing_page_url (required for traffic), call_to_action (only with landing_page_url; VIEW_PROFILE only with followers), frequency / frequency_schedule (reach: default 3 every 7 days), name, idempotency_key; if a later step fails, details.created lists what already exists (paused). ",
+    "create_campaign (name, goal, optional budget: without it the budget lives in the ad groups); create_adgroup (campaign_id, name, goal of the campaign, budget, targeting, schedule); create_ad (adgroup_id, name, identity_id + post_id, optional landing_page_url and call_to_action; its text is the post's caption; optional pixel_id from tiktok_ads_read pixels, so TikTok attributes the signups and purchases of the site to this ad, with any goal). ",
+    "update_campaign / update_adgroup (name, budget; a campaign without its own budget answers campaign_without_budget: change its ad groups; an ad group budget must be at least 105% of what it spent) and update_ad (name). ",
+    "resume_* starts spending (campaign_id, adgroup_id or ad_id; after a boost with pause_all_levels resume the ad, the ad group and the campaign), pause_* stops it, delete_* cannot be undone and needs confirm: true. ",
+    "connect: returns authorize_url, a TikTok page the user opens to connect an ad account (params profile_username to link it, redirect_url); disconnect (advertiser_id; params profile_username to only unlink that profile; campaigns keep running in TikTok). ",
+    "upload_video / upload_image (params video_url / image_url), create_customer_file_audience (name, identifier_type email|phone, identifiers: hashed with SHA-256 before they leave Upload-Post), create_lookalike_audience (name, source_audience_id, countries, audience_size), delete_audience (audience_id, confirm: true), create_pixel (name, at most 40 characters, usually the site's domain; one pixel per site: read pixels first; it measures nothing until its base code is installed on the site). ",
+    ...(chatgpt ? [] : ["api_call (endpoint, method POST by default or GET, params = TikTok's own JSON body or query with TikTok's names, unchanged): any other TikTok Marketing API v1.3 operation (tiktok_ads_read api_operations lists them with their required parameters): Smart+ and GMV Max campaigns, split tests, Events API, offline and CRM event sets, catalogs, lead forms, ad comments, automated rules, Business Center... Upload-Post fills in the ad account. Campaigns, ad groups and ads created this way are created PAUSED (operation_status DISABLE) unless params set operation_status ENABLE. Deletes and changes that cannot be undone need confirm: true; operations that move or commit money (Business Center transfers, Reach & Frequency orders, split test promotion, billing groups, Spark Ads campaigns created in one call) need confirm: true too and may be unavailable for the account (403 tiktok_ads_spend_ops_disabled: tell the user, do not retry). Optional params.idempotency_key makes a retried write a 409 instead of a second object. 403 tiktok_ads_permission_denied means TikTok has not authorized that operation for this ad account (tiktok_ads_read capabilities). "]),
+    "Area actions, named <area>_<verb>_<object> (fields and path ids in params with the API's names; tiktok_ads_read describe_actions gives each one's required and optional params and flags): ",
+    "smart_plus_* (Upgraded Smart+ campaigns, ad groups and ads: the way to run Sales, App and Lead goals; Smart Creative, budgets, copy, pause / resume / delete, previews); ads_extras_* (copy a campaign, ad group budgets, split tests, Reach & Frequency, negative keywords, identities, Spark post unbind); ",
+    "audiences_* (rule and saved audiences, update, share, apply, refresh lookalikes, segments); measurement_* (Events API: measurement_report_events; pixel settings and events, apps, offline and CRM event sets, custom conversions); catalogs_* (catalogs, products, sets, feeds, videos, event sources, diagnostics, migrate to a Business Center); ",
+    "commerce_* (GMV Max campaigns, sessions, creatives, custom posts, exclusive authorization); creative_* (uploads by URL or file_id, chunked uploads, image edit, rename, portfolios, playables, smart text, smart fix, pre-review, share, delete); account_* (ad account details, terms, ad network block list, Business Center transfers and invoice tasks); ",
+    "business_center_* (ad accounts, assets, asset groups, members, partners, billing groups, pixels, TikTok accounts, access requests); engagement_* (test leads, lead download tasks, leads to a Business Center, comment status / reply / delete and exports, blocked words, automated rules, welcome messages). ",
+    "Campaigns, ad groups, ads and campaign copies are created PAUSED (operation_status DISABLE) unless params.operation_status is ENABLE; *_resume_* and status ENABLE start spending. ",
+    "Deletes and changes that cannot be undone need confirm: true: every *_delete_*, ending a split test, cancelling an audience share, unassigning or unlinking Business Center assets, removing members or partners, unbinding a catalog event source or a Spark post, moving a catalog, leads or a pixel to a Business Center, signing TikTok's terms, GMV Max exclusive authorization, ad account budgets (account_update with advertiser_budgets). ",
+    chatgpt
+      ? "Operations that move or commit money need confirm: true and may be unavailable for the account: GMV Max campaign and session creates, split test promotion, Reach & Frequency orders (create, update, cancel), Business Center transfers, Business Center ad account create / disable, and billing group create / update. 403 tiktok_ads_spend_ops_disabled (not available for this account) or 403 tiktok_ads_budget_locked (this ad account's budget cannot be changed): tell the user, do not retry. "
+      : "Operations that move or commit money need confirm: true and may be unavailable for the account: GMV Max campaign and session creates, split test promotion, Reach & Frequency orders (create, update, cancel), Business Center transfers, Business Center ad account create / disable, billing group create / update, and Spark Ads created in one call (api_call business/spark_ad/create). 403 tiktok_ads_spend_ops_disabled (not available for this account) or 403 tiktok_ads_budget_locked (this ad account's budget cannot be changed): tell the user, do not retry. ",
+    "403 tiktok_ads_permission_denied: TikTok has not authorized that area for this ad account; ad accounts connected before an area existed must be connected again (tiktok_ads_read capabilities lists them in reconnect_required_for; then manage_tiktok_ads connect). 503 tiktok_ads_feature_disabled: that area is not available right now. ",
+    "Read results with tiktok_ads_read.",
+  ].join("");
+
+const without = (routes: Record<string, Route>, names: string[]): Record<string, Route> =>
+  Object.fromEntries(Object.entries(routes).filter(([name]) => !names.includes(name)));
+
+const readShape = (chatgpt: boolean) => ({
+  action: actionEnum(chatgpt ? without(READ_ROUTES, PASSTHROUGH_READS) : READ_ROUTES),
+  ...accountFields,
+  ...idFields,
+  ...(chatgpt ? {} : { endpoint: endpointField }),
+  params: paramsField(
+    chatgpt
+      ? "Paging, filters and report fields, as listed for each action; for an area action, its fields and path ids (describe_actions lists them)."
+      : "Paging, filters and report fields, as listed for each action; for api_get, TikTok's query parameters; for an area action, its fields and path ids (describe_actions lists them)."
+  ),
+});
+
+const manageShape = (chatgpt: boolean) => ({
+  action: actionEnum(chatgpt ? without(WRITE_ROUTES, PASSTHROUGH_WRITES) : WRITE_ROUTES),
+  ...accountFields,
+  ...idFields,
+  audience_id: z.string().optional().describe("The audience (delete_audience)."),
+  ...(chatgpt
+    ? {}
+    : {
+        endpoint: endpointField,
+        method: z.enum(["GET", "POST"]).optional().describe("For api_call: the TikTok operation's method (default POST)."),
+      }),
+  confirm: apiConfirmField,
+  params: paramsField("See the description for each action's fields; for an area action, its fields and path ids (tiktok_ads_read describe_actions lists them)."),
+});
+
+export interface TiktokAdsTools {
+  tools: RegisteredTool[];
+  /** ChatGPT: both tools without the gateway actions and their `endpoint` / `method`. */
+  applyClientProfile(ctx: SessionContext): void;
+}
+
+export function registerTiktokAdsTools(server: McpServer, client: UploadPostMcpClient): TiktokAdsTools {
+  /** Actions refused here: the gateway ones on ChatGPT. */
+  let refused: string[] = [];
   const read = server.registerTool(
     "tiktok_ads_read",
     {
       title: "Read TikTok Ads",
-      description:
-        "Read-only TikTok Ads data of the TikTok ad account the user connected to Upload-Post; nothing here changes or spends anything (spend on that account is charged by TikTok, never by Upload-Post). " +
-        "accounts (connected ad accounts with their linked profiles; reauth_required true = connect it again with manage_tiktok_ads connect); account (live name, currency, time zone, status, balance, country); " +
-        "identities (TikTok accounts the ad account can advertise as; params identity_type, page, page_size): use identity_id of the one that published the post; " +
-        "spark_posts (params identity_id, item_type VIDEO|CAROUSEL, count 1-20, cursor of the previous page while has_more, exclude_adsonly): posts of that TikTok account, use item_id as post_id in manage_tiktok_ads boost or create_ad; " +
-        "campaigns (params ids, page, page_size), adgroups (campaign_id, params ids), ads (campaign_id or adgroup_id, params ids): as TikTok has them, also those made in TikTok Ads Manager, read live; " +
-        "insights (params level advertiser|campaign|adgroup|ad, ids), campaign_insights (campaign_id), adgroup_insights (adgroup_id), ad_insights (ad_id): params start_date / end_date YYYY-MM-DD (default the last 7 days, UTC), breakdown day|age|gender|country|platform (day: at most 30 days, otherwise 365); answers totals (spend in the account currency, impressions, clicks, ctr, cpc, cpm) and rows; params web_events true (not with an age/gender/country/platform breakdown) adds what the pixel of the ads reported: user_registration, cost_per_user_registration, complete_payment, cost_per_complete_payment in each row and registrations / purchases in totals; " +
-        "locations (params goal reach|video_views|traffic|followers): the countries TikTok delivers that goal to; interests (params language): interest categories for targeting.interest_category_ids; audiences (params page, page_size): custom and lookalike audiences; pixels (params pixel_id, page, page_size up to 20): the ad account's TikTok pixels, newest first, each with pixel_id, pixel_code, name, active (TikTok received events from the site lately), script (the base code to install on the site) and events. " +
-        "capabilities: what the ad account authorized, per area (reporting, measurement, smart_plus, ads_extras, audiences, catalogs, commerce, creative, account, business_center, engagement): granted true/false, or null when unknown (just try); areas in reconnect_required_for need the ad account connected again (manage_tiktok_ads connect) before they work; spend_ops_enabled says whether operations that move or commit money are available. " +
-        "api_operations (params area, q): every TikTok Marketing API v1.3 operation Upload-Post accepts, with method, endpoint, area, required_params, flags (created paused, needs confirm, money, deprecated) and doc_url (TikTok's documentation of its parameters); api_get (endpoint, params = TikTok's query parameters with TikTok's own names; lists and objects are sent JSON-encoded): any GET of them, e.g. report/integrated/get, dmp/custom_audience/list, creative/fatigue/get, bc/get; the answer is TikTok's data as is. Upload-Post fills in the ad account. " +
-        "Area actions, named <area>_<verb>_<object> (Upload-Post's routes of each area; fields in params with the API's names, path ids included: bc_id, catalog_id, task_id...; lists and objects are sent JSON-encoded): " +
-        "describe_actions (answered here, no API call; params area, q, or action / actions) gives each one's required and optional params, flags and TikTok endpoint: call it before an area action you have not used. " +
-        "reporting_* (async report tasks: create with manage_tiktok_ads reporting_create_report_task, then reporting_get_report_task and reporting_download_report_task; ad benchmarks, video performance, creative report and fatigue, Smart+ and GMV Max reports, bid protection, diagnoses, search health, reviews, change log and MMM tasks); " +
-        "measurement_* (pixel stats, apps and their optimization events, offline / CRM / message event sets, custom conversions, attribution sources and windows, URL validation); " +
-        "smart_plus_* (Upgraded Smart+ campaigns, ad groups, ads and their creatives, Smart Creative, quota, recommended creatives, value rules, copy tasks); " +
-        "ads_extras_* (campaign and ad group quotas, campaign copy tasks, split test results, Reach & Frequency estimates, contracts and time zones, negative keywords, search keyword ideas, identities, music authorization, LIVE sessions, series, campaign labels; ads_extras_estimate_audience_size); " +
-        "audiences_* (one audience, share and apply logs, overlap, insights, saved audiences, and every targeting catalog: locations, regions, languages, interest keywords, actions, hashtags, OS versions, device models, carriers, ISPs, contextual tags, content exclusions, time zones, phone region codes; bid suggestion); " +
-        "catalogs_* (DPA catalogs: overview, products, sets, feeds and their logs, videos, event sources, diagnostics, trending products and categories); " +
-        "commerce_* (GMV Max campaigns, sessions, recommendation, stores, identities, videos, custom posts, exclusive authorization; TikTok Shop stores and products; Showcase); " +
-        "creative_* (library images, videos and thumbnails, music, playables, portfolios, HTML files, instant pages, CTA recommendations, trending hashtags, pre-review and smart-fix tasks, previews); " +
-        "account_* (balance, transactions, user, terms and their status, ad network block list and audience packages, Business Centers with their balance, transactions, costs, budget changes, invoices); " +
-        "business_center_* (assets, asset groups, members, partners, billing groups, pixel links, TikTok accounts, industries, qualifications); " +
-        "engagement_* (lead form libraries and fields, leads, test leads, lead download tasks, ad comments and their exports, blocked words, automated rules and their results, welcome messages). " +
-        "Business Center actions take params.bc_id. 503 tiktok_ads_feature_disabled means that area is not available right now. " +
-        "403 tiktok_ads_permission_denied means TikTok has not authorized that operation for this ad account (see capabilities; an area in reconnect_required_for needs the ad account connected again), 403 tiktok_ads_operation_out_of_scope that Upload-Post does not offer it, 404 tiktok_ads_operation_not_found that the endpoint or method is not in the list, 400 tiktok_ads_missing_param lists the missing parameters in details.params. " +
-        "404 means no TikTok ad account is connected, the profile has none linked, or the object does not exist; 401 tiktok_ads_reauth_required means it has to be connected again.",
-      inputSchema: {
-        action: actionEnum(READ_ROUTES),
-        ...accountFields,
-        ...idFields,
-        endpoint: endpointField,
-        params: paramsField("Paging, filters and report fields, as listed for each action; for api_get, TikTok's query parameters; for an area action, its fields and path ids (describe_actions lists them)."),
-      },
+      description: readDescription(false),
+      inputSchema: readShape(false),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Read TikTok Ads", readOnlyHint: true, openWorldHint: true, destructiveHint: false },
     },
     safe(async (args) => {
       const action = (args as { action: string }).action;
+      if (refused.includes(action)) throw new Error(`Unknown action ${action}.`);
       const fields = mergeArgs(args as Record<string, unknown>);
       if (action === "describe_actions") return describeAreaActions(args as Record<string, unknown>);
       if (AREA_ROUTES[action]) return callAreaRoute(client, action, args as Record<string, unknown>);
@@ -438,36 +513,8 @@ export function registerTiktokAdsTools(server: McpServer, client: UploadPostMcpC
     "manage_tiktok_ads",
     {
       title: "Manage TikTok Ads",
-      description:
-        "Create and change TikTok ads in the TikTok ad account the user connected to Upload-Post. This can spend the user's money: TikTok charges the ad spend to their own ad account (Upload-Post never does), and an ad runs once its campaign, ad group and ad are all enabled and TikTok approved it. " +
-        "Everything is created PAUSED unless params.status is active: this tool sends status paused when none is given, and a boost also pauses its ad group and ad (pause_all_levels true) unless params.pause_all_levels is false. Fields go in `params` with the API's names. " +
-        "boost: promote an existing post in one call (campaign + ad group + Spark Ad): params identity_id and post_id (from tiktok_ads_read identities and spark_posts), goal reach|video_views|traffic|followers, budget {amount, type daily|lifetime} in the account currency (TikTok refuses less than about 20 EUR a day per ad group), targeting {countries (ISO), age_min, age_max or age_groups (default 18+), gender, interest_category_ids, languages, audience_ids, excluded_audience_ids}, schedule {start_date, end_date}, landing_page_url (required for traffic), call_to_action (only with landing_page_url; VIEW_PROFILE only with followers), frequency / frequency_schedule (reach: default 3 every 7 days), name, idempotency_key; if a later step fails, details.created lists what already exists (paused). " +
-        "create_campaign (name, goal, optional budget: without it the budget lives in the ad groups); create_adgroup (campaign_id, name, goal of the campaign, budget, targeting, schedule); create_ad (adgroup_id, name, identity_id + post_id, optional landing_page_url and call_to_action; its text is the post's caption; optional pixel_id from tiktok_ads_read pixels, so TikTok attributes the signups and purchases of the site to this ad, with any goal). " +
-        "update_campaign / update_adgroup (name, budget; a campaign without its own budget answers campaign_without_budget: change its ad groups; an ad group budget must be at least 105% of what it spent) and update_ad (name). " +
-        "resume_* starts spending (campaign_id, adgroup_id or ad_id; after a boost with pause_all_levels resume the ad, the ad group and the campaign), pause_* stops it, delete_* cannot be undone and needs confirm: true. " +
-        "connect: returns authorize_url, a TikTok page the user opens to connect an ad account (params profile_username to link it, redirect_url); disconnect (advertiser_id; params profile_username to only unlink that profile; campaigns keep running in TikTok). " +
-        "upload_video / upload_image (params video_url / image_url), create_customer_file_audience (name, identifier_type email|phone, identifiers: hashed with SHA-256 before they leave Upload-Post), create_lookalike_audience (name, source_audience_id, countries, audience_size), delete_audience (audience_id, confirm: true), create_pixel (name, at most 40 characters, usually the site's domain; one pixel per site: read pixels first; it measures nothing until its base code is installed on the site). " +
-        "api_call (endpoint, method POST by default or GET, params = TikTok's own JSON body or query with TikTok's names, unchanged): any other TikTok Marketing API v1.3 operation (tiktok_ads_read api_operations lists them with their required parameters): Smart+ and GMV Max campaigns, split tests, Events API, offline and CRM event sets, catalogs, lead forms, ad comments, automated rules, Business Center... Upload-Post fills in the ad account. Campaigns, ad groups and ads created this way are created PAUSED (operation_status DISABLE) unless params set operation_status ENABLE. Deletes and changes that cannot be undone need confirm: true; operations that move or commit money (Business Center transfers, Reach & Frequency orders, split test promotion, billing groups, Spark Ads campaigns created in one call) need confirm: true too and may be unavailable for the account (403 tiktok_ads_spend_ops_disabled: tell the user, do not retry). Optional params.idempotency_key makes a retried write a 409 instead of a second object. 403 tiktok_ads_permission_denied means TikTok has not authorized that operation for this ad account (tiktok_ads_read capabilities). " +
-        "Area actions, named <area>_<verb>_<object> (fields and path ids in params with the API's names; tiktok_ads_read describe_actions gives each one's required and optional params and flags): " +
-        "smart_plus_* (Upgraded Smart+ campaigns, ad groups and ads: the way to run Sales, App and Lead goals; Smart Creative, budgets, copy, pause / resume / delete, previews); ads_extras_* (copy a campaign, ad group budgets, split tests, Reach & Frequency, negative keywords, identities, Spark post unbind); " +
-        "audiences_* (rule and saved audiences, update, share, apply, refresh lookalikes, segments); measurement_* (Events API: measurement_report_events; pixel settings and events, apps, offline and CRM event sets, custom conversions); catalogs_* (catalogs, products, sets, feeds, videos, event sources, diagnostics, migrate to a Business Center); " +
-        "commerce_* (GMV Max campaigns, sessions, creatives, custom posts, exclusive authorization); creative_* (uploads by URL or file_id, chunked uploads, image edit, rename, portfolios, playables, smart text, smart fix, pre-review, share, delete); account_* (ad account details, terms, ad network block list, Business Center transfers and invoice tasks); " +
-        "business_center_* (ad accounts, assets, asset groups, members, partners, billing groups, pixels, TikTok accounts, access requests); engagement_* (test leads, lead download tasks, leads to a Business Center, comment status / reply / delete and exports, blocked words, automated rules, welcome messages). " +
-        "Campaigns, ad groups, ads and campaign copies are created PAUSED (operation_status DISABLE) unless params.operation_status is ENABLE; *_resume_* and status ENABLE start spending. " +
-        "Deletes and changes that cannot be undone need confirm: true: every *_delete_*, ending a split test, cancelling an audience share, unassigning or unlinking Business Center assets, removing members or partners, unbinding a catalog event source or a Spark post, moving a catalog, leads or a pixel to a Business Center, signing TikTok's terms, GMV Max exclusive authorization, ad account budgets (account_update with advertiser_budgets). " +
-        "Operations that move or commit money need confirm: true and may be unavailable for the account: GMV Max campaign and session creates, split test promotion, Reach & Frequency orders (create, update, cancel), Business Center transfers, Business Center ad account create / disable, billing group create / update, and Spark Ads created in one call (api_call business/spark_ad/create). 403 tiktok_ads_spend_ops_disabled (not available for this account) or 403 tiktok_ads_budget_locked (this ad account's budget cannot be changed): tell the user, do not retry. " +
-        "403 tiktok_ads_permission_denied: TikTok has not authorized that area for this ad account; ad accounts connected before an area existed must be connected again (tiktok_ads_read capabilities lists them in reconnect_required_for; then manage_tiktok_ads connect). 503 tiktok_ads_feature_disabled: that area is not available right now. " +
-        "Read results with tiktok_ads_read.",
-      inputSchema: {
-        action: actionEnum(WRITE_ROUTES),
-        ...accountFields,
-        ...idFields,
-        audience_id: z.string().optional().describe("The audience (delete_audience)."),
-        endpoint: endpointField,
-        method: z.enum(["GET", "POST"]).optional().describe("For api_call: the TikTok operation's method (default POST)."),
-        confirm: apiConfirmField,
-        params: paramsField("See the description for each action's fields; for an area action, its fields and path ids (tiktok_ads_read describe_actions lists them)."),
-      },
+      description: manageDescription(false),
+      inputSchema: manageShape(false),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Manage TikTok Ads",
@@ -479,6 +526,7 @@ export function registerTiktokAdsTools(server: McpServer, client: UploadPostMcpC
     },
     safe(async (args) => {
       const action = (args as { action: string }).action;
+      if (refused.includes(action)) throw new Error(`Unknown action ${action}.`);
       if (AREA_ROUTES[action]) return callAreaRoute(client, action, args as Record<string, unknown>);
       const fields = mergeArgs(args as Record<string, unknown>);
       if (action === "api_call") {
@@ -495,7 +543,15 @@ export function registerTiktokAdsTools(server: McpServer, client: UploadPostMcpC
     })
   );
 
-  return [read, manage];
+  return {
+    tools: [read, manage],
+    applyClientProfile(ctx) {
+      if (!isChatGpt(ctx)) return;
+      refused = [...PASSTHROUGH_READS, ...PASSTHROUGH_WRITES];
+      read.update({ description: readDescription(true), paramsSchema: readShape(true) });
+      manage.update({ description: manageDescription(true), paramsSchema: manageShape(true) });
+    },
+  };
 }
 
 /** What a manage_tiktok_ads call would do, when it can spend money or cannot be undone. */

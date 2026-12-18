@@ -72,6 +72,31 @@ const props = (s, tool) => s.tools.get(tool).inputSchema.properties;
   assert.ok("flow" in props(s, "send_dm"), "ChatGPT's send_dm takes flow");
   assert.ok(props(s, "unpublish_post").platform.enum.includes("threads"), "ChatGPT's unpublish_post takes Threads");
   assert.ok(props(s, "delete_comment").platform.enum.includes("threads"), "ChatGPT's delete_comment takes Threads");
+  // OpenAI's scanner refuses operations that are not exposed one by one: ChatGPT's
+  // pinterest_api_read takes one of the offered reads, the path ids as fields.
+  const pinterest = s.tools.get("pinterest_api_read");
+  const endpoints = props(s, "pinterest_api_read").endpoint.enum;
+  assert.ok(endpoints.includes("boards/{board_id}/pins") && endpoints.includes("user_account/analytics"), "ChatGPT: the offered reads");
+  assert.ok(!endpoints.some((e) => /catalogs|search|terms|product_tags/.test(e)), "ChatGPT: nothing that is not offered");
+  for (const id of ["board_id", "section_id", "pin_id", "media_id", "username", "region", "trend_type"]) assert.ok(id in props(s, "pinterest_api_read"), `ChatGPT: ${id}`);
+  assert.doesNotMatch(pinterest.description, /Writes|POST|PATCH|DELETE|any /, "ChatGPT's pinterest_api_read describes only its reads");
+  assert.equal(pinterest.annotations.readOnlyHint, true);
+  let r = await s.call("pinterest_api_read", { user: "brand", endpoint: "boards/{board_id}/pins", board_id: "12/3", query: { page_size: 5 } });
+  assert.ok(!r.isError, JSON.stringify(r.content));
+  assert.equal(last(s).url, "/uploadposts/pinterest/api/boards/12%2F3/pins", "ChatGPT: the path id fills its segment, encoded");
+  assert.deepEqual(last(s).params, { page_size: 5, user: "brand" });
+  await s.call("pinterest_api_read", { user: "brand", endpoint: "trends/keywords/{region}/top/{trend_type}", region: "US", trend_type: "growing" });
+  assert.equal(last(s).url, "/uploadposts/pinterest/api/trends/keywords/US/top/growing");
+  await s.call("pinterest_api_read", { user: "brand", endpoint: "user_account/analytics", board_id: "stray" });
+  assert.equal(last(s).url, "/uploadposts/pinterest/api/user_account/analytics", "ChatGPT: ids the read does not use are ignored");
+  const n = s.calls.length;
+  r = await s.call("pinterest_api_read", { user: "brand", endpoint: "boards/{board_id}" });
+  assert.ok(r.isError && /board_id/.test(r.content[0].text), "ChatGPT: a missing path id is refused");
+  r = await s.call("pinterest_api_read", { user: "brand", endpoint: "catalogs" });
+  assert.ok(r.isError, "ChatGPT: a free path is refused");
+  r = await s.call("pinterest_api_read", { user: "brand", endpoint: "pins/{pin_id}", pin_id: "analytics" });
+  assert.ok(r.isError, "ChatGPT: an id cannot turn a read into another one");
+  assert.equal(s.calls.length, n, "ChatGPT: refused reads reach nothing");
   await s.close();
 }
 

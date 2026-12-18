@@ -85,12 +85,12 @@ assert.deepEqual(
 assert.equal(ann("purchase_phone_number").readOnlyHint, false);
 assert.equal(ann("purchase_phone_number").idempotentHint, true, "purchase is idempotent on purchase_intent_id");
 assert.equal(ann("send_sms").idempotentHint, false, "each send_sms call sends another message");
-assert.equal(ann("manage_phone_number").destructiveHint, false);
+assert.equal(ann("manage_phone_number").destructiveHint, true, "manage_phone_number can change where calls and messages go");
 assert.equal(ann("release_phone_number").destructiveHint, true, "release is destructive");
 assert.deepEqual(
   { r: ann("fix_phone_number_kyc").readOnlyHint, d: ann("fix_phone_number_kyc").destructiveHint, i: ann("fix_phone_number_kyc").idempotentHint },
-  { r: false, d: false, i: false },
-  "fixing a review changes data, removes nothing, and each reply is another message"
+  { r: false, d: true, i: false },
+  "fixing a review can order the number again or replace it, and each reply is another message"
 );
 assert.deepEqual(
   { r: ann("manage_phone_kyc_links").readOnlyHint, d: ann("manage_phone_kyc_links").destructiveHint, i: ann("manage_phone_kyc_links").idempotentHint },
@@ -264,6 +264,55 @@ for (const [status, re] of [
   assert.equal(result(res).status, status);
   assert.match(result(res).next_step, re, `${status} carries its next_step`);
   await k.close();
+}
+
+// ChatGPT: identity documents, ID numbers and the fields that carry them never go
+// through the chat (OpenAI's scanner refuses tools that ask for them). A purchase
+// that needs the identity check goes through a hosted KYC link.
+{
+  const ID_REQUEST = /collect (it|them) from the user|`values`|`documents`|attachments|passport|ID or passport|fills in their own identity and documents|kyc_fields/;
+  const c = await connect("openai-mcp", { respond: () => ({ status: 202, data: { success: true, status: "kyc_required" } }) });
+  const props = (name) => c.tools.get(name).inputSchema.properties;
+  for (const name of ["purchase_phone_number", "fix_phone_number_kyc"]) {
+    for (const p of ["values", "documents", "attachments"]) assert.ok(!(p in props(name)), `ChatGPT's ${name} takes no ${p}`);
+  }
+  assert.ok("end_user" in props("fix_phone_number_kyc") && "text" in props("fix_phone_number_kyc"), "ChatGPT keeps the end user corrections and text replies");
+  assert.ok(!props("phone_numbers_read").action.enum.includes("kyc_fields"), "ChatGPT's phone_numbers_read has no kyc_fields");
+  assert.ok(props("phone_numbers_read").action.enum.includes("kyc_review"), "ChatGPT keeps kyc_review");
+  for (const name of ["phone_numbers_read", "purchase_phone_number", "fix_phone_number_kyc", "manage_phone_kyc_links"]) {
+    const text = c.tools.get(name).description;
+    assert.doesNotMatch(text, ID_REQUEST, `ChatGPT's ${name} asks for no identity documents`);
+    assert.doesNotMatch(text, /send identity documents/, `ChatGPT's ${name}: no documents in the owner-only rule`);
+  }
+  assert.match(c.tools.get("phone_numbers_read").description, /needs_kyc \(the carrier verifies the end user's identity; done on a hosted KYC link, never in the chat\)/);
+  assert.match(c.tools.get("purchase_phone_number").description, /202 status kyc_required[^.]*manage_phone_kyc_links `create`[\s\S]*Never ask the user for identity documents or ID numbers in the chat/);
+  assert.match(c.tools.get("fix_phone_number_kyc").description, /outside the chat/);
+  assert.match(c.tools.get("manage_phone_kyc_links").description, /This tool collects nothing/);
+  assert.equal(c.tools.get("fix_phone_number_kyc").annotations.destructiveHint, true, "ChatGPT: fixing a review is destructive too");
+  // kyc_required answers with the KYC link, not with what to collect.
+  let res = await c.call("purchase_phone_number", buy);
+  assert.equal(res.isError, undefined, JSON.stringify(res.content));
+  assert.match(result(res).next_step, /manage_phone_kyc_links `create`[\s\S]*Never ask the user for identity documents or ID numbers/);
+  assert.doesNotMatch(result(res).next_step, ID_REQUEST);
+  assert.equal(last(c).url, `${P}/purchase`);
+  // Refused before any call: the identity step and the fields ChatGPT does not offer.
+  const n = c.calls.length;
+  res = await c.call("phone_numbers_read", { action: "kyc_fields", country: "DE", number_type: "local" });
+  assert.ok(res.isError, "ChatGPT: kyc_fields is refused");
+  res = await c.call("fix_phone_number_kyc", { action: "resubmit", number_id: "pn_1" });
+  assert.ok(res.isError && /end_user/.test(res.content[0].text), "ChatGPT: resubmit needs end_user");
+  assert.equal(c.calls.length, n, "ChatGPT: refused calls reach nothing");
+  // Fields left out of the schema are dropped, never sent.
+  await c.call("purchase_phone_number", { ...buy, values: { req_tax: "X" }, documents: { req_id: { content_base64: "aGVsbG8=" } } });
+  assert.equal(last(c).url, `${P}/purchase`, "ChatGPT: never the identity step");
+  assert.equal(last(c).data.values, undefined);
+  assert.equal(last(c).data.documents, undefined);
+  await c.call("fix_phone_number_kyc", { action: "reply", number_id: "pn_1", text: "Updated the address", attachments: [{ content_base64: "aGVsbG8=" }] });
+  assert.deepEqual(last(c).data, { text: "Updated the address" }, "ChatGPT: replies are text only");
+  await c.call("fix_phone_number_kyc", { action: "resubmit", number_id: "pn_1", end_user: endUser, values: { req_tax: "X" } });
+  assert.equal(last(c).url, `${P}/pn_1/remediate`);
+  assert.deepEqual(last(c).data, { end_user: endUser }, "ChatGPT: only the end user corrections are sent");
+  await c.close();
 }
 
 // A consumer purchase without immediate_start_consent is refused before anything is sent, preview included.

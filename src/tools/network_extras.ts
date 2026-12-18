@@ -4,6 +4,7 @@ import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server
 import type { UploadPostMcpClient } from "../client.js";
 import { X_ALLOWANCE_NOTE } from "../plan.js";
 import { sdkOptionKeys } from "../sdk-options.js";
+import { isChatGpt, type SessionContext } from "../client_profile.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
 import { apiConfirmField, callRoute, mergeArgs, paramsField, type Route } from "./resource.js";
 
@@ -64,8 +65,38 @@ function pinterestEndpoint(raw: string): string {
   return String(raw ?? "").trim().replace(/^\/+/, "").replace(/^v5\//, "").split("?")[0].replace(/\/+$/, "");
 }
 
+/** The reads of PINTEREST_READ_PATHS one by one, with their path ids as `{name}`. */
+const PINTEREST_READ_ENDPOINTS = [
+  "boards",
+  "boards/{board_id}",
+  "boards/{board_id}/pins",
+  "boards/{board_id}/sections",
+  "boards/{board_id}/sections/{section_id}/pins",
+  "pins",
+  "pins/{pin_id}",
+  "pins/{pin_id}/analytics",
+  "media",
+  "media/{media_id}",
+  "user_account",
+  "user_account/analytics",
+  "user_account/analytics/top_pins",
+  "user_account/analytics/top_video_pins",
+  "user_account/businesses",
+  "user_account/followers",
+  "user_account/following",
+  "user_account/following/boards",
+  "user_account/websites",
+  "user_account/websites/verification",
+  "users/{username}/interests/follow",
+  "trends/keywords/{region}/top/{trend_type}",
+  "trends/topics/featured",
+  "trends/editorial_articles",
+  "trends/product_categories/trending",
+  "trends/product_categories/details",
+] as const;
+
 const PINTEREST_OFFERED =
-  "Reads: boards, boards/{board_id}, boards/{board_id}/pins, boards/{board_id}/sections, boards/{board_id}/sections/{section_id}/pins, pins, pins/{pin_id}, pins/{pin_id}/analytics, media, media/{media_id}, user_account, user_account/analytics, user_account/analytics/top_pins, user_account/analytics/top_video_pins, user_account/businesses, user_account/followers, user_account/following, user_account/following/boards, user_account/websites, user_account/websites/verification, users/{username}/interests/follow, trends/keywords/{region}/top/{trend_type}, trends/topics/featured, trends/editorial_articles, trends/product_categories/trending, trends/product_categories/details. " +
+  `Reads: ${PINTEREST_READ_ENDPOINTS.join(", ")}. ` +
   "Writes: POST boards (create a board), POST boards/{board_id}/sections, PATCH boards/{board_id}, PATCH boards/{board_id}/sections/{section_id}, DELETE boards/{board_id}, DELETE boards/{board_id}/sections/{section_id}.";
 
 // ---- Instagram, Threads ----------------------------------------------------------
@@ -123,7 +154,55 @@ const X_PAID =
   X_ALLOWANCE_NOTE +
   " Each answer carries `billing` with what X charges. Answers are cached for a few minutes (`cached: true` costs nothing). ";
 
-export function registerNetworkExtraTools(server: McpServer, client: UploadPostMcpClient): RegisteredTool[] {
+/**
+ * ChatGPT reviews every model-callable operation on its own, so its
+ * pinterest_api_read takes `endpoint` from the list of offered reads (each one
+ * named, its path ids as fields) instead of a free path.
+ */
+const PINTEREST_READ_DESCRIPTION_CHATGPT =
+  "Read-only Pinterest API v5 reads with the profile's Pinterest connection; nothing here changes anything. `endpoint` picks the read; the ids in its path go in the fields of the same name (board_id, section_id, pin_id, media_id, username, region, trend_type), and `query` takes Pinterest's query parameters for that read (checked against Pinterest's description: an unknown one answers 400 invalid_parameter). The answer is Pinterest's, in `data`. " +
+  "The reads: boards (the account's boards), boards/{board_id} (one board), boards/{board_id}/pins (its Pins), boards/{board_id}/sections (its sections), boards/{board_id}/sections/{section_id}/pins (the Pins of a section); " +
+  "pins (the account's Pins), pins/{pin_id} (one Pin), pins/{pin_id}/analytics (a Pin's metrics: start_date, end_date, metric_types); media (the account's media uploads), media/{media_id} (one upload and its status); " +
+  "user_account (the account), user_account/analytics (the account's metrics: start_date, end_date), user_account/analytics/top_pins and user_account/analytics/top_video_pins (its best Pins: start_date, end_date, sort_by), user_account/businesses (business accounts it can act for), user_account/followers, user_account/following, user_account/following/boards, user_account/websites (its claimed websites), user_account/websites/verification (the code to verify a website); " +
+  "users/{username}/interests/follow (the interests a user follows); trends/keywords/{region}/top/{trend_type} (top trending keywords of a region), trends/topics/featured, trends/editorial_articles, trends/product_categories/trending and trends/product_categories/details (Pinterest's trend lists). " +
+  "Reads are cached (analytics and trends 1 h, the rest 60 s; refresh: true skips it) and count toward a daily limit (429 pinterest_daily_limit_reached). 403 pinterest_reconnect_required: reconnect Pinterest.";
+
+const PINTEREST_PATH_IDS = {
+  board_id: "The board, for the boards/{board_id}/... reads (id from the boards read).",
+  section_id: "The board section, for boards/{board_id}/sections/{section_id}/pins (id from boards/{board_id}/sections).",
+  pin_id: "The Pin, for pins/{pin_id} and pins/{pin_id}/analytics.",
+  media_id: "The media upload, for media/{media_id}.",
+  username: "The Pinterest username, for users/{username}/interests/follow.",
+  region: "Two-letter region of trends/keywords/{region}/top/{trend_type}, e.g. US, GB, DE, FR, ES.",
+} as const;
+
+const pinterestReadShapeChatGpt = () => ({
+  user: z.string().describe("Upload-Post profile name with Pinterest connected."),
+  endpoint: z.enum(PINTEREST_READ_ENDPOINTS).describe("The Pinterest read; fill the ids in its path with the fields of the same name."),
+  ...Object.fromEntries(Object.entries(PINTEREST_PATH_IDS).map(([k, text]) => [k, z.string().optional().describe(text)])),
+  trend_type: z.enum(["growing", "monthly", "yearly", "seasonal"]).optional().describe("For trends/keywords/{region}/top/{trend_type}."),
+  query: z.record(z.unknown()).optional().describe("Pinterest's query parameters of that read, e.g. { start_date: '2026-11-01', end_date: '2026-11-24', metric_types: 'IMPRESSION,SAVE' }."),
+  refresh: z.boolean().optional().describe("true: skip Upload-Post's cache."),
+});
+
+/** `boards/{board_id}/pins` with board_id "123": `boards/123/pins`. */
+function fillPinterestEndpoint(template: string, fields: Record<string, unknown>): string {
+  return template.replace(/\{(\w+)\}/g, (_, name: string) => {
+    const value = fields[name];
+    if (value === undefined || value === null || String(value).trim() === "") throw new Error(`\`${name}\` is required for ${template}.`);
+    return encodeURIComponent(String(value).trim());
+  });
+}
+
+export interface NetworkExtraTools {
+  tools: RegisteredTool[];
+  /** ChatGPT: pinterest_api_read with `endpoint` from the list of offered reads. */
+  applyClientProfile(ctx: SessionContext): void;
+}
+
+export function registerNetworkExtraTools(server: McpServer, client: UploadPostMcpClient): NetworkExtraTools {
+  /** ChatGPT: `endpoint` is one of PINTEREST_READ_ENDPOINTS, its path ids in their own fields. */
+  let pinterestTemplated = false;
   const facebookRead = server.registerTool(
     "facebook_page_read",
     {
@@ -219,7 +298,9 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
     },
     safe(async (args) => {
       const a = args as { user: string; endpoint: string; query?: Record<string, unknown>; refresh?: boolean };
-      const endpoint = pinterestEndpoint(a.endpoint);
+      const endpoint = pinterestTemplated
+        ? fillPinterestEndpoint(a.endpoint, args as Record<string, unknown>)
+        : pinterestEndpoint(a.endpoint);
       if (!PINTEREST_READ_PATHS.some((re) => re.test(endpoint))) {
         throw new Error(`Pinterest read '${endpoint}' is not offered here. ${PINTEREST_OFFERED}`);
       }
@@ -400,5 +481,12 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
     })
   );
 
-  return [facebookRead, facebookCaptions, pinterestRead, pinterestWrite, instagramRead, xRead, xLists, instagramMessaging];
+  return {
+    tools: [facebookRead, facebookCaptions, pinterestRead, pinterestWrite, instagramRead, xRead, xLists, instagramMessaging],
+    applyClientProfile(ctx) {
+      if (!isChatGpt(ctx)) return;
+      pinterestTemplated = true;
+      pinterestRead.update({ description: PINTEREST_READ_DESCRIPTION_CHATGPT, paramsSchema: pinterestReadShapeChatGpt() });
+    },
+  };
 }

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { UploadPostMcpClient } from "../client.js";
+import { isChatGpt, type SessionContext } from "../client_profile.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
 import { apiConfirmField, mergeArgs, paramsField, type Route } from "./resource.js";
 
@@ -154,31 +155,79 @@ export function pinterestAdsFields(action: string, fields: Record<string, unknow
   return out;
 }
 
-export function registerPinterestAdsTools(server: McpServer, client: UploadPostMcpClient): RegisteredTool[] {
+/**
+ * The gateway actions: each runs any Pinterest ads operation named in
+ * `endpoint`. ChatGPT reviews every model-callable operation on its own, so its
+ * Pinterest Ads tools offer only the named actions.
+ */
+const PASSTHROUGH_READS = ["operations", "api_get"];
+const PASSTHROUGH_WRITES = ["api_post", "api_patch", "api_delete"];
+
+const readDescription = (chatgpt: boolean): string =>
+  [
+    "Read-only Pinterest Ads data of the Pinterest ad account the user connected to Upload-Post; nothing here changes or spends anything (spend on that account is charged by Pinterest, never by Upload-Post). Money is in micro-currency of the ad account (1 EUR = 1000000). ",
+    "accounts (connected ad accounts with their linked profiles; reauth_required true = connect it again with manage_pinterest_ads connect); account (live name, currency, country, owner); grant_ad_accounts (grant_id from the connection's return: every ad account that authorization reaches, with connected); ",
+    "campaigns, ad_groups, ads (params entity_statuses ACTIVE,PAUSED,ARCHIVED, campaign_ids, ad_group_ids, ad_ids, page_size 1-250, bookmark of the previous answer, order): Pinterest's own objects, also those made in Pinterest Ads Manager; ",
+    "insights (params level account|campaign|ad_group|ad, ids (required except account), start_date / end_date YYYY-MM-DD (default the last 7 days, at most 90), granularity TOTAL|DAY|HOUR|WEEK|MONTH, columns): rows with Pinterest's columns (SPEND_IN_MICRO_DOLLAR, TOTAL_IMPRESSION, TOTAL_CLICKTHROUGH, CTR...); ",
+    "pins (params page_size, bookmark): Pins the ad account can promote, use id as pin_id in manage_pinterest_ads create_ad; ",
+    ...(chatgpt ? [] : ["operations: every Pinterest API v5 ads operation the gateway accepts (method, route, permissions, beta); api_get (endpoint, params = Pinterest's query parameters): any GET of them, e.g. audiences, customer_lists, keywords, conversion_tags, resources/targeting/GEO, targeting_analytics, reports, ad_account. "]),
+    "Operations that are beta or restricted at Pinterest answer 503 pinterest_ads_feature_disabled; a 403 pinterest_ads_permission_denied means Pinterest refused that operation for this account (the connection still works). 404 means no Pinterest ad account is connected, the profile has none linked, or the object does not exist; 401 pinterest_ads_reauth_required means it has to be connected again.",
+  ].join("");
+
+const manageDescription = (chatgpt: boolean): string =>
+  [
+    "Create and change Pinterest ads in the Pinterest ad account the user connected to Upload-Post. This can spend the user's money: Pinterest charges the ad spend to their own ad account (Upload-Post never does), and an ad runs once its campaign, ad group and ad are all ACTIVE and Pinterest approved it. ",
+    chatgpt
+      ? "Everything is created PAUSED unless params.status is ACTIVE (Upload-Post sets PAUSED on every created item without a status). Fields go in `params` with Pinterest's own names; money is in micro-currency of the ad account (1 EUR = 1000000). "
+      : "Everything is created PAUSED unless params.status is ACTIVE (Upload-Post sets PAUSED on every created item without a status, also through api_post). Fields go in `params` with Pinterest's own names; money is in micro-currency of the ad account (1 EUR = 1000000). ",
+    "create_campaign (name, objective_type AWARENESS|CONSIDERATION|VIDEO_COMPLETION|WEB_CONVERSION|CATALOG_SALES..., daily_spend_cap or lifetime_spend_cap, start_time / end_time in Unix seconds); create_ad_group (campaign_id, name, billable_event IMPRESSION|CLICKTHROUGH|VIDEO_V_50_MRC, bid_in_micro_currency, targeting_spec {GEO, AGE_BUCKET, GENDER, INTEREST, KEYWORD, LOCALE...}, auto_targeting_enabled; no ad group budget when the campaign has one); create_ad (ad_group_id, creative_type REGULAR|VIDEO|CAROUSEL..., pin_id from pinterest_ads_read pins, name, destination_url). Pinterest refuses some items with a reason: the answer lists them in errors. ",
+    "update_campaign / update_ad_group / update_ad (only the fields to change; the status is never changed unless params.status). pause_* stops spending, resume_* sets ACTIVE and can start spending, archive_* is Pinterest's way of removing (cannot be undone). ",
+    "connect: returns authorize_url, a Pinterest page the user opens to connect an ad account (params profile_username to link it, redirect_url); their Pinterest publishing connection is not changed. connect_account (params grant_id, ad_account_id of the account to add, profile_username, default) adds another account of the same authorization; disconnect (ad_account_id; params profile_username to only unlink that profile; campaigns keep running in Pinterest). ",
+    ...(chatgpt ? [] : ["api_post / api_patch / api_delete (endpoint; params = Pinterest's JSON body, or params.body for a body that is a list): any other ads write of Pinterest API v5 (audiences, customer_lists, keywords, conversion_tags, bulk/upsert, product_group_promotions...). api_delete needs confirm: true. "]),
+    "Read results with pinterest_ads_read.",
+  ].join("");
+
+const without = (routes: Record<string, Route>, names: string[]): Record<string, Route> =>
+  Object.fromEntries(Object.entries(routes).filter(([name]) => !names.includes(name)));
+
+const readShape = (chatgpt: boolean) => ({
+  action: actionEnum(chatgpt ? without(READ_ROUTES, PASSTHROUGH_READS) : READ_ROUTES),
+  ...accountFields,
+  grant_id: z.string().optional().describe("The authorization (grant_ad_accounts), from the return of the connection."),
+  ...(chatgpt ? {} : { endpoint: endpointField }),
+  params: paramsField("Paging, filters and report fields, as listed for each action."),
+});
+
+/** ChatGPT's manage_pinterest_ads has no `confirm`: only api_delete reads it. */
+const manageShape = (chatgpt: boolean) => ({
+  action: actionEnum(chatgpt ? without(WRITE_ROUTES, PASSTHROUGH_WRITES) : WRITE_ROUTES),
+  ...accountFields,
+  ...idFields,
+  ...(chatgpt ? {} : { endpoint: endpointField, confirm: apiConfirmField }),
+  params: paramsField("See the description for each action's fields."),
+});
+
+export interface PinterestAdsTools {
+  tools: RegisteredTool[];
+  /** ChatGPT: both tools without the gateway actions and their `endpoint`. */
+  applyClientProfile(ctx: SessionContext): void;
+}
+
+export function registerPinterestAdsTools(server: McpServer, client: UploadPostMcpClient): PinterestAdsTools {
+  /** Actions refused here: the gateway ones on ChatGPT. */
+  let refused: string[] = [];
   const read = server.registerTool(
     "pinterest_ads_read",
     {
       title: "Read Pinterest Ads",
-      description:
-        "Read-only Pinterest Ads data of the Pinterest ad account the user connected to Upload-Post; nothing here changes or spends anything (spend on that account is charged by Pinterest, never by Upload-Post). Money is in micro-currency of the ad account (1 EUR = 1000000). " +
-        "accounts (connected ad accounts with their linked profiles; reauth_required true = connect it again with manage_pinterest_ads connect); account (live name, currency, country, owner); grant_ad_accounts (grant_id from the connection's return: every ad account that authorization reaches, with connected); " +
-        "campaigns, ad_groups, ads (params entity_statuses ACTIVE,PAUSED,ARCHIVED, campaign_ids, ad_group_ids, ad_ids, page_size 1-250, bookmark of the previous answer, order): Pinterest's own objects, also those made in Pinterest Ads Manager; " +
-        "insights (params level account|campaign|ad_group|ad, ids (required except account), start_date / end_date YYYY-MM-DD (default the last 7 days, at most 90), granularity TOTAL|DAY|HOUR|WEEK|MONTH, columns): rows with Pinterest's columns (SPEND_IN_MICRO_DOLLAR, TOTAL_IMPRESSION, TOTAL_CLICKTHROUGH, CTR...); " +
-        "pins (params page_size, bookmark): Pins the ad account can promote, use id as pin_id in manage_pinterest_ads create_ad; " +
-        "operations: every Pinterest API v5 ads operation the gateway accepts (method, route, permissions, beta); api_get (endpoint, params = Pinterest's query parameters): any GET of them, e.g. audiences, customer_lists, keywords, conversion_tags, resources/targeting/GEO, targeting_analytics, reports, ad_account. " +
-        "Operations that are beta or restricted at Pinterest answer 503 pinterest_ads_feature_disabled; a 403 pinterest_ads_permission_denied means Pinterest refused that operation for this account (the connection still works). 404 means no Pinterest ad account is connected, the profile has none linked, or the object does not exist; 401 pinterest_ads_reauth_required means it has to be connected again.",
-      inputSchema: {
-        action: actionEnum(READ_ROUTES),
-        ...accountFields,
-        grant_id: z.string().optional().describe("The authorization (grant_ad_accounts), from the return of the connection."),
-        endpoint: endpointField,
-        params: paramsField("Paging, filters and report fields, as listed for each action."),
-      },
+      description: readDescription(false),
+      inputSchema: readShape(false),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Read Pinterest Ads", readOnlyHint: true, openWorldHint: true, destructiveHint: false },
     },
     safe(async (args) => {
       const action = (args as { action: string }).action;
+      if (refused.includes(action)) throw new Error(`Unknown action ${action}.`);
       const fields = mergeArgs(args as Record<string, unknown>);
       const route = READ_ROUTES[action];
       if (!route.path.includes("{grant_id}")) delete fields.grant_id;
@@ -191,22 +240,8 @@ export function registerPinterestAdsTools(server: McpServer, client: UploadPostM
     "manage_pinterest_ads",
     {
       title: "Manage Pinterest Ads",
-      description:
-        "Create and change Pinterest ads in the Pinterest ad account the user connected to Upload-Post. This can spend the user's money: Pinterest charges the ad spend to their own ad account (Upload-Post never does), and an ad runs once its campaign, ad group and ad are all ACTIVE and Pinterest approved it. " +
-        "Everything is created PAUSED unless params.status is ACTIVE (Upload-Post sets PAUSED on every created item without a status, also through api_post). Fields go in `params` with Pinterest's own names; money is in micro-currency of the ad account (1 EUR = 1000000). " +
-        "create_campaign (name, objective_type AWARENESS|CONSIDERATION|VIDEO_COMPLETION|WEB_CONVERSION|CATALOG_SALES..., daily_spend_cap or lifetime_spend_cap, start_time / end_time in Unix seconds); create_ad_group (campaign_id, name, billable_event IMPRESSION|CLICKTHROUGH|VIDEO_V_50_MRC, bid_in_micro_currency, targeting_spec {GEO, AGE_BUCKET, GENDER, INTEREST, KEYWORD, LOCALE...}, auto_targeting_enabled; no ad group budget when the campaign has one); create_ad (ad_group_id, creative_type REGULAR|VIDEO|CAROUSEL..., pin_id from pinterest_ads_read pins, name, destination_url). Pinterest refuses some items with a reason: the answer lists them in errors. " +
-        "update_campaign / update_ad_group / update_ad (only the fields to change; the status is never changed unless params.status). pause_* stops spending, resume_* sets ACTIVE and can start spending, archive_* is Pinterest's way of removing (cannot be undone). " +
-        "connect: returns authorize_url, a Pinterest page the user opens to connect an ad account (params profile_username to link it, redirect_url); their Pinterest publishing connection is not changed. connect_account (params grant_id, ad_account_id of the account to add, profile_username, default) adds another account of the same authorization; disconnect (ad_account_id; params profile_username to only unlink that profile; campaigns keep running in Pinterest). " +
-        "api_post / api_patch / api_delete (endpoint; params = Pinterest's JSON body, or params.body for a body that is a list): any other ads write of Pinterest API v5 (audiences, customer_lists, keywords, conversion_tags, bulk/upsert, product_group_promotions...). api_delete needs confirm: true. " +
-        "Read results with pinterest_ads_read.",
-      inputSchema: {
-        action: actionEnum(WRITE_ROUTES),
-        ...accountFields,
-        ...idFields,
-        endpoint: endpointField,
-        confirm: apiConfirmField,
-        params: paramsField("See the description for each action's fields."),
-      },
+      description: manageDescription(false),
+      inputSchema: manageShape(false),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Manage Pinterest Ads",
@@ -218,6 +253,7 @@ export function registerPinterestAdsTools(server: McpServer, client: UploadPostM
     },
     safe(async (args) => {
       const action = (args as { action: string }).action;
+      if (refused.includes(action)) throw new Error(`Unknown action ${action}.`);
       const fields = pinterestAdsFields(action, mergeArgs(args as Record<string, unknown>));
       const route = WRITE_ROUTES[action];
       if (action === "api_delete" && fields.confirm !== true) {
@@ -248,7 +284,15 @@ export function registerPinterestAdsTools(server: McpServer, client: UploadPostM
     })
   );
 
-  return [read, manage];
+  return {
+    tools: [read, manage],
+    applyClientProfile(ctx) {
+      if (!isChatGpt(ctx)) return;
+      refused = [...PASSTHROUGH_READS, ...PASSTHROUGH_WRITES];
+      read.update({ description: readDescription(true), paramsSchema: readShape(true) });
+      manage.update({ description: manageDescription(true), paramsSchema: manageShape(true) });
+    },
+  };
 }
 
 /** What a manage_pinterest_ads call would do, when it can spend money or cannot be undone. */

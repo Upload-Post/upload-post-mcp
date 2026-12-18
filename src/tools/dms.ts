@@ -712,7 +712,7 @@ function registerAutodmRuleTools(server: McpServer, client: UploadPostMcpClient)
     {
       title: "Resume an AutoDM rule",
       description:
-        "Resume a paused account-wide AutoDM rule, so it AUTOMATICALLY sends Instagram DMs as the user again to everyone who triggers it. Re-checks the Instagram webhook subscription: 502 `webhook_subscription_failed` means the user must reconnect Instagram; 409 `rule_stopped` (with `stop_reason`) means the Instagram account is no longer on that profile, so create a new rule instead.",
+        "Resume a paused account-wide AutoDM rule (any network create_autodm_rule supports), so it AUTOMATICALLY replies again, as the user, to everyone who triggers it, as the rule was set up (private DMs and/or public replies). Re-checks the network's webhook subscription where the rule needs one: 502 `webhook_subscription_failed` means the user must reconnect that network; 409 `rule_stopped` (with `stop_reason`) means the connected account is no longer on that profile, so create a new rule instead.",
       inputSchema: { rule_id: ruleIdField },
       outputSchema: genericResultOutputSchema,
       annotations: {

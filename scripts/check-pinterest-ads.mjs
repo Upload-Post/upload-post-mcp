@@ -51,6 +51,36 @@ const account = (cfg) => cfg.headers?.["X-Ads-Account-Id"];
 {
   const s = await connect("openai-mcp");
   for (const name of ["pinterest_ads_read", "manage_pinterest_ads"]) assert.ok(s.tools.has(name), `ChatGPT sees ${name}`);
+  // OpenAI's scanner refuses operations that are not exposed one by one: ChatGPT
+  // gets every named action, without the gateway (and its endpoint / confirm).
+  const read = s.tools.get("pinterest_ads_read");
+  const manage = s.tools.get("manage_pinterest_ads");
+  assert.deepEqual(read.inputSchema.properties.action.enum, ["accounts", "account", "grant_ad_accounts", "campaigns", "ad_groups", "ads", "insights", "pins"]);
+  const manageActions = manage.inputSchema.properties.action.enum;
+  for (const a of ["api_post", "api_patch", "api_delete"]) assert.ok(!manageActions.includes(a), `ChatGPT's manage_pinterest_ads has no ${a}`);
+  for (const kind of ["campaign", "ad_group", "ad"]) {
+    for (const verb of ["create", "update", "pause", "resume", "archive"]) assert.ok(manageActions.includes(`${verb}_${kind}`), `ChatGPT keeps ${verb}_${kind}`);
+  }
+  for (const a of ["connect", "connect_account", "disconnect"]) assert.ok(manageActions.includes(a), `ChatGPT keeps ${a}`);
+  assert.ok(!("endpoint" in read.inputSchema.properties) && !("endpoint" in manage.inputSchema.properties), "ChatGPT: no endpoint");
+  assert.ok(!("confirm" in manage.inputSchema.properties), "ChatGPT: no confirm (only api_delete read it)");
+  for (const tool of [read, manage]) {
+    assert.doesNotMatch(tool.description, /api_get|api_post|api_patch|api_delete|operations:|any GET|any other|endpoint/, `ChatGPT's ${tool.name}: no gateway in the description`);
+  }
+  assert.equal(read.annotations.readOnlyHint, true);
+  assert.equal(manage.annotations.destructiveHint, true);
+  let r = await s.call("pinterest_ads_read", { action: "api_get", endpoint: "audiences" });
+  assert.ok(r.isError, "ChatGPT: api_get is refused");
+  r = await s.call("manage_pinterest_ads", { action: "api_delete", endpoint: "audiences/1", confirm: true });
+  assert.ok(r.isError, "ChatGPT: api_delete is refused");
+  assert.equal(s.calls.length, 0, "ChatGPT: a refused gateway call reaches nothing");
+  r = await s.call("pinterest_ads_read", { action: "campaigns", ad_account_id: "549755885175", endpoint: "audiences" });
+  assert.ok(!r.isError, JSON.stringify(r.content));
+  assert.equal(s.calls.at(-1).url, `${P}/campaigns`, "ChatGPT: named reads still run");
+  assert.deepEqual(s.calls.at(-1).params, {}, "ChatGPT: a stray endpoint is dropped");
+  r = await s.call("manage_pinterest_ads", { action: "pause_campaign", campaign_id: "c1" });
+  assert.ok(!r.isError, JSON.stringify(r.content));
+  assert.equal(s.calls.at(-1).url, `${P}/campaigns/c1/pause`);
   await s.close();
 }
 

@@ -58,6 +58,21 @@ const WA_TOOLS = ["manage_whatsapp_templates", "manage_whatsapp_business"];
   const r = await s.call("send_dm", { user: "brand", platform: "whatsapp", recipient_id: "+34600111222", message: "hi" });
   assert.ok(!r.isError, `ChatGPT sends a WhatsApp DM: ${JSON.stringify(r.content)}`);
   assert.equal(s.calls.length, 1);
+  // ChatGPT: no PIN typed into the chat.
+  const number = s.tools.get("manage_whatsapp_number");
+  assert.ok(!number.inputSchema.properties.action.enum.includes("change_pin"), "ChatGPT's manage_whatsapp_number has no change_pin");
+  assert.ok(!("pin" in number.inputSchema.properties), "ChatGPT's manage_whatsapp_number has no pin");
+  for (const a of ["list_blocked", "block_users", "get_number", "request_display_name", "analytics", "enable_template_insights"]) {
+    assert.ok(number.inputSchema.properties.action.enum.includes(a), `ChatGPT keeps ${a}`);
+  }
+  assert.doesNotMatch(`${number.title} ${number.description}`, /\bPIN\b|\bpin\b|change_pin/, "ChatGPT: no PIN in the title or description");
+  assert.equal(number.annotations.destructiveHint, true);
+  const refused = await s.call("manage_whatsapp_number", { action: "change_pin", user: "brand", pin: "123456", confirm: true });
+  assert.ok(refused.isError, "ChatGPT: change_pin is refused");
+  assert.equal(s.calls.length, 1, "ChatGPT: a refused change_pin reaches nothing");
+  const ok = await s.call("manage_whatsapp_number", { action: "get_number", user: "brand" });
+  assert.ok(!ok.isError, JSON.stringify(ok.content));
+  assert.equal(s.calls.length, 2, "ChatGPT: the other number actions still run");
   await s.close();
 }
 

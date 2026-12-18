@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { UploadPostMcpClient } from "../client.js";
+import { isChatGpt, type SessionContext } from "../client_profile.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
 import { apiConfirmField, callRoute, mergeArgs, paramsField, type Route } from "./resource.js";
 
@@ -56,22 +57,42 @@ const WRITE_ROUTES: Record<string, Route> = {
 const actionEnum = (routes: Record<string, Route>) =>
   z.enum(Object.keys(routes) as [string, ...string[]]);
 
-export function registerBlueskyTools(server: McpServer, client: UploadPostMcpClient): RegisteredTool[] {
+/**
+ * Actions that are not one operation each: `xrpc` runs any public read method
+ * named in `nsid`. ChatGPT reviews every model-callable operation on its own,
+ * so its bluesky_read offers only the named reads.
+ */
+const PASSTHROUGH_READS = ["xrpc"];
+
+const readDescription = (chatgpt: boolean): string =>
+  "Read-only Bluesky lookups. Fields go in `params` with the API's names; lists page with `limit` (1-100) and `cursor`. " +
+  "profiles (actor: handles or DIDs, comma-separated, up to 25; without it the connected account); search_posts (q, sort latest|top, since, until, author, mentions, lang, domain, url, tag; needs `user`); search_accounts (q, typeahead); followers / follows (actor, or the connected account with `user`); " +
+  "post_thread (uri, depth, parentHeight), author_feed (actor, filter), feed (feed: at:// URI of a feed generator): Bluesky's own answer, with Bluesky's camelCase parameter names; " +
+  (chatgpt
+    ? "post_engagement (post_id, type likes|reposts|quotes): who liked, reposted or quoted a post. "
+    : "post_engagement (post_id, type likes|reposts|quotes): who liked, reposted or quoted a post; xrpc (nsid plus its parameters): other public read methods such as app.bsky.feed.getPosts, app.bsky.feed.getQuotes, app.bsky.graph.getLists, app.bsky.actor.searchActorsTypeahead. ") +
+  "Of the connected account (need `user`): notifications (reasons: reply, mention, quote, like, repost, follow…), unread_count, notification_preferences, activity_subscriptions, labels (post_ids: up to 25 at:// URIs), own_profile, status, settings, preferences, drafts, chat_status, chat_preferences.";
+
+const readShape = (routes: Record<string, Route>) => ({
+  action: actionEnum(routes),
+  user: z.string().optional().describe("Upload-Post profile name with Bluesky connected. Required for account reads and search_posts; optional for public reads."),
+  params: paramsField("See the description for each action's fields."),
+});
+
+export interface BlueskyTools {
+  tools: RegisteredTool[];
+  /** ChatGPT: bluesky_read without the `xrpc` passthrough. */
+  applyClientProfile(ctx: SessionContext): void;
+}
+
+export function registerBlueskyTools(server: McpServer, client: UploadPostMcpClient): BlueskyTools {
+  let offered: Record<string, Route> = READ_ROUTES;
   const read = server.registerTool(
     "bluesky_read",
     {
       title: "Read Bluesky",
-      description:
-        "Read-only Bluesky lookups. Fields go in `params` with the API's names; lists page with `limit` (1-100) and `cursor`. " +
-        "profiles (actor: handles or DIDs, comma-separated, up to 25; without it the connected account); search_posts (q, sort latest|top, since, until, author, mentions, lang, domain, url, tag; needs `user`); search_accounts (q, typeahead); followers / follows (actor, or the connected account with `user`); " +
-        "post_thread (uri, depth, parentHeight), author_feed (actor, filter), feed (feed: at:// URI of a feed generator): Bluesky's own answer, with Bluesky's camelCase parameter names; " +
-        "post_engagement (post_id, type likes|reposts|quotes): who liked, reposted or quoted a post; xrpc (nsid plus its parameters): other public read methods such as app.bsky.feed.getPosts, app.bsky.feed.getQuotes, app.bsky.graph.getLists, app.bsky.actor.searchActorsTypeahead. " +
-        "Of the connected account (need `user`): notifications (reasons: reply, mention, quote, like, repost, follow…), unread_count, notification_preferences, activity_subscriptions, labels (post_ids: up to 25 at:// URIs), own_profile, status, settings, preferences, drafts, chat_status, chat_preferences.",
-      inputSchema: {
-        action: actionEnum(READ_ROUTES),
-        user: z.string().optional().describe("Upload-Post profile name with Bluesky connected. Required for account reads and search_posts; optional for public reads."),
-        params: paramsField("See the description for each action's fields."),
-      },
+      description: readDescription(false),
+      inputSchema: readShape(READ_ROUTES),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Read Bluesky",
@@ -82,7 +103,9 @@ export function registerBlueskyTools(server: McpServer, client: UploadPostMcpCli
     },
     safe(async (args) => {
       const a = args as { action: string };
-      return callRoute(client, READ_ROUTES[a.action], mergeArgs(args as Record<string, unknown>));
+      const route = offered[a.action];
+      if (!route) throw new Error(`Unknown action ${a.action}: one of ${Object.keys(offered).join(", ")}.`);
+      return callRoute(client, route, mergeArgs(args as Record<string, unknown>));
     })
   );
 
@@ -118,5 +141,12 @@ export function registerBlueskyTools(server: McpServer, client: UploadPostMcpCli
     })
   );
 
-  return [read, manage];
+  return {
+    tools: [read, manage],
+    applyClientProfile(ctx) {
+      if (!isChatGpt(ctx)) return;
+      offered = Object.fromEntries(Object.entries(READ_ROUTES).filter(([name]) => !PASSTHROUGH_READS.includes(name)));
+      read.update({ description: readDescription(true), paramsSchema: readShape(offered) });
+    },
+  };
 }

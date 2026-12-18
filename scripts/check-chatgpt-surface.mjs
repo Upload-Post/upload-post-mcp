@@ -6,7 +6,17 @@
  *   - ChatGPT gets the Studio widget (open_upload_studio, delete_media_upload)
  *     instead of the MCP Apps composer (open_composer, create_composer_session);
  *   - upload/staging tool texts point ChatGPT at the Studio;
- *   - ChatGPT gets no confirmation gates (it confirms every write itself).
+ *   - ChatGPT gets no confirmation gates (it confirms every write itself);
+ *   - OpenAI's scanner refuses a tool with an operation that is not exposed on
+ *     its own, so ChatGPT's bluesky_read, TikTok Ads and Pinterest Ads tools
+ *     drop their generic passthrough actions (any path or method) and the
+ *     parameters only those use, keeping every named action; its
+ *     pinterest_api_read takes `endpoint` from the list of offered reads, with
+ *     the path ids as fields;
+ *   - identity documents, ID numbers and PINs never go through ChatGPT's chat:
+ *     its phone number tools drop kyc_fields and the `values` / `documents` /
+ *     `attachments` fields (a purchase that needs the identity check goes
+ *     through a hosted KYC link), and manage_whatsapp_number drops change_pin.
  * Run after `npm run build`, without UPLOAD_POST_* variables set.
  */
 import assert from "node:assert/strict";
@@ -42,6 +52,26 @@ const COMPOSER_ONLY = ["open_composer", "create_composer_session"];
 // Texts that point ChatGPT at the Studio, and the confirmation gates ChatGPT does not need.
 const TEXT_MAY_DIFFER = new Set(["upload_video", "upload_photos", "upload_document", "create_media_upload", "complete_media_upload", "get_media_upload"]);
 
+// ChatGPT's tools without passthrough: the actions and parameters they drop.
+// Words of a passthrough in a description: free paths, methods, any operation.
+const PASSTHROUGH_TEXT = /\bapi_(operations|get|call|post|patch|delete)\b|\bxrpc\b|\bnsid\b|\boperations:|any GET|any other|own paths|`endpoint`|\bendpoint\b|\bmethod\b/;
+// Words that ask for identity documents, ID numbers or a PIN in the chat.
+const ID_TEXT = /kyc_fields|`values`|`documents`|attachments|passport|collect (it|them) from the user|fills in their own identity and documents|send identity documents/;
+const PIN_TEXT = /\bPIN\b|\bpin\b|change_pin/;
+const PASSTHROUGH = {
+  bluesky_read: { actions: ["xrpc"], params: [], text: PASSTHROUGH_TEXT },
+  tiktok_ads_read: { actions: ["api_operations", "api_get"], params: ["endpoint"], text: PASSTHROUGH_TEXT },
+  manage_tiktok_ads: { actions: ["api_call"], params: ["endpoint", "method"], text: PASSTHROUGH_TEXT },
+  pinterest_ads_read: { actions: ["operations", "api_get"], params: ["endpoint"], text: PASSTHROUGH_TEXT },
+  manage_pinterest_ads: { actions: ["api_post", "api_patch", "api_delete"], params: ["endpoint", "confirm"], text: PASSTHROUGH_TEXT },
+  phone_numbers_read: { actions: ["kyc_fields"], params: [], text: ID_TEXT },
+  purchase_phone_number: { actions: [], params: ["values", "documents"], text: ID_TEXT },
+  fix_phone_number_kyc: { actions: [], params: ["values", "documents", "attachments"], text: ID_TEXT },
+  manage_phone_kyc_links: { actions: [], params: [], text: ID_TEXT },
+  manage_whatsapp_number: { actions: ["change_pin"], params: ["pin"], text: PIN_TEXT, title: true },
+};
+const PINTEREST_PATH_IDS = ["board_id", "section_id", "pin_id", "media_id", "username", "region", "trend_type"];
+
 const names = (list) => list.map((t) => t.name).sort();
 const strip = (t) => {
   const { description, _meta, ...rest } = t;
@@ -64,6 +94,44 @@ for (const caps of [undefined, MCP_APPS_CAPS]) {
   for (const tool of claude) {
     if (COMPOSER_ONLY.includes(tool.name)) continue;
     const mine = chatgpt.find((t) => t.name === tool.name);
+    const cut = PASSTHROUGH[tool.name];
+    if (cut) {
+      const theirs = strip(tool);
+      const ours = strip(mine);
+      const enumOf = (t) => t.inputSchema.properties.action?.enum;
+      for (const action of cut.actions) assert.ok(enumOf(theirs).includes(action), `other clients' ${tool.name} has ${action} (${label})`);
+      if (enumOf(theirs)) {
+        assert.deepEqual(enumOf(ours), enumOf(theirs).filter((a) => !cut.actions.includes(a)), `ChatGPT's ${tool.name} keeps every other action (${label})`);
+        theirs.inputSchema.properties.action = ours.inputSchema.properties.action;
+      }
+      for (const p of cut.params) assert.ok(p in theirs.inputSchema.properties, `other clients' ${tool.name} has ${p} (${label})`);
+      for (const p of cut.params) assert.ok(!(p in ours.inputSchema.properties), `ChatGPT's ${tool.name} has no ${p} (${label})`);
+      for (const p of cut.params) delete theirs.inputSchema.properties[p];
+      theirs.inputSchema.required = theirs.inputSchema.required.filter((k) => !cut.params.includes(k));
+      if (cut.title) {
+        assert.doesNotMatch(ours.title, cut.text, `ChatGPT's ${tool.name}: title (${label})`);
+        theirs.title = ours.title;
+        theirs.annotations = { ...theirs.annotations, title: ours.annotations.title };
+      }
+      assert.deepEqual(ours, theirs, `ChatGPT's ${tool.name} is the same otherwise (${label})`);
+      assert.doesNotMatch(mine.description, cut.text, `ChatGPT's ${tool.name}: nothing it leaves out in the description (${label})`);
+      for (const action of cut.actions) assert.ok(tool.description.includes(action), `other clients' ${tool.name} still describes ${action} (${label})`);
+      continue;
+    }
+    if (tool.name === "pinterest_api_read") {
+      const ours = mine.inputSchema;
+      const offered = tool.description.match(/Reads: ([^.]+)\./)[1].split(", ");
+      assert.deepEqual(ours.properties.endpoint.enum, offered, `ChatGPT's pinterest_api_read: endpoint is one of the offered reads (${label})`);
+      assert.equal(tool.inputSchema.properties.endpoint.enum, undefined, `other clients' pinterest_api_read keeps the free path (${label})`);
+      const ids = [...new Set(offered.flatMap((e) => [...e.matchAll(/\{(\w+)\}/g)].map((m) => m[1])))].sort();
+      assert.deepEqual(ids, [...PINTEREST_PATH_IDS].sort(), `every path id has its field (${label})`);
+      assert.deepEqual(Object.keys(ours.properties).sort(), ["endpoint", "query", "refresh", "user", ...PINTEREST_PATH_IDS].sort(), `ChatGPT's pinterest_api_read parameters (${label})`);
+      assert.deepEqual(ours.required, ["user", "endpoint"]);
+      for (const e of offered) assert.ok(mine.description.includes(e), `ChatGPT's pinterest_api_read describes ${e} (${label})`);
+      assert.doesNotMatch(mine.description, /Writes|POST|PATCH|DELETE|upload tools|save_post|unpublish_post/, `ChatGPT's pinterest_api_read only describes its reads (${label})`);
+      assert.deepEqual(mine.annotations, tool.annotations);
+      continue;
+    }
     if (TEXT_MAY_DIFFER.has(tool.name)) {
       assert.deepEqual(Object.keys(strip(mine).inputSchema.properties ?? {}).sort(), Object.keys(strip(tool).inputSchema.properties ?? {}).sort(), `ChatGPT's ${tool.name} takes the same parameters (${label})`);
       continue;
@@ -107,4 +175,4 @@ assert.equal(
 const apps = await surfaceFor("openai-mcp", MCP_APPS_CAPS);
 assert.ok(apps.resources.includes("ui://upload-post/video-upload-studio.html"), "ChatGPT keeps the Studio resource");
 
-console.log(`check-chatgpt-surface: ok (ChatGPT has the same tools as every other client, ${(await toolsFor("openai-mcp")).length} tools)`);
+console.log(`check-chatgpt-surface: ok (ChatGPT has the same tools as every other client, ${(await toolsFor("openai-mcp")).length} tools; ${Object.keys(PASSTHROUGH).length + 1} with ChatGPT-only cuts)`);

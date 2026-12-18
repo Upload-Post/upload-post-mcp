@@ -199,7 +199,7 @@ export function registerApprovalTools(server: McpServer, client: UploadPostMcpCl
         title: "Edit a post awaiting approval",
         readOnlyHint: false,
         openWorldHint: false,
-        destructiveHint: false,
+        destructiveHint: true,
         idempotentHint: false,
       },
     },

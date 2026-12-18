@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { UploadPostMcpClient } from "../client.js";
+import { isChatGpt, type SessionContext } from "../client_profile.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
 import { mergeArgs, paramsField, type Method } from "./resource.js";
 
@@ -83,7 +84,9 @@ function toQuery(fields: Record<string, unknown>): Record<string, unknown> {
 function runWa(client: UploadPostMcpClient, routes: Record<string, WaRoute>) {
   return safe(async (args) => {
     const { confirmed: _confirmed, ...rest } = args as Record<string, unknown>;
-    const route = routes[(args as { action: string }).action];
+    const action = (args as { action: string }).action;
+    const route = Object.prototype.hasOwnProperty.call(routes, action) ? routes[action] : undefined;
+    if (!route) throw new Error(`Unknown action ${action}.`);
     const fields: Record<string, unknown> = {};
     for (const [k, v] of Object.entries({ ...mergeArgs(rest), ...(route.fixed ?? {}) })) {
       if (v !== undefined) fields[k] = v;
@@ -102,7 +105,47 @@ function runWa(client: UploadPostMcpClient, routes: Record<string, WaRoute>) {
   });
 }
 
-export function registerWhatsappTools(server: McpServer, client: UploadPostMcpClient): RegisteredTool[] {
+const NUMBER_TITLE = "Manage the WhatsApp number: blocks, commands, quality, name, PIN, analytics";
+
+const numberDescription = (chatgpt: boolean): string =>
+  "The profile's WhatsApp Business number. " +
+  "list_blocked (limit, after, before), block_users / unblock_users (users: up to 1,000 phone numbers in international format or WhatsApp user ids; block only reaches people who wrote in the last 24 h; a blocked user cannot write to the number and the number cannot write to them; per-user failures in `failed`). " +
+  "get_automation / set_automation: the commands (up to 30 { command_name (max 32), command_description (max 256) }, typed as /name in the chat and received as text) and ice breakers (prompts: up to 4 texts offered when someone opens the chat); set replaces the list you send, an empty list clears it. " +
+  (chatgpt
+    ? "get_number: quality_rating (GREEN, YELLOW, RED), messaging_limit_tier, throughput, verified_name, display name review (name_status, new_display_name, new_name_status), status. request_display_name (display_name; Meta reviews it), apply_display_name (once approved). "
+    : "get_number: quality_rating (GREEN, YELLOW, RED), messaging_limit_tier, throughput, verified_name, display name review (name_status, new_display_name, new_name_status), status. request_display_name (display_name; Meta reviews it), apply_display_name (once approved), change_pin (pin: 6 digits, confirm: true; two-step verification cannot be turned off). ") +
+  "analytics (type messaging | pricing | templates, start / end in Unix seconds, granularity messaging HALF_HOUR|DAY|MONTH, pricing HALF_HOUR|DAILY|MONTHLY, country_codes, dimensions, metric_types COST|VOLUME, template_ids up to 10 for templates, this_number_only): Meta's figures, live. enable_template_insights (confirm: true): turns template analytics on for the WhatsApp Business account; Meta does not let it be turned off. " +
+  WHATSAPP_AVAILABILITY;
+
+/** ChatGPT: no change_pin (a credential typed into the chat). */
+const NUMBER_ROUTES_CHATGPT = Object.fromEntries(Object.entries(NUMBER_ROUTES).filter(([name]) => name !== "change_pin"));
+
+const numberShape = (chatgpt: boolean) => ({
+  action: actionEnum(chatgpt ? NUMBER_ROUTES_CHATGPT : NUMBER_ROUTES),
+  user: userField,
+  users: z.array(z.string()).max(1000).optional().describe("block_users / unblock_users: phone numbers or WhatsApp user ids."),
+  commands: z.array(z.record(z.unknown())).max(30).optional().describe("set_automation: [{ command_name, command_description }]."),
+  prompts: z.array(z.string()).max(4).optional().describe("set_automation: ice breaker texts."),
+  display_name: z.string().optional().describe("request_display_name."),
+  ...(chatgpt ? {} : { pin: z.string().regex(/^\d{6}$/).optional().describe("change_pin: the new 6-digit PIN.") }),
+  type: z.enum(["messaging", "pricing", "templates"]).optional().describe("analytics."),
+  start: z.number().int().optional().describe("analytics: Unix seconds."),
+  end: z.number().int().optional().describe("analytics: Unix seconds."),
+  granularity: z.string().optional().describe("analytics: see the description."),
+  confirm: z
+    .boolean()
+    .optional()
+    .describe(chatgpt ? "enable_template_insights: must be true, after the user approved it." : "change_pin and enable_template_insights: must be true, after the user approved it."),
+  params: paramsField("limit, after, before, country_codes, dimensions, metric_types, template_ids, this_number_only."),
+});
+
+export interface WhatsappTools {
+  tools: RegisteredTool[];
+  /** ChatGPT: manage_whatsapp_number without change_pin and its `pin`. */
+  applyClientProfile(ctx: SessionContext): void;
+}
+
+export function registerWhatsappTools(server: McpServer, client: UploadPostMcpClient): WhatsappTools {
   const templates = server.registerTool(
     "manage_whatsapp_templates",
     {
@@ -191,29 +234,9 @@ export function registerWhatsappTools(server: McpServer, client: UploadPostMcpCl
   const number = server.registerTool(
     "manage_whatsapp_number",
     {
-      title: "Manage the WhatsApp number: blocks, commands, quality, name, PIN, analytics",
-      description:
-        "The profile's WhatsApp Business number. " +
-        "list_blocked (limit, after, before), block_users / unblock_users (users: up to 1,000 phone numbers in international format or WhatsApp user ids; block only reaches people who wrote in the last 24 h; a blocked user cannot write to the number and the number cannot write to them; per-user failures in `failed`). " +
-        "get_automation / set_automation: the commands (up to 30 { command_name (max 32), command_description (max 256) }, typed as /name in the chat and received as text) and ice breakers (prompts: up to 4 texts offered when someone opens the chat); set replaces the list you send, an empty list clears it. " +
-        "get_number: quality_rating (GREEN, YELLOW, RED), messaging_limit_tier, throughput, verified_name, display name review (name_status, new_display_name, new_name_status), status. request_display_name (display_name; Meta reviews it), apply_display_name (once approved), change_pin (pin: 6 digits, confirm: true; two-step verification cannot be turned off). " +
-        "analytics (type messaging | pricing | templates, start / end in Unix seconds, granularity messaging HALF_HOUR|DAY|MONTH, pricing HALF_HOUR|DAILY|MONTHLY, country_codes, dimensions, metric_types COST|VOLUME, template_ids up to 10 for templates, this_number_only): Meta's figures, live. enable_template_insights (confirm: true): turns template analytics on for the WhatsApp Business account; Meta does not let it be turned off. " +
-        WHATSAPP_AVAILABILITY,
-      inputSchema: {
-        action: actionEnum(NUMBER_ROUTES),
-        user: userField,
-        users: z.array(z.string()).max(1000).optional().describe("block_users / unblock_users: phone numbers or WhatsApp user ids."),
-        commands: z.array(z.record(z.unknown())).max(30).optional().describe("set_automation: [{ command_name, command_description }]."),
-        prompts: z.array(z.string()).max(4).optional().describe("set_automation: ice breaker texts."),
-        display_name: z.string().optional().describe("request_display_name."),
-        pin: z.string().regex(/^\d{6}$/).optional().describe("change_pin: the new 6-digit PIN."),
-        type: z.enum(["messaging", "pricing", "templates"]).optional().describe("analytics."),
-        start: z.number().int().optional().describe("analytics: Unix seconds."),
-        end: z.number().int().optional().describe("analytics: Unix seconds."),
-        granularity: z.string().optional().describe("analytics: see the description."),
-        confirm: z.boolean().optional().describe("change_pin and enable_template_insights: must be true, after the user approved it."),
-        params: paramsField("limit, after, before, country_codes, dimensions, metric_types, template_ids, this_number_only."),
-      },
+      title: NUMBER_TITLE,
+      description: numberDescription(false),
+      inputSchema: numberShape(false),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Manage the WhatsApp number", readOnlyHint: false, openWorldHint: true, destructiveHint: true },
     },
@@ -245,5 +268,16 @@ export function registerWhatsappTools(server: McpServer, client: UploadPostMcpCl
     runWa(client, FLOW_ROUTES)
   );
 
-  return [templates, business, number, flows];
+  return {
+    tools: [templates, business, number, flows],
+    applyClientProfile(ctx) {
+      if (!isChatGpt(ctx)) return;
+      number.update({
+        title: "Manage the WhatsApp number: blocks, commands, quality, name, analytics",
+        description: numberDescription(true),
+        paramsSchema: numberShape(true),
+        callback: runWa(client, NUMBER_ROUTES_CHATGPT),
+      });
+    },
+  };
 }

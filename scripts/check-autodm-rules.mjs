@@ -63,7 +63,7 @@ assert.equal(create.inputSchema.properties.per_user_cooldown_hours.maximum, 720)
 assert.deepEqual(create.inputSchema.required.sort(), ["profile_username", "reply_message"]);
 assert.equal(s.tools.get("list_autodm_rules").annotations.readOnlyHint, true);
 assert.equal(s.tools.get("delete_autodm_rule").annotations.destructiveHint, true);
-assert.match(s.tools.get("resume_autodm_rule").description, /AUTOMATICALLY sends Instagram DMs/);
+assert.match(s.tools.get("resume_autodm_rule").description, /AUTOMATICALLY replies again/);
 assert.match(s.tools.get("start_autodm").description, /create_autodm_rule/);
 assert.match(s.tools.get("list_autodms").description, /list_autodm_rules/);
 

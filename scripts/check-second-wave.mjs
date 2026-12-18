@@ -89,6 +89,21 @@ async function connect(name) {
   // ChatGPT has no confirmation step: the new key reaches the API on the first call.
   await s.call("unpublish_post", { user: "demo", platform: "telegram", postId: "1", delete_all_messages: true });
   assert.equal(s.calls.at(-1).data.delete_all_messages, true);
+  // OpenAI's scanner refuses operations that are not exposed one by one: ChatGPT's
+  // bluesky_read keeps every named read, without xrpc (any method by nsid).
+  const bluesky = s.tools.get("bluesky_read");
+  const actions = bluesky.inputSchema.properties.action.enum;
+  assert.ok(!actions.includes("xrpc"), "ChatGPT's bluesky_read has no xrpc");
+  for (const a of ["profiles", "search_posts", "post_thread", "author_feed", "feed", "post_engagement", "notifications", "drafts", "chat_preferences"]) {
+    assert.ok(actions.includes(a), `ChatGPT keeps bluesky_read ${a}`);
+  }
+  assert.doesNotMatch(bluesky.description, /xrpc|nsid|other public read methods/, "ChatGPT's bluesky_read: no passthrough in the description");
+  assert.equal(bluesky.annotations.readOnlyHint, true);
+  const n = s.calls.length;
+  const refused = await s.raw("bluesky_read", { action: "xrpc", params: { nsid: "app.bsky.feed.getPosts" } });
+  assert.ok(refused.isError && s.calls.length === n, "ChatGPT: xrpc is refused before any call");
+  await s.call("bluesky_read", { action: "post_thread", params: { uri: "at://x" } });
+  assert.equal(s.calls.at(-1).url, "/uploadposts/bluesky/xrpc/app.bsky.feed.getPostThread", "ChatGPT: the named Bluesky reads still run");
   await s.close();
 }
 

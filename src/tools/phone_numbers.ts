@@ -3,6 +3,7 @@ import { basename } from "node:path";
 import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { UploadPostMcpClient } from "../client.js";
+import { isChatGpt, type SessionContext } from "../client_profile.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
 import { callRoute, mergeArgs, type Route } from "./resource.js";
 
@@ -98,6 +99,30 @@ const PHONE_RULES =
 const OWNER_ONLY =
   "Team members acting on the owner's account cannot buy, send identity documents, fix an identity review or answer its reviewer, create or revoke KYC links, release or read port-out details (403 phone_numbers_owner_only): only the owner or an Admin can. ";
 
+/** ChatGPT: identity documents are never sent through the chat. */
+const OWNER_ONLY_CHATGPT =
+  "Team members acting on the owner's account cannot buy, fix an identity review or answer its reviewer, create or revoke KYC links, release or read port-out details (403 phone_numbers_owner_only): only the owner or an Admin can. ";
+
+/**
+ * ChatGPT: the identity verification never happens in the chat. A country that
+ * needs it goes through a hosted KYC link, where the end user completes our
+ * carrier's verification; no tool asks for identity documents or ID numbers.
+ */
+const KYC_IN_CHAT_NEVER =
+  "Never ask the user for identity documents or ID numbers in the chat.";
+
+const KYC_REQUIRED_NEXT_STEP_CHATGPT =
+  "Nothing has been bought or charged. This country and number type need our carrier to verify the end user's identity, which never happens in the chat: create a hosted KYC link with manage_phone_kyc_links `create` (same profile_username, country, number_type and phone_number, plus a redirect_url) and give its url to the end user, who completes the verification on that page; the number is bought when they submit it. " +
+  KYC_IN_CHAT_NEVER;
+
+/** ChatGPT's text: each `from` replaced by its `to` (a missing `from` is a bug, caught by the checks). */
+function swap(text: string, pairs: Array<[string, string]>): string {
+  return pairs.reduce((t, [from, to]) => {
+    if (!t.includes(from)) throw new Error(`ChatGPT variant: text not found: ${from.slice(0, 60)}`);
+    return t.split(from).join(to);
+  }, text);
+}
+
 /** A declined identity review no longer refunds at once: the payment is kept while it is fixed. */
 export const DECLINED_RULE =
   "A declined identity review (status regulatory_declined, phone_number_declined webhook with the reason, and an email) keeps the payment and pauses the monthly charge (nothing renews): read phone_numbers_read `kyc_review` to see what was declined and send only the corrections with fix_phone_number_kyc `resubmit`, which never charges again. The number's remediation_deadline_at (declined_at + 30 days, in phone_numbers_read `get` / `list` and `kyc_review`) is the last day to fix it: tell the user that date. If nothing is fixed within 30 days, or the number is released, the purchase is cancelled and refunded and the number released. Once approved the number turns active and billing resumes (no new proration). ";
@@ -122,14 +147,15 @@ export function normalizeForwardTo(value: unknown): unknown {
 }
 
 /** A purchase answered 202: say what happens next instead of leaving the model to guess. */
-export function purchaseNextStep(result: unknown): unknown {
+export function purchaseNextStep(result: unknown, chatgpt = false): unknown {
   if (!result || typeof result !== "object" || Array.isArray(result)) return result;
   const r = result as Record<string, unknown>;
   if (r.status === "kyc_required") {
     return {
       ...r,
-      next_step:
-        "Nothing has been bought or charged. This country and number type need the identity of the end user checked by our carrier. Call phone_numbers_read with action `kyc_fields` (same country and number_type) to see what is needed, collect it from the user, then call purchase_phone_number again with the SAME arguments and purchase_intent_id plus `values` (text and date fields) and `documents` (files). The number is paid then and stays pending_regulatory until the carrier approves it.",
+      next_step: chatgpt
+        ? KYC_REQUIRED_NEXT_STEP_CHATGPT
+        : "Nothing has been bought or charged. This country and number type need the identity of the end user checked by our carrier. Call phone_numbers_read with action `kyc_fields` (same country and number_type) to see what is needed, collect it from the user, then call purchase_phone_number again with the SAME arguments and purchase_intent_id plus `values` (text and date fields) and `documents` (files). The number is paid then and stays pending_regulatory until the carrier approves it.",
     };
   }
   if (r.status === "pending_payment") {
@@ -221,7 +247,147 @@ const endUserField = z
   })
   .describe("Who will use the number, as the carrier requires it.");
 
-export function registerPhoneNumberTools(server: McpServer, client: UploadPostMcpClient): RegisteredTool[] {
+const READ_ANNOTATIONS = {
+  title: "Read Upload-Post phone numbers",
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: true,
+};
+
+const readShape = (routes: Record<string, Route>, countryText: string) => ({
+  action: actionEnum(routes),
+  number_id: numberIdField.optional().describe("get, messages, calls, codes, port_out_info, kyc_review: the number's id (`pn_...`)."),
+  country: countryField.optional().describe(countryText),
+  number_type: numberTypeField.optional(),
+  area_code: z.string().optional().describe("search_available: national destination code (area code)."),
+  locality: z.string().optional().describe("search_available: city."),
+  contains: z.string().optional().describe("search_available: digits the number must contain."),
+  sms: z.boolean().optional().describe("search_available: true = only numbers that receive SMS."),
+  status: z
+    .enum(["pending_payment", "pending_regulatory", "active", "regulatory_declined", "failed", "released", "ported_out"])
+    .optional()
+    .describe("list: only numbers in this status."),
+  profile_username: z.string().optional().describe("list: only numbers of this Upload-Post profile."),
+  limit: z.number().int().min(1).max(200).optional().describe("search_available: 1-50 (default 20). messages / calls: 1-200 (default 50)."),
+  before: z.string().optional().describe("messages / calls: ISO date, only older items (pagination)."),
+  since: z.string().optional().describe("codes: ISO date, only codes received after it."),
+  from: z.string().optional().describe("usage: ISO date (default: start of the month)."),
+  to: z.string().optional().describe("usage: ISO date (default: now)."),
+});
+
+const PURCHASE_SHAPE = {
+  profile_username: z.string().min(1).describe("Upload-Post profile the number belongs to (from list_users)."),
+  country: countryField,
+  number_type: numberTypeField,
+  phone_number: z.string().optional().describe("A number from phone_numbers_read search_available, in E.164. Omit to take the first available one."),
+  area_code: z.string().optional().describe("Without phone_number: take the first available number in this area code."),
+  purchase_intent_id: z
+    .string()
+    .min(8)
+    .max(100)
+    .regex(/^[A-Za-z0-9_.:-]+$/)
+    .describe("Idempotency key for this purchase (8-100 characters: letters, digits, _ - . :). Reuse it on retries; a new one buys another number."),
+  end_user: endUserField,
+  accept_terms: z
+    .literal(true)
+    .describe("true, only after the user has read and accepted the terms at `terms_url` (phone_numbers_read config)."),
+  terms_version: z.string().min(1).describe("The `terms_version` from phone_numbers_read config, e.g. '2026-11-28'."),
+  immediate_start_consent: z
+    .boolean()
+    .optional()
+    .describe(
+      "Required true when end_user.type is individual (ignored for a business): set it only after showing the user the consent text in this tool's description and they agreed to start the service now within the 14-day withdrawal period."
+    ),
+  values: z
+    .record(z.string())
+    .optional()
+    .describe("Identity step only (after 202 kyc_required): { requirement_id: value } for the text and date requirements of kyc_fields."),
+  documents: z
+    .record(documentField)
+    .optional()
+    .describe("Identity step only (after 202 kyc_required): { requirement_id: { filename, content_base64 | path } } for the file requirements of kyc_fields (ID or passport, company certificate, proof of address under 3 months…)."),
+};
+
+const FIX_KYC_SHAPE = {
+  action: z.enum(["resubmit", "reply"]),
+  number_id: numberIdField,
+  values: z
+    .record(z.string())
+    .optional()
+    .describe("resubmit: { requirement_id: value } for the corrected text and date requirements of kyc_review."),
+  documents: z
+    .record(documentField)
+    .optional()
+    .describe("resubmit: { requirement_id: { filename, content_base64 | path } } for the file requirements to send again."),
+  end_user: endUserField.optional().describe("resubmit: the end user again, complete, with the corrected address."),
+  phone_number: z
+    .string()
+    .optional()
+    .describe("resubmit, only after 409 phone_number_unavailable: another available number (E.164) of the same country and number_type, at no higher price."),
+  text: z.string().min(1).max(2000).optional().describe("reply: the message to the reviewer (up to 2000 characters)."),
+  attachments: z.array(documentField).max(10).optional().describe("reply: files for the reviewer, each { filename, content_base64 | path }."),
+};
+
+/** Where identity documents are fixed for ChatGPT: outside the chat. */
+const FIX_KYC_OUTSIDE_CHAT =
+  "When a declined requirement needs an identity document or an ID number, the user fixes it on the number's page in the Upload-Post dashboard (Phone numbers), outside the chat. " +
+  KYC_IN_CHAT_NEVER;
+
+const READ_SWAPS_CHATGPT: Array<[string, string]> = [
+  ["needs_kyc (identity documents required)", "needs_kyc (the carrier verifies the end user's identity; done on a hosted KYC link, never in the chat)"],
+  ["kyc_fields (country, number_type): the end_user fields every purchase needs and the extra requirements of that country and type (requirement_id, label, kind text | date | address | file). ", ""],
+  [
+    "each requirement with its status and needs_fix: true when it must be sent again, `fields` to send again (same shape as kyc_fields) and the reviewer thread `comments` (from reviewer | you, body, created_at); fix it with fix_phone_number_kyc. ",
+    "each requirement with its status and needs_fix: true when it must be fixed, and the reviewer thread `comments` (from reviewer | you, body, created_at); fix_phone_number_kyc corrects the end user's details or answers the reviewer. ",
+  ],
+];
+
+const PURCHASE_SWAPS_CHATGPT: Array<[string, string]> = [
+  ["Buying and the identity step take the account's API key", "Buying takes the account's API key"],
+  [
+    "202 status kyc_required: nothing charged yet; the country needs identity documents: read phone_numbers_read `kyc_fields`, collect them from the user and call this tool again with the same arguments plus `values` and `documents` (then it is sent to POST /kyc). ",
+    "202 status kyc_required: nothing bought or charged; this country and number type need our carrier to verify the end user's identity, which never happens in the chat: create a hosted KYC link with manage_phone_kyc_links `create` (same profile_username, country, number_type and phone_number) and give its url to the end user, who completes the verification on that page; the number is bought when they submit it. " +
+      KYC_IN_CHAT_NEVER +
+      " ",
+  ],
+  ["every purchase (and the identity step) needs immediate_start_consent", "every purchase needs immediate_start_consent"],
+  ["To let the end user fill in their own identity and documents instead, create a shareable KYC link with manage_phone_kyc_links. ", ""],
+  [OWNER_ONLY, OWNER_ONLY_CHATGPT],
+];
+
+const FIX_KYC_SWAPS_CHATGPT: Array<[string, string]> = [
+  ["(needs_fix), the fields to send again and the reviewer's comments. ", "(needs_fix) and the reviewer's comments. " + FIX_KYC_OUTSIDE_CHAT + " "],
+  [
+    "resubmit (number_id): send ONLY what changes: `values` (text and date requirements), `documents` (file requirements) and/or `end_user` (the whole end user again, with the new address); at least one of them (400 phone_numbers_kyc_invalid when there is nothing to fix or a correction is invalid).",
+    "resubmit (number_id, end_user): send the corrected `end_user` (the whole end user again, e.g. with the new address; 400 phone_numbers_kyc_invalid when a correction is invalid); it can order the number again or replace it with another one.",
+  ],
+  ["reply (number_id, text up to 2000 characters, optional attachments): answer the reviewer;", "reply (number_id, text up to 2000 characters): answer the reviewer in text;"],
+  ["Files: PDF, JPG or PNG up to 10 MB, as content_base64; a file path only works on a local server (the hosted server refuses paths). ", ""],
+  [OWNER_ONLY, OWNER_ONLY_CHATGPT],
+];
+
+const KYC_LINKS_SWAPS_CHATGPT: Array<[string, string]> = [
+  [
+    "a white-label page (no login) where the integrator's end user fills in their own identity and documents for one phone number and accepts the phone number terms; when they submit it,",
+    "a hosted page (no login) where the end user completes our carrier's identity verification for one phone number and accepts the phone number terms. This tool collects nothing: it only creates or revokes the link, and the verification happens on that page, outside the chat. When the end user submits the page,",
+  ],
+  [OWNER_ONLY, OWNER_ONLY_CHATGPT],
+];
+
+export interface PhoneNumberTools {
+  tools: RegisteredTool[];
+  /**
+   * ChatGPT: identity documents and ID numbers never go through the chat. No
+   * kyc_fields, no `values` / `documents` / `attachments`; a purchase that needs
+   * the identity verification goes through a hosted KYC link.
+   */
+  applyClientProfile(ctx: SessionContext): void;
+}
+
+export function registerPhoneNumberTools(server: McpServer, client: UploadPostMcpClient): PhoneNumberTools {
+  /** ChatGPT: the identity steps that take documents are refused here too. */
+  let chatgpt = false;
   const read = server.registerTool(
     "phone_numbers_read",
     {
@@ -244,43 +410,18 @@ export function registerPhoneNumberTools(server: McpServer, client: UploadPostMc
         "Webhooks (opt-in, list them in webhook_events or a webhook subscription): sms_received, call_received, voicemail_received, phone_number_activated, phone_number_declined, phone_number_released, phone_number_port_out, phone_number_kyc_comment (the carrier's reviewer wrote a comment, one event each), phone_number_kyc_resubmitted (corrections sent, back to pending_regulatory). " +
         PHONE_RULES +
         PHONE_AVAILABILITY,
-      inputSchema: {
-        action: actionEnum(READ_ROUTES),
-        number_id: numberIdField.optional().describe("get, messages, calls, codes, port_out_info, kyc_review: the number's id (`pn_...`)."),
-        country: countryField.optional().describe("search_available (required) and kyc_fields: ISO country code, e.g. 'ES'."),
-        number_type: numberTypeField.optional(),
-        area_code: z.string().optional().describe("search_available: national destination code (area code)."),
-        locality: z.string().optional().describe("search_available: city."),
-        contains: z.string().optional().describe("search_available: digits the number must contain."),
-        sms: z.boolean().optional().describe("search_available: true = only numbers that receive SMS."),
-        status: z
-          .enum(["pending_payment", "pending_regulatory", "active", "regulatory_declined", "failed", "released", "ported_out"])
-          .optional()
-          .describe("list: only numbers in this status."),
-        profile_username: z.string().optional().describe("list: only numbers of this Upload-Post profile."),
-        limit: z.number().int().min(1).max(200).optional().describe("search_available: 1-50 (default 20). messages / calls: 1-200 (default 50)."),
-        before: z.string().optional().describe("messages / calls: ISO date, only older items (pagination)."),
-        since: z.string().optional().describe("codes: ISO date, only codes received after it."),
-        from: z.string().optional().describe("usage: ISO date (default: start of the month)."),
-        to: z.string().optional().describe("usage: ISO date (default: now)."),
-      },
+      inputSchema: readShape(READ_ROUTES, "search_available (required) and kyc_fields: ISO country code, e.g. 'ES'."),
       outputSchema: genericResultOutputSchema,
-      annotations: {
-        title: "Read Upload-Post phone numbers",
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: true,
-      },
+      annotations: READ_ANNOTATIONS,
     },
     safe(async (args) => {
       const action = (args as { action: string }).action;
+      if (chatgpt && action === "kyc_fields") throw new Error("Unknown action kyc_fields.");
       const fields = pick(mergeArgs(args as Record<string, unknown>), READ_FIELDS[action]);
       if (action === "search_available" && !fields.country) throw new Error("`country` is required for search_available.");
       return callRoute(client, READ_ROUTES[action], fields);
     })
   );
-
   const purchase = server.registerTool(
     "purchase_phone_number",
     {
@@ -301,38 +442,7 @@ export function registerPhoneNumberTools(server: McpServer, client: UploadPostMc
         OWNER_ONLY +
         PHONE_RULES +
         PHONE_AVAILABILITY,
-      inputSchema: {
-        profile_username: z.string().min(1).describe("Upload-Post profile the number belongs to (from list_users)."),
-        country: countryField,
-        number_type: numberTypeField,
-        phone_number: z.string().optional().describe("A number from phone_numbers_read search_available, in E.164. Omit to take the first available one."),
-        area_code: z.string().optional().describe("Without phone_number: take the first available number in this area code."),
-        purchase_intent_id: z
-          .string()
-          .min(8)
-          .max(100)
-          .regex(/^[A-Za-z0-9_.:-]+$/)
-          .describe("Idempotency key for this purchase (8-100 characters: letters, digits, _ - . :). Reuse it on retries; a new one buys another number."),
-        end_user: endUserField,
-        accept_terms: z
-          .literal(true)
-          .describe("true, only after the user has read and accepted the terms at `terms_url` (phone_numbers_read config)."),
-        terms_version: z.string().min(1).describe("The `terms_version` from phone_numbers_read config, e.g. '2026-11-28'."),
-        immediate_start_consent: z
-          .boolean()
-          .optional()
-          .describe(
-            "Required true when end_user.type is individual (ignored for a business): set it only after showing the user the consent text in this tool's description and they agreed to start the service now within the 14-day withdrawal period."
-          ),
-        values: z
-          .record(z.string())
-          .optional()
-          .describe("Identity step only (after 202 kyc_required): { requirement_id: value } for the text and date requirements of kyc_fields."),
-        documents: z
-          .record(documentField)
-          .optional()
-          .describe("Identity step only (after 202 kyc_required): { requirement_id: { filename, content_base64 | path } } for the file requirements of kyc_fields (ID or passport, company certificate, proof of address under 3 months…)."),
-      },
+      inputSchema: PURCHASE_SHAPE,
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Buy an Upload-Post phone number",
@@ -350,8 +460,11 @@ export function registerPhoneNumberTools(server: McpServer, client: UploadPostMc
       if (needsImmediateStartConsent(body)) throw new Error(CONSENT_REFUSAL);
       const fields: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(body)) if (v !== undefined) fields[k] = v;
+      if (chatgpt && (values !== undefined || documents !== undefined)) {
+        throw new Error(`Identity documents are not taken here. ${KYC_REQUIRED_NEXT_STEP_CHATGPT}`);
+      }
       if (values === undefined && documents === undefined) {
-        return purchaseNextStep(await client.request("POST", `${P}/purchase`, { body: fields }));
+        return purchaseNextStep(await client.request("POST", `${P}/purchase`, { body: fields }), chatgpt);
       }
       const kycBody = {
         ...fields,
@@ -417,7 +530,7 @@ export function registerPhoneNumberTools(server: McpServer, client: UploadPostMc
       annotations: {
         title: "Set up an Upload-Post phone number",
         readOnlyHint: false,
-        destructiveHint: false,
+        destructiveHint: true,
         idempotentHint: true,
         openWorldHint: true,
       },
@@ -476,30 +589,13 @@ export function registerPhoneNumberTools(server: McpServer, client: UploadPostMc
         DECLINED_RULE +
         OWNER_ONLY +
         PHONE_AVAILABILITY,
-      inputSchema: {
-        action: z.enum(["resubmit", "reply"]),
-        number_id: numberIdField,
-        values: z
-          .record(z.string())
-          .optional()
-          .describe("resubmit: { requirement_id: value } for the corrected text and date requirements of kyc_review."),
-        documents: z
-          .record(documentField)
-          .optional()
-          .describe("resubmit: { requirement_id: { filename, content_base64 | path } } for the file requirements to send again."),
-        end_user: endUserField.optional().describe("resubmit: the end user again, complete, with the corrected address."),
-        phone_number: z
-          .string()
-          .optional()
-          .describe("resubmit, only after 409 phone_number_unavailable: another available number (E.164) of the same country and number_type, at no higher price."),
-        text: z.string().min(1).max(2000).optional().describe("reply: the message to the reviewer (up to 2000 characters)."),
-        attachments: z.array(documentField).max(10).optional().describe("reply: files for the reviewer, each { filename, content_base64 | path }."),
-      },
+      inputSchema: FIX_KYC_SHAPE,
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Fix a phone number's identity review",
         readOnlyHint: false,
-        destructiveHint: false,
+        // It can order the number again or replace it with another one.
+        destructiveHint: true,
         idempotentHint: false,
         openWorldHint: true,
       },
@@ -516,6 +612,12 @@ export function registerPhoneNumberTools(server: McpServer, client: UploadPostMc
         attachments?: FileArg[];
       };
       const base = `${P}/${encodeURIComponent(a.number_id)}/remediate`;
+      if (chatgpt && (a.values !== undefined || a.documents !== undefined || a.attachments !== undefined)) {
+        throw new Error(`Identity documents and ID numbers are not taken here: ${FIX_KYC_OUTSIDE_CHAT}`);
+      }
+      if (chatgpt && a.action === "resubmit" && a.end_user === undefined) {
+        throw new Error(`resubmit needs \`end_user\` (the corrected end user). ${FIX_KYC_OUTSIDE_CHAT}`);
+      }
       if (a.action === "reply") {
         if (!a.text) throw new Error("`text` is required for reply.");
         const body: Record<string, unknown> = { text: a.text };
@@ -596,5 +698,30 @@ export function registerPhoneNumberTools(server: McpServer, client: UploadPostMc
     })
   );
 
-  return [read, purchase, sms, manage, release, fixKyc, kycLinks];
+  return {
+    tools: [read, purchase, sms, manage, release, fixKyc, kycLinks],
+    applyClientProfile(ctx) {
+      if (!isChatGpt(ctx)) return;
+      chatgpt = true;
+      read.update({
+        description: swap(read.description ?? "", READ_SWAPS_CHATGPT),
+        paramsSchema: readShape(
+          Object.fromEntries(Object.entries(READ_ROUTES).filter(([name]) => name !== "kyc_fields")),
+          "search_available (required): ISO country code, e.g. 'ES'."
+        ),
+      });
+      const { values: _values, documents: _documents, ...purchaseShape } = PURCHASE_SHAPE;
+      purchase.update({ description: swap(purchase.description ?? "", PURCHASE_SWAPS_CHATGPT), paramsSchema: purchaseShape });
+      const { values: _v, documents: _d, attachments: _a, ...fixShape } = FIX_KYC_SHAPE;
+      fixKyc.update({
+        description: swap(fixKyc.description ?? "", FIX_KYC_SWAPS_CHATGPT),
+        paramsSchema: {
+          ...fixShape,
+          end_user: endUserField.optional().describe("resubmit (required): the end user again, complete, with the corrected details."),
+          text: z.string().min(1).max(2000).optional().describe("reply: the message to the reviewer, text only (up to 2000 characters)."),
+        },
+      });
+      kycLinks.update({ description: swap(kycLinks.description ?? "", KYC_LINKS_SWAPS_CHATGPT) });
+    },
+  };
 }

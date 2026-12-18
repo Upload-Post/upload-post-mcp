@@ -239,6 +239,16 @@ function buildTemplate(profile: ClientProfile | undefined, allowLocalFiles: bool
     statusTools.applyClientProfile(templateCtx);
     mediaTools.applyClientProfile(templateCtx);
     applySecondWaveParameters(server);
+    // ChatGPT reviews each model-callable operation on its own: these tools drop
+    // their generic passthrough actions (any path or method) for it, keeping
+    // every named action.
+    blueskyTools.applyClientProfile(templateCtx);
+    tiktokAdsTools.applyClientProfile(templateCtx);
+    pinterestAdsTools.applyClientProfile(templateCtx);
+    networkExtraTools.applyClientProfile(templateCtx);
+    // Identity documents, ID numbers and PINs never go through ChatGPT's chat.
+    phoneNumberTools.applyClientProfile(templateCtx);
+    whatsappTools.applyClientProfile(templateCtx);
     if (!chatgpt) applyConfirmationGates(server);
     if (chatgpt) {
       const tools = (server as unknown as { _registeredTools: Record<string, { description?: string; update: (u: { description: string }) => void }> })._registeredTools;
