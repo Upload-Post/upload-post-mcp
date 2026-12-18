@@ -109,7 +109,9 @@ for (const caps of [undefined, MCP_APPS_CAPS]) {
   const chatgpt = await toolsFor("openai-mcp", caps);
   const claude = await toolsFor("claude-ai", caps);
   const label = caps ? "with MCP Apps" : "without MCP Apps";
-  const expected = names(claude).filter((n) => !COMPOSER_ONLY.includes(n)).concat(STUDIO_ONLY).sort();
+  // ChatGPT always has the social accounts view: it calls what OpenAI published, whatever this session declared.
+  const NETWORKS_VIEW = ["open_social_accounts", "create_social_connect_link"];
+  const expected = names(claude).filter((n) => !COMPOSER_ONLY.includes(n)).concat(STUDIO_ONLY, NETWORKS_VIEW).sort();
   assert.deepEqual(names(chatgpt), [...new Set(expected)].sort(), `ChatGPT has every tool other clients have (${label})`);
   for (const tool of claude) {
     if (COMPOSER_ONLY.includes(tool.name)) continue;

@@ -80,11 +80,12 @@ const isPreview = (r) => r.structuredContent?.result?.status === "confirmation_r
   const s = await connect("openai-mcp");
   for (const name of NEW_TOOLS) assert.ok(s.tools.has(name), `ChatGPT sees ${name}`);
   const other = await connect("claude-ai");
-  const studio = ["open_upload_studio", "delete_media_upload"];
+  // Studio, plus the social accounts view ChatGPT always gets (it calls what OpenAI published).
+  const studio = ["open_upload_studio", "delete_media_upload", "open_social_accounts", "create_social_connect_link"];
   assert.deepEqual(
     [...s.tools.keys()].filter((n) => !studio.includes(n)).sort(),
     [...other.tools.keys()].sort(),
-    "ChatGPT sees every tool claude-ai sees, plus only the Studio"
+    "ChatGPT sees every tool claude-ai sees, plus the Studio and the social accounts view"
   );
   await other.close();
   await s.close();

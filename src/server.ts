@@ -223,8 +223,11 @@ function buildTemplate(profile: ClientProfile | undefined, allowLocalFiles: bool
     const chatgpt = isChatGpt(templateCtx);
     const networkViews = [networksView.tool, networksView.linkTool, networksView.resource];
     const composerViews = [composerView.tool, composerView.sessionTool, composerView.resource];
+    // ChatGPT calls what OpenAI published (scanned with MCP Apps declared), not
+    // what this session lists: a session that did not declare MCP Apps still has
+    // to answer open_social_accounts, or the call fails as "disabled".
     for (const handle of networkViews) {
-      if (templateCtx.profile?.mcpApps === true) handle.enable();
+      if (chatgpt || templateCtx.profile?.mcpApps === true) handle.enable();
       else handle.disable();
     }
     for (const handle of composerViews) {

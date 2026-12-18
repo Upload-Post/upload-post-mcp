@@ -334,8 +334,10 @@ async function studioCapture() {
 }
 {
   const off = await studioCapture();
+  // ChatGPT always lists the social accounts view too; the Studio itself is unchanged.
+  const offList = off.list.filter((r) => r.uri !== "ui://upload-post/social-accounts.html");
   assert.equal(
-    JSON.stringify({ list: off.list, read: off.read, call: off.call }, null, 1),
+    JSON.stringify({ list: offList, read: off.read, call: off.call }, null, 1),
     JSON.stringify(STUDIO_FIXTURE, null, 1),
     "UPLOAD_POST_STUDIO_EMBED unset: Studio resource and result byte-identical"
   );
