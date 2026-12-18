@@ -33,7 +33,8 @@ const apiPort = fakeApi.address().port;
 
 const mcpPort = 20000 + Math.floor(Math.random() * 20000);
 process.env.UPLOAD_POST_MCP_ACCESS_LOG = "off";
-process.env.UPLOAD_POST_MCP_REQUIRE_SESSION_AUTH = "true";
+// Not set on purpose: refusing a session id without a credential is the default.
+delete process.env.UPLOAD_POST_MCP_REQUIRE_SESSION_AUTH;
 process.env.OAUTH_ISSUER = "";
 delete process.env.UPLOAD_POST_MCP_ALLOW_LOCAL_FILES;
 
@@ -154,6 +155,31 @@ async function main() {
         platformOptions: { linkedinSubtitles: "/etc/hosts" },
       },
     ],
+    // Fields the hand-written list never knew about: the SDK opened these from
+    // the server's disk and the file went out as the post's thumbnail or cover.
+    ...["youtubeThumbnail", "thumbnail", "telegramCover", "telegram_thumbnail", "telegramLivePhotoPhoto"].map((field) => [
+      "upload_video",
+      {
+        videoPathOrUrl: "https://example.com/v.mp4",
+        user: "u",
+        platforms: ["youtube"],
+        title: "t",
+        confirmed: true,
+        platformOptions: { [field]: "/etc/hosts" },
+      },
+    ]),
+    // A first-comment image on a host inside the server's own network (here the
+    // fake API on loopback) is never fetched.
+    [
+      "upload_text",
+      {
+        title: "t",
+        user: "u",
+        platforms: ["x"],
+        confirmed: true,
+        platformOptions: { firstCommentMedia: [`http://127.0.0.1:${apiPort}/internal/first-comment.jpg`] },
+      },
+    ],
   ].entries()) {
     r = await post(inSession(auth("key-a")), call(10 + i, tool, args));
     assert.equal(r.status, 200, r.body);
@@ -164,6 +190,11 @@ async function main() {
   }
   const uploads = apiCalls.slice(before).filter((u) => /upload/.test(u ?? ""));
   assert.deepEqual(uploads, [], "no upload may reach the API with a server path");
+  assert.deepEqual(
+    apiCalls.slice(before).filter((u) => /first-comment/.test(u ?? "")),
+    [],
+    "the server must not fetch a first-comment URL from inside its own network"
+  );
 
   // 4. The guard itself: URLs pass, stdio (allowLocalFiles) keeps paths.
   const hosted = { allowLocalFiles: false };

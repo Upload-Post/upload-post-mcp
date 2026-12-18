@@ -108,10 +108,12 @@ const VALIDATE_API_KEYS = (process.env.UPLOAD_POST_MCP_VALIDATE_API_KEYS ?? "tru
 // that is the server's disk, never the caller's, so paths are refused unless a
 // self-hoster running the HTTP transport next to their own files opts in.
 const ALLOW_LOCAL_FILES = (process.env.UPLOAD_POST_MCP_ALLOW_LOCAL_FILES ?? "false").toLowerCase() === "true";
-// Refuse session requests that carry no Authorization. Off by default while we
-// measure (each one is logged) which clients still rely on the session id alone.
+// Refuse session requests that carry no Authorization: the session id is not a
+// credential (it shows up in client and proxy logs) and, accepted alone, it kept
+// working after the token behind it was revoked. On by default (production has
+// run with it on, with no client relying on the id alone); "false" only logs.
 const REQUIRE_SESSION_AUTH =
-  (process.env.UPLOAD_POST_MCP_REQUIRE_SESSION_AUTH ?? "false").toLowerCase() === "true";
+  (process.env.UPLOAD_POST_MCP_REQUIRE_SESSION_AUTH ?? "true").toLowerCase() !== "false";
 const KEY_CHECK_TTL_MS = Number(process.env.UPLOAD_POST_MCP_KEY_CHECK_TTL_MS ?? 10 * 60 * 1000);
 // A source (client IP) that collects this many 401s on /mcp within the window
 // is answered 429 + Retry-After instead, apart from one probe per interval and
