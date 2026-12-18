@@ -953,6 +953,12 @@ function applyThreadsExtras(widen: Widen, tools: Record<string, RegisteredTool>)
   }
 
   widen(
+    "create_comment",
+    () => undefined,
+    "Threads: postId can be the numeric `id` of another account's public post (from threads_read mentions, search or profile_posts) to reply to it as the account."
+  );
+
+  widen(
     "delete_comment",
     (s) => {
       s.platform = enumPlus(s, "platform", ["threads"])

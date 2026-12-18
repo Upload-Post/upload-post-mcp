@@ -79,7 +79,7 @@ const isPreview = (r) => r.structuredContent?.result?.status === "confirmation_r
 {
   const s = await connect("openai-mcp");
   for (const name of NEW_TOOLS) assert.ok(!s.tools.has(name), `ChatGPT must not see ${name} yet`);
-  assert.equal(s.tools.size, 72, "ChatGPT still sees exactly 72 tools");
+  assert.equal(s.tools.size, 73, "ChatGPT sees exactly the 72 reviewed tools plus threads_read");
   await s.close();
 }
 

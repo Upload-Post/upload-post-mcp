@@ -14,7 +14,7 @@ import { apiConfirmField, callRoute, mergeArgs, paramsField, type Route } from "
  * (ghost posts; mentions, keyword search, profile discovery, locations,
  * geo-gating and pending replies since Meta approved them on 2026-12-17); X
  * mentions, reads and lists. Not in ChatGPT's reviewed surface
- * (server.ts lists them in notYetReviewedForChatGpt).
+ * (server.ts lists them in notYetReviewedForChatGpt), except threads_read.
  */
 
 const actionEnum = (routes: Record<string, Route>) => z.enum(Object.keys(routes) as [string, ...string[]]);
@@ -285,7 +285,9 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
     })
   );
 
-  const threadsRead = server.registerTool(
+  // Offered to ChatGPT as well (chatgpt-app-submission.json): not returned in the
+  // list server.ts hides from ChatGPT.
+  server.registerTool(
     "threads_read",
     {
       title: "Read Threads: mentions, search, profiles, locations, ghost posts, pending replies",
@@ -293,7 +295,7 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
         "Reads of Threads with the account connected to a profile. Lists answer `items`, `next_cursor`, `previous_cursor` and `has_more`; answers are cached briefly (`cached: true`). " +
         "mentions: public posts by other profiles that tag the account. " +
         "search (q, required, up to 200 characters): public Threads posts by keyword, or by topic tag with search_mode TAG; search_type TOP|RECENT, media_type TEXT|IMAGE|VIDEO, author_username (exact). Threads counts every search that returns posts against 2,200 per account per rolling 24 h (all apps together); sensitive keywords return nothing. recent_searches: the account's recently searched keywords ({query, timestamp}). " +
-        "profile (username): a public Threads profile (name, biography, follower_count, is_verified and the likes / quotes / replies / reposts / views of the last 7 days); profile_posts (username): its posts. Only public profiles with at least 100 followers; 1,000 lookups per account per rolling 24 h. " +
+        "profile (username): a public Threads profile (name, biography, follower_count, is_verified and the likes / quotes / replies / reposts / views of the last 7 days); profile_posts (username): its posts. Only public profiles with at least 1,000 followers; 1,000 lookups per account per rolling 24 h. " +
         "locations (q, or latitude + longitude): places to tag (id, name, address, city, country, latitude, longitude, postal_code), not paginated; location (location_id): one place." +
         sdkSends("threadsLocationId", " Tag a post with the id: platformOptions.threadsLocationId on upload.") +
         " " +
@@ -302,6 +304,7 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
         sdkSends("threadsAllowlistedCountryCodes", " (platformOptions.threadsAllowlistedCountryCodes on upload)") +
         ". " +
         "pending_replies (post_id, the numeric Threads media id of a post published with reply approvals on): its replies waiting for approval; approval_status pending|ignored, reverse; not cached. Approve or ignore each with approve_comment / ignore_comment. " +
+        "To reply to a post found by mentions, search or profile_posts, call create_comment with platform threads and postId = its numeric `id`. " +
         "Paging: limit (1-100, default 25; not on pending_replies) and after / before = the next_cursor / previous_cursor of a previous answer (search: after only); since / until (Unix or YYYY-MM-DD) on mentions, search, profile_posts, ghost_posts and pending_replies. " +
         "A Threads account connected before a permission was available answers 403 threads_reconnect_required with `required_permission`: ask the user to reconnect Threads once (get_connect_link), then try again.",
       inputSchema: {
@@ -400,5 +403,5 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
     })
   );
 
-  return [facebookRead, facebookCaptions, pinterestRead, pinterestWrite, instagramRead, threadsRead, xRead, xLists, instagramMessaging];
+  return [facebookRead, facebookCaptions, pinterestRead, pinterestWrite, instagramRead, xRead, xLists, instagramMessaging];
 }

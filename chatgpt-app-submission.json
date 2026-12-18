@@ -740,6 +740,18 @@
         "destructive_justification": "Does not delete or overwrite source media and only creates a derived processing job."
       }
     },
+    "threads_read": {
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": true,
+        "destructiveHint": false
+      },
+      "justifications": {
+        "read_only_justification": "Only reads from Threads (mentions, public post search, public profiles and their posts, places to tag, ghost posts, geo-gating eligibility and replies waiting for approval); it never posts or changes anything.",
+        "open_world_justification": "Reads data from the user's connected Threads account and public Threads content, an independently controlled external system.",
+        "destructive_justification": "Read-only: nothing is created, changed or deleted."
+      }
+    },
     "tiktok_location_search": {
       "annotations": {
         "readOnlyHint": true,
@@ -920,6 +932,14 @@
       "file_attachment_urls": null,
       "tools_triggered": "get_media",
       "expected_output": "Returns recent Instagram media for automated-tests without creating or modifying content.",
+      "expected_output_url": null
+    },
+    {
+      "description": "Search public Threads posts by keyword with the connected Threads account.",
+      "user_prompt": "Using Upload-Post profile automated-tests, search Threads for recent posts about \"social media scheduling\".",
+      "file_attachment_urls": null,
+      "tools_triggered": "threads_read",
+      "expected_output": "Calls threads_read with action search, user automated-tests and q \"social media scheduling\" (search_type RECENT), and lists the matching public Threads posts with their author, text and link, without posting anything.",
       "expected_output_url": null
     }
   ],

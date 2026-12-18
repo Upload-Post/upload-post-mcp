@@ -26,7 +26,6 @@ const NEW_TOOLS = [
   "pinterest_api_read",
   "manage_pinterest_api",
   "instagram_account_read",
-  "threads_read",
   "x_read",
   "manage_x_lists",
   "manage_whatsapp_number",
@@ -66,6 +65,8 @@ const props = (s, tool) => s.tools.get(tool).inputSchema.properties;
 {
   const s = await connect("openai-mcp");
   for (const name of NEW_TOOLS) assert.ok(!s.tools.has(name), `ChatGPT must not see ${name} yet`);
+  assert.ok(s.tools.has("threads_read"), "ChatGPT sees threads_read (in chatgpt-app-submission.json)");
+  assert.equal(s.tools.get("threads_read").annotations.readOnlyHint, true);
   assert.ok(!("imageUrl" in props(s, "create_comment")), "ChatGPT's create_comment is unchanged");
   assert.deepEqual(props(s, "get_suggestions").type.enum, ["hashtags", "keywords"], "ChatGPT's get_suggestions is unchanged");
   assert.ok(!("flow" in props(s, "send_dm")), "ChatGPT's send_dm is unchanged");
@@ -75,7 +76,7 @@ const props = (s, tool) => s.tools.get(tool).inputSchema.properties;
 }
 
 const s = await connect("claude-ai");
-for (const name of NEW_TOOLS) assert.ok(s.tools.has(name), `claude-ai sees ${name}`);
+for (const name of [...NEW_TOOLS, "threads_read"]) assert.ok(s.tools.has(name), `claude-ai sees ${name}`);
 for (const name of ["facebook_page_read", "pinterest_api_read", "instagram_account_read", "threads_read", "x_read"]) {
   assert.equal(s.tools.get(name).annotations.readOnlyHint, true, `${name} is read-only`);
 }
@@ -305,4 +306,4 @@ assert.match(s.tools.get("create_comment").description, /top-level comment on on
 assert.doesNotMatch(s.tools.get("create_comment").description, /replies only/);
 
 await s.close();
-console.log(`check-network-extras: ok (${NEW_TOOLS.length} new tools)`);
+console.log(`check-network-extras: ok (${NEW_TOOLS.length} new tools + threads_read)`);

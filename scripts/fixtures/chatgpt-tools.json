@@ -4563,6 +4563,71 @@
   }
  },
  {
+  "name": "threads_read",
+  "title": "Read Threads: mentions, search, profiles, locations, ghost posts, pending replies",
+  "description": "Reads of Threads with the account connected to a profile. Lists answer `items`, `next_cursor`, `previous_cursor` and `has_more`; answers are cached briefly (`cached: true`). mentions: public posts by other profiles that tag the account. search (q, required, up to 200 characters): public Threads posts by keyword, or by topic tag with search_mode TAG; search_type TOP|RECENT, media_type TEXT|IMAGE|VIDEO, author_username (exact). Threads counts every search that returns posts against 2,200 per account per rolling 24 h (all apps together); sensitive keywords return nothing. recent_searches: the account's recently searched keywords ({query, timestamp}). profile (username): a public Threads profile (name, biography, follower_count, is_verified and the likes / quotes / replies / reposts / views of the last 7 days); profile_posts (username): its posts. Only public profiles with at least 1,000 followers; 1,000 lookups per account per rolling 24 h. locations (q, or latitude + longitude): places to tag (id, name, address, city, country, latitude, longitude, postal_code), not paginated; location (location_id): one place. ghost_posts: the account's ghost posts (text posts Threads archives 24 hours after publishing) with ghost_post_status (ACTIVE or ARCHIVED) and ghost_post_expiration_timestamp. geo_gating: `eligible` true when the account can limit posts to some countries. pending_replies (post_id, the numeric Threads media id of a post published with reply approvals on): its replies waiting for approval; approval_status pending|ignored, reverse; not cached. Approve or ignore each with approve_comment / ignore_comment. To reply to a post found by mentions, search or profile_posts, call create_comment with platform threads and postId = its numeric `id`. Paging: limit (1-100, default 25; not on pending_replies) and after / before = the next_cursor / previous_cursor of a previous answer (search: after only); since / until (Unix or YYYY-MM-DD) on mentions, search, profile_posts, ghost_posts and pending_replies. A Threads account connected before a permission was available answers 403 threads_reconnect_required with `required_permission`: ask the user to reconnect Threads once (get_connect_link), then try again.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "action": {
+     "type": "string",
+     "enum": [
+      "mentions",
+      "search",
+      "recent_searches",
+      "profile",
+      "profile_posts",
+      "locations",
+      "location",
+      "ghost_posts",
+      "geo_gating",
+      "pending_replies"
+     ]
+    },
+    "user": {
+     "type": "string",
+     "description": "Upload-Post profile name with Threads connected."
+    },
+    "username": {
+     "type": "string",
+     "description": "profile, profile_posts: the exact Threads username, without @."
+    },
+    "location_id": {
+     "type": "string",
+     "description": "location: the numeric Threads location id."
+    },
+    "params": {
+     "type": "object",
+     "additionalProperties": {},
+     "description": "Other API fields for this action, with the REST API's own names (snake_case) and shapes. q, search_type, search_mode, media_type, author_username, latitude, longitude, post_id, approval_status, reverse, limit, after, before, since, until. Leave out what you do not want to change."
+    }
+   },
+   "required": [
+    "action",
+    "user"
+   ],
+   "additionalProperties": false,
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "result": {}
+   },
+   "additionalProperties": false,
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Read Threads",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "openWorldHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
   "name": "open_upload_studio",
   "title": "Open upload studio",
   "description": "Open the upload studio in the user's browser for local or attached videos, images (one photo or a carousel of up to 10 images) AND PDF documents for LinkedIn. Use this FIRST when the user attaches a video, image(s) or a PDF and does not provide a public HTTPS URL. Do not try upload_video, upload_photos or upload_document with /mnt/data, sandbox, or other mounted local paths first: a hosted MCP server cannot read files on the client's machine. Pass `mediaType: \"photos\"` for images/carousels, `\"document\"` for a PDF (published to LinkedIn as a native document post; a title is required) and `\"video\"` (default) for a video. The Studio lets the user select the file(s) in the browser, stages them unchanged in short-lived Upload-Post storage, and publishes them through Upload-Post; for photos it can also hand the staged media URLs back to you, in order, to pass to upload_photos (for example to set a different caption per platform), and for a document it can hand back the staged URL to pass to upload_document. Reddit posting is currently unavailable (error_code=reddit_unavailable) until the Reddit app is restored. Do not use reddit as a publish target.",
