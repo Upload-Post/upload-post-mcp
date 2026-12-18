@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { rateLimitedResult, rateLimitWait } from "./rate_limit.js";
+import { engagementCap, engagementCapResult, rateLimitedResult, rateLimitWait } from "./rate_limit.js";
+import { accountHint, accountHintStep } from "./error_details.js";
 
 /** Agents must not treat Reddit as a working publish target until the app is restored. */
 export const REDDIT_UNAVAILABLE =
@@ -145,8 +146,21 @@ export function ok(payload: unknown): ToolResult {
 export function fail(err: unknown): ToolResult {
   const message =
     err instanceof Error ? err.message : typeof err === "string" ? err : JSON.stringify(err);
+  const cap = engagementCap(err);
+  if (cap) return engagementCapResult(message, cap);
   const wait = rateLimitWait(err);
   if (wait !== undefined) return rateLimitedResult(message, wait);
+  // "Not linked / profile not found": the API names the account that answered
+  // and a link to connect the platform there; hand both to the model.
+  const hint = accountHint(err);
+  if (hint) {
+    const next_step = accountHintStep(hint);
+    return {
+      isError: true,
+      content: [{ type: "text", text: `${message}\n\n${next_step}` }],
+      structuredContent: { result: { error: message, ...hint, next_step } },
+    };
+  }
   return {
     isError: true,
     content: [{ type: "text", text: message }],

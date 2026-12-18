@@ -1,6 +1,7 @@
 import type { UploadPostMcpClient } from "./client.js";
 import { fail, ok, type ToolResult } from "./schemas.js";
 import { planErrorGuidance } from "./plan.js";
+import { accountHint } from "./error_details.js";
 import { withApprovalNote } from "./tools/approvals.js";
 
 /**
@@ -421,10 +422,23 @@ export function safeUpload<TArgs>(
       const uploadArgs = (args ?? {}) as { user?: unknown; platforms?: unknown };
       const guidance = planErrorGuidance(message, uploadArgs) ?? (await uploadErrorGuidance(client, message, uploadArgs));
       if (!guidance) return fail(err);
+      // Keep the API's "which Upload-Post account answered" fields: they are
+      // what explains "but I see it connected in the dashboard".
+      const hint = accountHint(err);
+      const text = hint?.account_hint && !guidance.text.includes(hint.account_hint) ? `${guidance.text} ${hint.account_hint}` : guidance.text;
+      const structured = hint
+        ? {
+            ...guidance.structured,
+            ...(hint.account_email ? { account_email: hint.account_email } : {}),
+            ...(hint.account_hint ? { account_hint: hint.account_hint } : {}),
+            ...(typeof guidance.structured.connect_url === "string" || !hint.connect_url ? {} : { connect_url: hint.connect_url }),
+            next_step: text,
+          }
+        : guidance.structured;
       return {
         isError: true,
-        content: [{ type: "text", text: `${message}\n\n${guidance.text}` }],
-        structuredContent: { result: guidance.structured },
+        content: [{ type: "text", text: `${message}\n\n${text}` }],
+        structuredContent: { result: structured },
       };
     }
 

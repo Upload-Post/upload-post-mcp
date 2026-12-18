@@ -3,6 +3,7 @@ import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server
 import type { UploadPostMcpClient } from "../client.js";
 import { apiError, compact } from "../client.js";
 import { genericResultOutputSchema, REDDIT_UNAVAILABLE, safe } from "../schemas.js";
+import { accountHint } from "../error_details.js";
 
 /**
  * The page/location listings answer 404 when there is simply nothing to list:
@@ -38,15 +39,20 @@ async function listForProfile(
   const body = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
   const message = typeof body.message === "string" ? body.message : "";
   if (status === 404 && NOT_CONNECTED.test(message)) {
+    const hint = accountHint({ response: body });
     return {
       success: true,
       [listKey]: [],
       connected: false,
       message,
+      ...(hint ?? {}),
       next_step:
         `No ${network} account is connected to this profile, so there is nothing to list. ` +
-        `If the user wants to use ${network}, call get_connect_link and give them the link; ` +
-        "otherwise carry on without it.",
+        (hint?.connect_url
+          ? `If the user wants to use ${network}, give them connect_url (or call get_connect_link); `
+          : `If the user wants to use ${network}, call get_connect_link and give them the link; `) +
+        "otherwise carry on without it." +
+        (hint?.account_hint ? ` ${hint.account_hint}` : ""),
     };
   }
   if (status === 404 && NOTHING_LISTED.test(message)) {

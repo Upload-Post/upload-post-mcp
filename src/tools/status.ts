@@ -14,8 +14,10 @@ export function historyPageSize(limit: number): number {
   return HISTORY_PAGE_SIZES.find((size) => size >= limit) ?? 100;
 }
 
-// Platforms GET /uploadposts/media lists media for.
-const MEDIA_PLATFORMS = ["instagram", "tiktok", "youtube", "linkedin", "facebook", "x", "threads", "pinterest", "bluesky", "reddit", "discord", "telegram", "twitch"];
+// Platforms GET /uploadposts/media lists media for (Twitch: past broadcasts).
+const MEDIA_PLATFORMS = ["instagram", "tiktok", "youtube", "linkedin", "facebook", "x", "threads", "pinterest", "bluesky", "reddit", "twitch"];
+// Accepted as a platform name by the API, but it cannot list their media.
+const NO_MEDIA_LISTING = new Set(["discord", "telegram"]);
 
 // The statuses GET /uploadposts/status answers with.
 const GET_STATUS_DESCRIPTION =
@@ -143,7 +145,7 @@ export function registerStatusTools(
     {
       title: "Get recent media from connected accounts",
       description:
-        "Retrieve recent media (videos, photos, text posts) pulled directly from a profile's connected social accounts. Supports instagram, tiktok, youtube, linkedin, facebook, x, threads, pinterest, bluesky, reddit. Useful for browsing what already exists on a platform before posting more. Paginated: the response carries `pagination` = { limit, next_cursor, has_more }; pass `next_cursor` back as `cursor` for the next page (the last page returns next_cursor null and has_more false).",
+        "Retrieve recent media (videos, photos, text posts) pulled directly from a profile's connected social accounts. Supports instagram, tiktok, youtube, linkedin, facebook, x, threads, pinterest, bluesky, reddit and twitch (past broadcasts); not discord or telegram. Useful for browsing what already exists on a platform before posting more. Paginated: the response carries `pagination` = { limit, next_cursor, has_more }; pass `next_cursor` back as `cursor` for the next page (the last page returns next_cursor null and has_more false).",
       inputSchema: {
         user: z.string().optional().describe("Profile username to scope the query to."),
         platform: z.string().optional().describe("Restrict to a single platform key."),
@@ -166,7 +168,7 @@ export function registerStatusTools(
           .string()
           .optional()
           .describe(
-            "Opaque cursor from a previous response's `pagination.next_cursor`. LinkedIn, Discord and Telegram do not support cursors — passing one there fails with HTTP 400; use `limit` alone on those platforms.",
+            "Opaque cursor from a previous response's `pagination.next_cursor`. LinkedIn does not support cursors — passing one there fails with HTTP 400; use `limit` alone on LinkedIn.",
           ),
       },
       outputSchema: genericResultOutputSchema,
@@ -182,6 +184,12 @@ export function registerStatusTools(
       if (typeof a.platform !== "string" || !a.platform.trim()) {
         throw new Error(
           `\`platform\` is required: get_media reads one platform per call. Pass one of ${MEDIA_PLATFORMS.join(", ")} (one the profile has connected, see list_users).`
+        );
+      }
+      const platform = a.platform.trim().toLowerCase();
+      if (NO_MEDIA_LISTING.has(platform)) {
+        throw new Error(
+          `get_media cannot list ${platform} posts: Upload-Post does not support media listing for ${platform}. It works for ${MEDIA_PLATFORMS.join(", ")}.`
         );
       }
       const user = await resolveProfileArg(client, a.user, "user");
