@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Regression check for country / audience targeting (0.27.4):
- *   - every client but ChatGPT sees facebookTargeting / facebookFeedTargeting
+ *   - every client, ChatGPT included, sees facebookTargeting / facebookFeedTargeting
  *     and the linkedinTarget* keys on upload_video / upload_photos /
  *     upload_text, and the linkedinTarget* keys on upload_document;
  *   - the { countries: [...] } shortcut reaches the form as Graph's
@@ -67,12 +67,12 @@ assert.throws(() => normalizeFacebookTargeting("f", { countries: ["USA"] }), /IS
 assert.throws(() => normalizeFacebookTargeting("f", { countries: [] }), /empty/);
 assert.throws(() => normalizeFacebookTargeting("f", "not json"), /must be an object/);
 
-// ---- ChatGPT keeps the reviewed schemas --------------------------------------
+// ---- ChatGPT sees the same schemas -------------------------------------------
 {
   const { client, tools } = await connect("openai-mcp");
   const opts = tools.get("upload_video").inputSchema.properties.platformOptions.properties;
-  assert.equal(opts.facebookTargeting, undefined, "ChatGPT does not see facebookTargeting yet");
-  assert.equal(opts.linkedinTargetGeoLocations, undefined);
+  assert.ok(opts.facebookTargeting, "ChatGPT sees facebookTargeting");
+  assert.ok(opts.linkedinTargetGeoLocations, "ChatGPT sees linkedinTargetGeoLocations");
   await client.close();
 }
 

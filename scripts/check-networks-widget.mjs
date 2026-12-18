@@ -2,8 +2,8 @@
 /**
  * Regression check for the "Your social accounts" MCP Apps view.
  *
- * - who gets it: hosts that declare MCP Apps in `initialize`, never ChatGPT
- *   (its surface is the reviewed one) and never hosts that do not render it;
+ * - who gets it: hosts that declare MCP Apps in `initialize`, ChatGPT included,
+ *   and never hosts that do not render it;
  * - what each card says per network (connected / reconnect / not connected);
  * - the signed link is minted on the click, one per network, never on render;
  * - an expired connection gets the signed link too, not the login page;
@@ -142,8 +142,14 @@ async function session(clientName, capabilities, account = fakeAccount()) {
   }
 
   const chatgpt = await session("openai-mcp", APPS);
-  assert.ok(!chatgpt.tools.has(NETWORKS_TOOL) && !chatgpt.tools.has(NETWORK_LINK_TOOL), "ChatGPT: not before review");
-  assert.deepEqual(chatgpt.resources.map((r) => r.uri), ["ui://upload-post/video-upload-studio.html"]);
+  assert.ok(chatgpt.tools.has(NETWORKS_TOOL) && chatgpt.tools.has(NETWORK_LINK_TOOL), "ChatGPT with MCP Apps gets the view");
+  assert.deepEqual(
+    chatgpt.resources.map((r) => r.uri).sort(),
+    [NETWORKS_VIEW_URI, "ui://upload-post/video-upload-studio.html"].sort(),
+    "ChatGPT lists the networks view and its Studio, not the composer"
+  );
+  const chatgptRead = await chatgpt.client.readResource({ uri: NETWORKS_VIEW_URI });
+  assert.equal(chatgptRead.contents[0].mimeType, MCP_APP_MIME);
   await chatgpt.close();
 
   process.env.UPLOAD_POST_MCP_APPS = "off";
@@ -300,11 +306,13 @@ for (const preserve of ["unknown-flag", "throws"]) {
 
 // --- onboarding: list_users points MCP Apps hosts at the cards ------------------------
 {
-  const apps = await session("claude-ai", APPS, fakeAccount());
-  const withView = (await apps.call("list_users")).structuredContent.result.next_step;
-  assert.match(withView, new RegExp(`call ${NETWORKS_TOOL}`));
-  await apps.close();
-  for (const [name, caps] of [["claude-ai", undefined], ["openai-mcp", APPS]]) {
+  for (const name of ["claude-ai", "openai-mcp"]) {
+    const apps = await session(name, APPS, fakeAccount());
+    const withView = (await apps.call("list_users")).structuredContent.result.next_step;
+    assert.match(withView, new RegExp(`call ${NETWORKS_TOOL}`), `${name}: points at the cards`);
+    await apps.close();
+  }
+  for (const [name, caps] of [["claude-ai", undefined], ["openai-mcp", undefined]]) {
     const s = await session(name, caps, fakeAccount());
     const next = (await s.call("list_users")).structuredContent.result.next_step;
     assert.ok(!next.includes(NETWORKS_TOOL), `${name}: no pointer to a view it does not have`);

@@ -3,7 +3,8 @@
  * Regression check for the embedded composer (`open_composer`, MCP Apps view
  * `ui://upload-post/composer.html`) and the ChatGPT Studio's embed switch.
  *
- * - who gets it: hosts that declare MCP Apps, never ChatGPT, never plain clients;
+ * - who gets it: hosts that declare MCP Apps, never ChatGPT (its Studio widget
+ *   is its composer), never plain clients;
  * - the resource content item carries `ui.csp.frameDomains` (and `ui.domain`
  *   only for Claude, only when the server URL is known);
  * - the handler asks POST /uploadposts/embed/session with the session's key and
@@ -11,7 +12,8 @@
  * - the refresh tool is app-only;
  * - UPLOAD_POST_STUDIO_EMBED unset: the ChatGPT Studio resource and result are
  *   byte-identical to scripts/fixtures/chatgpt-studio-resource.json; set: both
- *   CSP forms list the app origin and the result carries a code in `_meta`.
+ *   CSP forms list the app origin and the result carries a code in `_meta`,
+ *   and ChatGPT's tools/list is the same as with the switch off.
  *
  * HTTP is answered by an in-memory axios adapter, so nothing leaves the process.
  * Run after `npm run build`, without UPLOAD_POST_* / OAUTH_ISSUER variables set.
@@ -41,7 +43,6 @@ const STUDIO_URI = "ui://upload-post/video-upload-studio.html";
 const STUDIO_FIXTURE = JSON.parse(
   readFileSync(new URL("./fixtures/chatgpt-studio-resource.json", import.meta.url), "utf8")
 );
-const CHATGPT_TOOLS = readFileSync(new URL("./fixtures/chatgpt-tools.json", import.meta.url), "utf8");
 
 for (const v of ["UPLOAD_POST_APP_URL", "UPLOAD_POST_STUDIO_EMBED", "UPLOAD_POST_MCP_PUBLIC_URL", "OAUTH_ISSUER"]) {
   assert.equal(process.env[v], undefined, `run without ${v} set`);
@@ -135,8 +136,10 @@ async function session(clientName, capabilities, { api = fakeApi(), actAsUser, s
 
   for (const caps of [APPS, undefined]) {
     const chatgpt = await session("openai-mcp", caps);
-    assert.ok(!chatgpt.tools.has(COMPOSER_TOOL) && !chatgpt.tools.has(COMPOSER_SESSION_TOOL), "ChatGPT: not before review");
-    assert.deepEqual(chatgpt.resources.map((r) => r.uri), [STUDIO_URI]);
+    assert.ok(!chatgpt.tools.has(COMPOSER_TOOL) && !chatgpt.tools.has(COMPOSER_SESSION_TOOL), "ChatGPT never gets the composer tools");
+    const uris = chatgpt.resources.map((r) => r.uri);
+    assert.ok(uris.includes(STUDIO_URI), "ChatGPT keeps its Studio");
+    assert.ok(!uris.includes(COMPOSER_VIEW_URI), "ChatGPT does not list the composer view");
     await assert.rejects(chatgpt.client.readResource({ uri: COMPOSER_VIEW_URI }), "ChatGPT cannot read the composer view");
     await chatgpt.close();
   }
@@ -341,7 +344,7 @@ async function studioCapture() {
   process.env.UPLOAD_POST_STUDIO_EMBED = "on";
   const on = await studioCapture();
   delete process.env.UPLOAD_POST_STUDIO_EMBED;
-  assert.equal(on.tools, CHATGPT_TOOLS, "switch on: ChatGPT's tools/list is still the reviewed one");
+  assert.equal(on.tools, off.tools, "switch on: ChatGPT's tools/list does not change");
   const item = on.read.contents[0];
   assert.equal(item.mimeType, "text/html+skybridge");
   assert.deepEqual(item._meta.ui.csp.frameDomains, [APP], "MCP Apps CSP form");

@@ -43,13 +43,13 @@ function fakeAccount(uploadError) {
   return { sdk, calls };
 }
 
-async function connect(account) {
+async function connect(account, clientName = "claude-ai") {
   const upClient = new UploadPostMcpClient({ apiKey: "test", baseUrl: "https://example.invalid" });
   Object.assign(upClient.sdk, account.sdk);
   const server = buildServer(upClient);
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
-  const client = new Client({ name: "claude-ai", version: "0.0.0-test" });
+  const client = new Client({ name: clientName, version: "0.0.0-test" });
   await client.connect(clientTransport);
   return {
     client,
@@ -170,9 +170,9 @@ assert.equal(upgradeUrlFrom("no link here"), UPGRADE_URL, "falls back to the Bas
   await s.close();
 }
 
-// --- daily X allowance: instructions and the X tools point to the guide (not ChatGPT's reviewed text) ---
-{
-  const s = await connect(fakeAccount());
+// --- daily X allowance: instructions and the X tools point to the guide, ChatGPT included ---
+for (const clientName of ["claude-ai", "openai-mcp"]) {
+  const s = await connect(fakeAccount(), clientName);
   assert.match(s.client.getInstructions() ?? "", /daily allowance per Upload-Post plan/);
   assert.ok((s.client.getInstructions() ?? "").includes(X_LIMITS_DOCS_URL), "instructions link the X limits guide");
   const { tools } = await s.client.listTools();

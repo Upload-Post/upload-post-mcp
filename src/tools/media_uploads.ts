@@ -6,7 +6,7 @@ import { genericResultOutputSchema, safe } from "../schemas.js";
 import { showsMcpAppsViews, type SessionContext } from "../client_profile.js";
 
 const MediaType = z.enum(["video", "image", "document"]);
-// Not in the surface OpenAI reviewed: ChatGPT keeps the enum above until the next submission.
+// Every client gets `subtitle`; the narrower enum is only the registration default.
 const MediaTypeWithSubtitle = z.enum(["video", "image", "document", "subtitle"]);
 
 export interface MediaUploadHandles {
@@ -185,7 +185,13 @@ export function registerMediaUploadTools(server: McpServer, client: UploadPostMc
 
   return {
     applyClientProfile(ctx) {
-      if (ctx.profile?.kind === "chatgpt") return;
+      if (ctx.profile?.kind === "chatgpt") {
+        // ChatGPT keeps the Studio-oriented texts; the subtitle media type is offered to every client.
+        createTool.update({
+          paramsSchema: createShape(MediaTypeWithSubtitle.default("video").describe(MEDIA_TYPE_DESCRIPTION_OTHER)),
+        });
+        return;
+      }
       createTool.update({
         description: showsMcpAppsViews(ctx) ? CREATE_DESCRIPTION_COMPOSER : CREATE_DESCRIPTION_OTHER,
         paramsSchema: createShape(MediaTypeWithSubtitle.default("video").describe(MEDIA_TYPE_DESCRIPTION_OTHER)),

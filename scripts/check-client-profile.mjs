@@ -94,13 +94,12 @@ for (const name of ["claude-ai", "Claude Code", "cursor-vscode", "unknown-host"]
   );
 }
 
-// ChatGPT gets one tool per comment and AutoDM operation: OpenAI's review
-// rejects comment_action and manage_autodms for dispatching several operations
-// through one `action` argument. Other clients keep them, since some already call them.
+// Every client, ChatGPT included, gets the grouped comment and AutoDM tools and
+// send_feedback next to the one-tool-per-operation ones.
 for (const name of ["comment_action", "manage_autodms", "send_feedback"]) {
-  assert.ok(!chatgpt.tools.has(name), `ChatGPT must not see ${name}`);
-  for (const other of ["claude-ai", "Claude Code", "unknown-host"]) {
-    assert.ok((await surfaceFor(other)).tools.has(name), `${other} must keep ${name}`);
+  for (const client of ["openai-mcp", "claude-ai", "Claude Code", "unknown-host"]) {
+    const surface = client === "openai-mcp" ? chatgpt : await surfaceFor(client);
+    assert.ok(surface.tools.has(name), `${client} must see ${name}`);
   }
 }
 assert.equal(
@@ -117,13 +116,17 @@ for (const name of [
   assert.ok(chatgpt.tools.has(name), `ChatGPT must expose ${name}`);
 }
 
-// Annotations declared in the ChatGPT submission must match what the server serves.
+// Annotations declared in the ChatGPT submission must match what the server
+// serves. Tools added after it are not listed there (OpenAI scans the server).
 const submission = JSON.parse(
   readFileSync(new URL("../chatgpt-app-submission.json", import.meta.url), "utf8")
 );
+for (const name of Object.keys(submission.tools)) {
+  assert.ok(chatgpt.tools.has(name), `ChatGPT lost ${name}, listed in chatgpt-app-submission.json`);
+}
 for (const [name, tool] of chatgpt.tools) {
   const declared = submission.tools[name];
-  assert.ok(declared, `chatgpt-app-submission.json is missing ${name}`);
+  if (!declared) continue;
   for (const hint of ["readOnlyHint", "openWorldHint", "destructiveHint"]) {
     assert.equal(
       tool.annotations?.[hint],

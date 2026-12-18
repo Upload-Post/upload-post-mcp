@@ -6,12 +6,8 @@ import { sdkOptionKeys } from "./sdk-options.js";
 import { FACEBOOK_TARGETING, LINKEDIN_TARGETING } from "./targeting.js";
 
 /**
- * Parameters added to EXISTING tools after the ChatGPT app review.
- *
- * ChatGPT keeps the exact schemas OpenAI reviewed (chatgpt-app-submission.json):
- * the tools are registered with those, and every other client gets them
- * widened here, once its profile is known. A new key joins ChatGPT's surface
- * with the next submission, not before (scripts/check-chatgpt-surface.mjs).
+ * Parameters added to EXISTING tools after their first registration. Every
+ * client gets them, ChatGPT included, once its profile is known.
  */
 
 type Shape = Record<string, z.ZodTypeAny>;
@@ -235,8 +231,7 @@ function whenSdkSends(shape: Shape): Shape {
   return Object.fromEntries(Object.entries(shape).filter(([key]) => known.has(key)));
 }
 
-// ChatGPT keeps the help OpenAI reviewed; every other client gets the networks
-// that work today, Messenger included since Meta approved it (2026-12-11).
+// The networks that work today, Messenger included since Meta approved it (2026-12-11).
 const DM_PLATFORM_HELP =
   "'instagram', 'whatsapp', 'facebook' (Messenger), 'bluesky' or 'telegram'. Required by the Upload-Post API.";
 
@@ -280,7 +275,7 @@ export function applySecondWaveParameters(server: McpServer): void {
   widen("upload_text", (s) =>
     widenObjectField(s, "platformOptions", { ...SPONSORED, ...TELEGRAM_COMMON, ...TELEGRAM_TEXT, ...BLUESKY_COMMON, ...BLUESKY_TEXT, ...GBP_COMMON })
   );
-  // A location pinned to the profile wins over googleBusinessLocationId. The reviewed
+  // A location pinned to the profile wins over googleBusinessLocationId. The original
   // text said the reverse ("Selected on the profile before publishing"), and an agent
   // posted to the pinned location believing it reached the one it named (feedback
   // 6b052a80); the API now also returns a warning when that happens.
@@ -349,7 +344,7 @@ export function applySecondWaveParameters(server: McpServer): void {
       ),
   });
   if (Object.keys(clientApproval).length) widen("generate_jwt", (s) => Object.assign(s, clientApproval));
-  // The connect page ships 16 languages; ChatGPT keeps the reviewed 7.
+  // The connect page ships 16 languages.
   widen("generate_jwt", (s) =>
     retype(
       s,
@@ -364,7 +359,6 @@ export function applySecondWaveParameters(server: McpServer): void {
   );
 
   // Facebook AutoDM by private Messenger reply (Meta approved pages_messaging on 2026-12-11).
-  // ChatGPT keeps the reviewed start_autodm (public replies only on Facebook).
   widen(
     "start_autodm",
     (s) => {
@@ -691,7 +685,7 @@ export function applySecondWaveParameters(server: McpServer): void {
 }
 
 // ---- Daily X allowance per plan (2026-12-01) ---------------------------------------
-// Every tool that reads from or posts to X spends it. ChatGPT keeps its reviewed text.
+// Every tool that reads from or posts to X spends it.
 const X_TOOLS = [
   "upload_video",
   "upload_photos",
@@ -716,8 +710,7 @@ function applyXAllowanceNotes(widen: Widen, tools: Record<string, RegisteredTool
 }
 
 // ---- Switched on in the API on 2026-11-25 -----------------------------------------
-// Parameters of features that are live in production, on tools ChatGPT also has
-// (its reviewed schemas stay as they are). The upload options of the same round
+// Parameters of features that are live in production. The upload options of the same round
 // (the X video card and clips, Facebook backdating, the Reel fields of a single
 // video on upload_photos) go through the upload-post SDK, which does not send them
 // yet: they are not offered here until it does. Threads upload options: see
@@ -775,7 +768,7 @@ function applyNetworkExtrasOnExistingTools(widen: Widen, tools: Record<string, R
     "Instagram comments and replies carry `like_count` and `hidden` (true when the account hid it)."
   );
 
-  // Instagram top-level comments are on in the API: the reviewed text (ChatGPT keeps it) said replies only.
+  // Instagram top-level comments are on in the API: the original text said replies only.
   const createComment = tools["create_comment"];
   if (createComment?.description?.includes("Instagram requires `commentId` (replies only).")) {
     createComment.update({
@@ -937,7 +930,7 @@ function applyThreadsExtras(widen: Widen, tools: Record<string, RegisteredTool>)
     for (const name of ["upload_photos", "upload_video"]) widen(name, (s) => widenObjectField(s, "platformOptions", media));
   }
 
-  // Deleting a Threads post: the reviewed text (ChatGPT keeps it) said it was impossible.
+  // Deleting a Threads post: the original text said it was impossible.
   const unpublish = tools["unpublish_post"];
   if (unpublish) {
     widen("unpublish_post", (s) => retype(s, "platform", enumPlus(s, "platform", ["threads"])));

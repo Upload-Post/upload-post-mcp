@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Regression check for get_analytics: GET /api/analytics/<profile> answers 400
- * without `platforms`, so the tool asks for it (required in the schema outside
- * the reviewed ChatGPT surface) instead of sending a request that cannot work.
+ * without `platforms`, so the tool asks for it (required in the schema, for
+ * every client, ChatGPT included) instead of sending a request that cannot work.
  * The SDK's HTTP call is replaced by an in-memory fake. Run after `npm run build`.
  */
 import assert from "node:assert/strict";
@@ -42,6 +42,17 @@ assert.ok(!okRes.isError, okRes.content?.[0]?.text);
 assert.equal(sent.length, 1);
 assert.equal(sent[0].endpoint, "/analytics/demo");
 assert.equal(sent[0].params.platforms, "instagram,tiktok");
+
+// ChatGPT gets the same schema.
+{
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  const chatgptServer = buildServer(upClient);
+  await chatgptServer.connect(st);
+  const chatgpt = new Client({ name: "openai-mcp", version: "0.0.0-test" });
+  await chatgpt.connect(ct);
+  const chatgptSchema = (await chatgpt.listTools()).tools.find((t) => t.name === "get_analytics").inputSchema;
+  assert.ok(chatgptSchema.required.includes("platforms"), "ChatGPT: platforms is required");
+}
 
 console.log("check-analytics-platforms: ok");
 process.exit(0);

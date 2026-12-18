@@ -90,9 +90,9 @@ export function isChatGpt(ctx: SessionContext): boolean {
 }
 
 /**
- * MCP Apps views built on the open standard (not the ChatGPT-only Studio).
- * ChatGPT is left out on purpose: its tool surface is the reviewed one, and
- * these views join it with the next app submission.
+ * The MCP Apps composer view (open standard). ChatGPT is left out: its Studio
+ * widget is its composer. The networks view goes to every MCP Apps host
+ * (see buildServer).
  */
 export function showsMcpAppsViews(ctx: SessionContext): boolean {
   return ctx.profile?.kind === "other" && ctx.profile.mcpApps === true;

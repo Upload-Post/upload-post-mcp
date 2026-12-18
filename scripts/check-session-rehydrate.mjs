@@ -4,7 +4,7 @@
  *   - a session id is signed by the server and carries the client's
  *     `initialize`; a second server with the same secret (a restart, a deploy,
  *     another replica) serves it without the client re-initializing, with the
- *     same tool surface the client had (ChatGPT keeps ChatGPT's, the rest
+ *     same tool surface the client had (ChatGPT keeps its Studio, the rest
  *     theirs);
  *   - the id only opens again for the key it was issued to, and never without
  *     a credential; a tampered or unknown id still gets the 404;

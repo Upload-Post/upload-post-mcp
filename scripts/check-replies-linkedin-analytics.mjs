@@ -4,7 +4,7 @@
  *   - get_post_comments: replies under a comment are readable on Instagram,
  *     Facebook and LinkedIn too, and `commentId` still maps to `comment_id`;
  *   - resolve_linkedin_organization: GET /linkedin/resolve-organization with
- *     `user` + `url`, read-only, hidden from ChatGPT until its next review;
+ *     `user` + `url`, read-only, offered to ChatGPT too;
  *   - get_post_analytics: `requestId` (as before, through the SDK), or
  *     `platformPostId` + `platform` + `user` together; an incomplete mix is
  *     refused before any call;
@@ -51,7 +51,7 @@ async function connect(name) {
 
 {
   const s = await connect("openai-mcp");
-  assert.ok(!s.tools.has("resolve_linkedin_organization"), "ChatGPT must not see resolve_linkedin_organization yet");
+  assert.ok(s.tools.has("resolve_linkedin_organization"), "ChatGPT sees resolve_linkedin_organization");
   const analytics = s.tools.get("get_post_analytics");
   assert.ok(analytics.inputSchema.properties.platformPostId, "ChatGPT get_post_analytics accepts platformPostId");
   assert.ok(!analytics.inputSchema.required?.includes("requestId"), "requestId is optional now");

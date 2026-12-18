@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Regression check for the YouTube tools (0.25.0):
- *   - ChatGPT does not see them, nor the new YouTube upload options;
+ *   - ChatGPT sees them and the new YouTube upload options, like every client;
  *   - reads go as GET query, writes as JSON body, ids fill the path;
  *   - files only by public URL: `image` / `file` / `thumbnail` are refused before any call;
  *   - public writes and deletions preview first (`confirmed`), and the API's
@@ -73,10 +73,10 @@ async function connect(name) {
 
 {
   const s = await connect("openai-mcp");
-  for (const n of TOOLS) assert.ok(!s.tools.has(n), `ChatGPT must not see ${n} yet`);
+  for (const n of TOOLS) assert.ok(s.tools.has(n), `ChatGPT sees ${n}`);
   const po = s.tools.get("upload_video").inputSchema.properties.platformOptions.properties;
-  assert.equal(po.youtubeLocalizations, undefined);
-  assert.equal(po.youtubeBrandPartner, undefined);
+  assert.ok(po.youtubeLocalizations, "ChatGPT sees youtubeLocalizations");
+  assert.ok(po.youtubeBrandPartner, "ChatGPT sees youtubeBrandPartner");
   await s.close();
 }
 

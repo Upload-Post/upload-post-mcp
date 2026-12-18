@@ -6,7 +6,7 @@
  *   - its schema mirrors the API (four triggers, whole-hour cooldown 0-720);
  *   - list / pause / resume / delete reach their routes with `rule_id`;
  *   - the per-post AutoDM tools point to the rules for "every post";
- *   - ChatGPT does not see the rule tools yet (not in its reviewed surface).
+ *   - ChatGPT sees the rule tools too, like every other client.
  * The HTTP layer is replaced by an in-memory fake. Run after `npm run build`.
  */
 import assert from "node:assert/strict";
@@ -43,8 +43,8 @@ async function connect(name) {
 
 {
   const s = await connect("openai-mcp");
-  for (const name of TOOLS) assert.ok(!s.tools.has(name), `ChatGPT must not see ${name} yet`);
-  assert.ok(s.tools.has("start_autodm"), "ChatGPT keeps the per-post AutoDM tools");
+  for (const name of TOOLS) assert.ok(s.tools.has(name), `ChatGPT sees ${name}`);
+  assert.ok(s.tools.has("start_autodm"), "ChatGPT also has the per-post AutoDM tools");
   await s.close();
 }
 

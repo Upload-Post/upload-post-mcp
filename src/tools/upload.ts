@@ -988,7 +988,11 @@ export function registerUploadTools(
 
   return {
     applyClientProfile(profileCtx) {
-      if (isChatGpt(profileCtx)) return;
+      // ChatGPT keeps the Studio-oriented upload texts: its Studio widget is how chat attachments get staged.
+      if (isChatGpt(profileCtx)) {
+        uploadTextTool.update({ description: `${UPLOAD_TEXT_DESCRIPTION} ${REPEATED_CALL_NOTE}` });
+        return;
+      }
       uploadVideoTool.update({
         description: uploadVideoDescriptionOther(profileCtx),
         paramsSchema: uploadVideoShape(VIDEO_PATH_OR_URL_DESCRIPTION_OTHER),

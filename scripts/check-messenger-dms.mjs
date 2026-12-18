@@ -2,9 +2,9 @@
 /**
  * Regression check for Messenger DMs (`platform: "facebook"`, the Facebook Page
  * connected to the profile):
- *   - ChatGPT keeps send_dm with Instagram and Bluesky only and its reviewed
- *     list_dm_conversations text (its surface changes only with a new
- *     submission); every other client gets platform 'facebook' and its fields;
+ *   - every client, ChatGPT included, gets platform 'facebook' and its fields
+ *     on send_dm and list_dm_conversations; ChatGPT sends on the first call
+ *     (no confirmation step);
  *   - descriptions explain the PSID, the 24-hour window (dm_window_blocked) and
  *     messenger_reconnect_required with its reconnect_url, with no rollout or
  *     allowlist wording, and offer neither templates nor message tags;
@@ -49,13 +49,13 @@ const FB_FIELDS = ["quick_replies", "page_id"];
 {
   const s = await connect("openai-mcp");
   const send = s.tools.get("send_dm");
-  assert.deepEqual(send.inputSchema.properties.platform.enum, ["instagram", "bluesky"]);
-  for (const field of FB_FIELDS) assert.equal(send.inputSchema.properties[field], undefined, `ChatGPT: no ${field}`);
-  assert.doesNotMatch(send.description, /messenger/i, "ChatGPT's send_dm text is the reviewed one");
-  assert.equal(s.tools.get("list_dm_conversations").inputSchema.properties.page_id, undefined, "ChatGPT: no page_id on list_dm_conversations");
-  const r = await s.call("send_dm", { user: "brand", platform: "facebook", recipient_id: "123", message: "hi", confirmed: true });
-  assert.ok(r.isError, "ChatGPT cannot send a Messenger DM");
-  assert.equal(s.calls.length, 0);
+  assert.deepEqual(send.inputSchema.properties.platform.enum, ["instagram", "bluesky", "telegram", "whatsapp", "facebook"]);
+  for (const field of FB_FIELDS) assert.ok(send.inputSchema.properties[field], `ChatGPT: send_dm accepts ${field}`);
+  assert.match(send.description, /messenger/i, "ChatGPT's send_dm mentions Messenger");
+  assert.ok(s.tools.get("list_dm_conversations").inputSchema.properties.page_id, "ChatGPT: page_id on list_dm_conversations");
+  const r = await s.call("send_dm", { user: "brand", platform: "facebook", recipient_id: "123", message: "hi" });
+  assert.ok(!r.isError, `ChatGPT sends a Messenger DM: ${JSON.stringify(r.content)}`);
+  assert.equal(s.calls.length, 1);
   await s.close();
 }
 

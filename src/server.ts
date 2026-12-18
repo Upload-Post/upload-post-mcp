@@ -127,7 +127,7 @@ function templateKeyFor(profile: ClientProfile | undefined, allowLocalFiles: boo
   const surface = !profile
     ? "uninitialized"
     : profile.kind === "chatgpt"
-      ? "chatgpt"
+      ? `chatgpt:${profile.mcpApps ? 1 : 0}`
       : `other:${profile.mcpApps ? 1 : 0}:${/claude/i.test(profile.name) ? 1 : 0}`;
   return `${surface}|local=${allowLocalFiles ? 1 : 0}|${envFingerprint()}`;
 }
@@ -197,63 +197,36 @@ function buildTemplate(profile: ClientProfile | undefined, allowLocalFiles: bool
   const whatsappTools = registerWhatsappTools(server, proxyClient);
   const networkExtraTools = registerNetworkExtraTools(server, proxyClient);
   const phoneNumberTools = registerPhoneNumberTools(server, proxyClient);
-  // Added after the ChatGPT app review: they join ChatGPT's surface with the
-  // next submission (chatgpt-app-submission.json), not before.
-  const notYetReviewedForChatGpt = [
-    ...webhookTools,
-    ...dmTools.autodmRuleTools,
-    pagesTools.resolveLinkedinOrganization,
-    ...postActionTools,
-    ...telegramTools,
-    ...blueskyTools,
-    ...googleBusinessTools,
-    ...youtubeTools,
-    networksView.tool,
-    networksView.linkTool,
-    composerView.tool,
-    composerView.sessionTool,
-    ...adsTools,
-    ...tiktokAdsTools,
-    ...pinterestAdsTools,
-    ...webhookSubscriptionTools,
-    ...approvalTools,
-    ...accountExtraTools,
-    ...whatsappTools,
-    ...networkExtraTools,
-    ...phoneNumberTools,
-  ];
   const studio = registerUploadStudio(server, proxyClient);
 
   if (profile) {
     templateCtx.profile = profile;
-    if (isChatGpt(templateCtx)) {
-      commentTools.commentAction.disable();
-      dmTools.manageAutodms.disable();
-      feedbackTool.disable();
-      for (const tool of notYetReviewedForChatGpt) tool.disable();
-      networksView.resource.disable();
-      composerView.resource.disable();
-    } else {
-      const views = [
-        networksView.tool,
-        networksView.linkTool,
-        networksView.resource,
-        composerView.tool,
-        composerView.sessionTool,
-        composerView.resource,
-      ];
-      for (const handle of views) {
-        if (showsMcpAppsViews(templateCtx)) handle.enable();
-        else handle.disable();
-      }
+    // Every client gets the same tools, parameters and help. OpenAI scans the
+    // server daily and reviews each tool on its own: one it holds keeps its
+    // previous definition in ChatGPT, so nothing is held back here.
+    // ChatGPT-only differences are technical: its Studio widget handles chat
+    // attachments (and is its composer), and ChatGPT confirms every write
+    // itself, so it gets no confirmation gates.
+    const chatgpt = isChatGpt(templateCtx);
+    const networkViews = [networksView.tool, networksView.linkTool, networksView.resource];
+    const composerViews = [composerView.tool, composerView.sessionTool, composerView.resource];
+    for (const handle of networkViews) {
+      if (templateCtx.profile?.mcpApps === true) handle.enable();
+      else handle.disable();
+    }
+    for (const handle of composerViews) {
+      if (!chatgpt && showsMcpAppsViews(templateCtx)) handle.enable();
+      else handle.disable();
+    }
+    if (!chatgpt) {
       studio.tool.disable();
       studio.resource.disable();
-      uploadTools.applyClientProfile(templateCtx);
-      statusTools.applyClientProfile(templateCtx);
-      mediaTools.applyClientProfile(templateCtx);
-      applySecondWaveParameters(server);
-      applyConfirmationGates(server);
     }
+    uploadTools.applyClientProfile(templateCtx);
+    statusTools.applyClientProfile(templateCtx);
+    mediaTools.applyClientProfile(templateCtx);
+    applySecondWaveParameters(server);
+    if (!chatgpt) applyConfirmationGates(server);
   }
 
   const internals = server as unknown as {

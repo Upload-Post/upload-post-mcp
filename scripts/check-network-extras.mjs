@@ -6,7 +6,7 @@
  * them on 2026-12-17, Threads post and reply deletes), X mentions, reads,
  * lists and actions, WhatsApp extras, TikTok image comments and trending
  * searches.
- *   - ChatGPT sees none of it (its surface is the reviewed one);
+ *   - ChatGPT sees all of it, like every other client;
  *   - each tool hits the documented route with the API's field names;
  *   - what is still off in production is not offered: Pinterest catalogs,
  *     beta, search and terms; X reposts_of_me and X DMs; LinkedIn reactions;
@@ -61,17 +61,17 @@ const last = (s) => s.calls[s.calls.length - 1];
 const isPreview = (r) => r.structuredContent?.result?.status === "confirmation_required";
 const props = (s, tool) => s.tools.get(tool).inputSchema.properties;
 
-// --- ChatGPT keeps its reviewed surface ----------------------------------------
+// --- ChatGPT sees the same tools -----------------------------------------------
 {
   const s = await connect("openai-mcp");
-  for (const name of NEW_TOOLS) assert.ok(!s.tools.has(name), `ChatGPT must not see ${name} yet`);
+  for (const name of NEW_TOOLS) assert.ok(s.tools.has(name), `ChatGPT sees ${name}`);
   assert.ok(s.tools.has("threads_read"), "ChatGPT sees threads_read (in chatgpt-app-submission.json)");
   assert.equal(s.tools.get("threads_read").annotations.readOnlyHint, true);
-  assert.ok(!("imageUrl" in props(s, "create_comment")), "ChatGPT's create_comment is unchanged");
-  assert.deepEqual(props(s, "get_suggestions").type.enum, ["hashtags", "keywords"], "ChatGPT's get_suggestions is unchanged");
-  assert.ok(!("flow" in props(s, "send_dm")), "ChatGPT's send_dm is unchanged");
-  assert.ok(!props(s, "unpublish_post").platform.enum.includes("threads"), "ChatGPT's unpublish_post is unchanged");
-  assert.ok(!props(s, "delete_comment").platform.enum.includes("threads"), "ChatGPT's delete_comment is unchanged");
+  assert.ok("imageUrl" in props(s, "create_comment"), "ChatGPT's create_comment takes imageUrl");
+  assert.ok(props(s, "get_suggestions").type.enum.length > 2, "ChatGPT's get_suggestions has the new types");
+  assert.ok("flow" in props(s, "send_dm"), "ChatGPT's send_dm takes flow");
+  assert.ok(props(s, "unpublish_post").platform.enum.includes("threads"), "ChatGPT's unpublish_post takes Threads");
+  assert.ok(props(s, "delete_comment").platform.enum.includes("threads"), "ChatGPT's delete_comment takes Threads");
   await s.close();
 }
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Regression check for the Upload-Post phone number tools:
- *   - ChatGPT sees none of them (its surface is the reviewed one);
+ *   - ChatGPT sees them, like every other client;
  *   - each tool hits the documented route with the API's field names;
  *   - buying, sending an SMS and releasing wait for the confirmation step, and
  *     the release still carries the API's own confirm=true;
@@ -64,11 +64,10 @@ const last = (s) => s.calls[s.calls.length - 1];
 const isPreview = (r) => r.structuredContent?.result?.status === "confirmation_required";
 const result = (r) => r.structuredContent?.result;
 
-// --- ChatGPT keeps its reviewed surface ----------------------------------------
+// --- ChatGPT sees the same tools -----------------------------------------------
 {
   const s = await connect("openai-mcp");
-  for (const name of TOOLS) assert.ok(!s.tools.has(name), `ChatGPT must not see ${name}`);
-  assert.doesNotMatch(JSON.stringify([...s.tools.values()]), /phone_number|sms_received|phone_kyc|kyc_review|kyc_links/, "nothing about phone numbers reaches ChatGPT");
+  for (const name of TOOLS) assert.ok(s.tools.has(name), `ChatGPT sees ${name}`);
   await s.close();
 }
 
@@ -488,4 +487,4 @@ for (const [status, re] of [
   await t.close();
 }
 
-console.log(`check-phone-numbers: ok (${TOOLS.length} tools, none in ChatGPT)`);
+console.log(`check-phone-numbers: ok (${TOOLS.length} tools, ChatGPT included)`);

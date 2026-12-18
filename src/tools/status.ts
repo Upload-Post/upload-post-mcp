@@ -13,8 +13,7 @@ export function historyPageSize(limit: number): number {
   return HISTORY_PAGE_SIZES.find((size) => size >= limit) ?? 100;
 }
 
-// The statuses GET /uploadposts/status answers with. The reviewed ChatGPT
-// surface keeps its original description until the next app submission.
+// The statuses GET /uploadposts/status answers with.
 const GET_STATUS_DESCRIPTION =
   "Check the status of an async upload by `request_id`. While it runs, `status` is `pending`, `queued`, `processing` or `in_progress`. " +
   "It ends as `completed` (every platform finished; check each entry of `results`, one of them can still have failed), `failed`, or `retryable` (retry_post resends only the platforms that failed). " +
@@ -144,7 +143,6 @@ export function registerStatusTools(
 
   return {
     applyClientProfile(ctx) {
-      if (isChatGpt(ctx)) return;
       getStatusTool.update({ description: GET_STATUS_DESCRIPTION });
     },
   };

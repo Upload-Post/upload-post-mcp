@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Regression check for the Pinterest Ads tools (pinterest_ads_read, manage_pinterest_ads):
- *   - ChatGPT does not see them (its surface is the reviewed one);
+ *   - ChatGPT sees them, like every other client;
  *   - each action hits the documented route with the API's field names, and the
  *     ad account choice goes in the X-Ads-Account-Id header, never in the URL;
  *   - the gateway keeps Pinterest's paths (slashes included) and bodies (lists too);
@@ -47,10 +47,10 @@ const last = (s) => s.calls[s.calls.length - 1];
 const isPreview = (r) => r.structuredContent?.result?.status === "confirmation_required";
 const account = (cfg) => cfg.headers?.["X-Ads-Account-Id"];
 
-// --- ChatGPT keeps its reviewed surface -----------------------------------------
+// --- ChatGPT sees the same tools ------------------------------------------------
 {
   const s = await connect("openai-mcp");
-  for (const name of ["pinterest_ads_read", "manage_pinterest_ads"]) assert.ok(!s.tools.has(name), `ChatGPT must not see ${name} yet`);
+  for (const name of ["pinterest_ads_read", "manage_pinterest_ads"]) assert.ok(s.tools.has(name), `ChatGPT sees ${name}`);
   await s.close();
 }
 

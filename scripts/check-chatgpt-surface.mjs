@@ -1,21 +1,19 @@
 #!/usr/bin/env node
 /**
- * ChatGPT's tool surface is the one OpenAI reviewed: same tools, names,
- * descriptions, schemas and annotations. This compares the tools/list ChatGPT
- * gets now with the snapshot in scripts/fixtures/chatgpt-tools.json (taken
- * from 0.23.0). New tools and new parameters for existing tools reach every
- * other client only; they join ChatGPT with the next app submission, and the
- * snapshot is refreshed then (`node scripts/check-chatgpt-surface.mjs --update`).
+ * ChatGPT gets the same tools, parameters and help as every other client:
+ * OpenAI scans the server daily and reviews each tool on its own, so nothing
+ * is held back for it. The only differences are technical:
+ *   - ChatGPT gets the Studio widget (open_upload_studio, delete_media_upload)
+ *     instead of the MCP Apps composer (open_composer, create_composer_session);
+ *   - upload/staging tool texts point ChatGPT at the Studio;
+ *   - ChatGPT gets no confirmation gates (it confirms every write itself).
  * Run after `npm run build`, without UPLOAD_POST_* variables set.
  */
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { buildServer } from "../dist/server.js";
 import { UploadPostMcpClient } from "../dist/client.js";
-
-const FIXTURE = new URL("./fixtures/chatgpt-tools.json", import.meta.url);
 
 // What a host that renders MCP Apps declares in `initialize` (ChatGPT does too).
 const MCP_APPS_CAPS = { extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } } };
@@ -39,38 +37,47 @@ async function toolsFor(name, capabilities) {
   return (await surfaceFor(name, capabilities)).tools;
 }
 
-const now = await toolsFor("openai-mcp");
-if (process.argv.includes("--update")) {
-  writeFileSync(FIXTURE, JSON.stringify(now, null, 1));
-  console.log(`check-chatgpt-surface: snapshot updated (${now.length} tools)`);
-  process.exit(0);
+const STUDIO_ONLY = ["open_upload_studio", "delete_media_upload"];
+const COMPOSER_ONLY = ["open_composer", "create_composer_session"];
+// Texts that point ChatGPT at the Studio, and the confirmation gates ChatGPT does not need.
+const TEXT_MAY_DIFFER = new Set(["upload_video", "upload_photos", "upload_document", "create_media_upload", "complete_media_upload", "get_media_upload"]);
+
+const names = (list) => list.map((t) => t.name).sort();
+const strip = (t) => {
+  const { description, _meta, ...rest } = t;
+  const props = { ...(rest.inputSchema?.properties ?? {}) };
+  delete props.confirmed;
+  delete props.confirm_username;
+  for (const [k, v] of Object.entries(props)) {
+    if (v && typeof v === "object") props[k] = { ...v, description: undefined };
+  }
+  const required = (rest.inputSchema?.required ?? []).filter((k) => k !== "confirmed" && k !== "confirm_username");
+  return JSON.parse(JSON.stringify({ ...rest, inputSchema: { ...rest.inputSchema, properties: props, required } }));
+};
+
+for (const caps of [undefined, MCP_APPS_CAPS]) {
+  const chatgpt = await toolsFor("openai-mcp", caps);
+  const claude = await toolsFor("claude-ai", caps);
+  const label = caps ? "with MCP Apps" : "without MCP Apps";
+  const expected = names(claude).filter((n) => !COMPOSER_ONLY.includes(n)).concat(STUDIO_ONLY).sort();
+  assert.deepEqual(names(chatgpt), [...new Set(expected)].sort(), `ChatGPT has every tool other clients have (${label})`);
+  for (const tool of claude) {
+    if (COMPOSER_ONLY.includes(tool.name)) continue;
+    const mine = chatgpt.find((t) => t.name === tool.name);
+    if (TEXT_MAY_DIFFER.has(tool.name)) {
+      assert.deepEqual(Object.keys(strip(mine).inputSchema.properties ?? {}).sort(), Object.keys(strip(tool).inputSchema.properties ?? {}).sort(), `ChatGPT's ${tool.name} takes the same parameters (${label})`);
+      continue;
+    }
+    assert.deepEqual(strip(mine), strip(tool), `ChatGPT's ${tool.name} has the same schema (${label})`);
+    if (!tool.description?.includes("confirm")) {
+      assert.equal(mine.description, tool.description, `ChatGPT's ${tool.name} has the same description (${label})`);
+    }
+  }
 }
 
-const reviewed = JSON.parse(readFileSync(FIXTURE, "utf8"));
-const names = (list) => list.map((t) => t.name);
-assert.deepEqual(names(now), names(reviewed), "ChatGPT sees exactly the reviewed tools, in the same order");
-for (const tool of reviewed) {
-  assert.deepEqual(now.find((t) => t.name === tool.name), tool, `ChatGPT's ${tool.name} is unchanged`);
-}
-assert.equal(JSON.stringify(now, null, 1), JSON.stringify(reviewed, null, 1), "byte-identical tools/list");
+const send = (await toolsFor("openai-mcp")).find((t) => t.name === "send_dm");
+assert.ok(send.inputSchema.properties.platform.enum.includes("whatsapp"), "ChatGPT can send WhatsApp DMs");
+const apps = await surfaceFor("openai-mcp", MCP_APPS_CAPS);
+assert.ok(apps.resources.includes("ui://upload-post/video-upload-studio.html"), "ChatGPT keeps the Studio resource");
 
-// Declaring MCP Apps support changes nothing for ChatGPT: the open-standard
-// views (social accounts) join its surface only with the next app submission.
-const withApps = await surfaceFor("openai-mcp", MCP_APPS_CAPS);
-assert.equal(
-  JSON.stringify(withApps.tools, null, 1),
-  JSON.stringify(reviewed, null, 1),
-  "byte-identical tools/list when ChatGPT declares MCP Apps"
-);
-assert.deepEqual(
-  withApps.resources,
-  ["ui://upload-post/video-upload-studio.html"],
-  "ChatGPT lists only the reviewed Studio resource"
-);
-assert.deepEqual((await surfaceFor("openai-mcp")).resources, withApps.resources);
-
-// The other clients do get more: the check would pass by accident if nothing were added.
-const other = await toolsFor("claude-ai");
-assert.ok(other.length > now.length, "other clients see the tools ChatGPT does not");
-
-console.log(`check-chatgpt-surface: ok (${now.length} tools, identical to the reviewed surface)`);
+console.log(`check-chatgpt-surface: ok (ChatGPT has the same tools as every other client, ${(await toolsFor("openai-mcp")).length} tools)`);

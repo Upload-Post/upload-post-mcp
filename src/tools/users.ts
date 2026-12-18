@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
-import { showsMcpAppsViews, type SessionContext } from "../client_profile.js";
+import type { SessionContext } from "../client_profile.js";
 import { NETWORKS_TOOL } from "./networks.js";
 import {
   DEFAULT_PROFILE,
@@ -56,7 +56,7 @@ export function registerUserTools(server: McpServer, client: UploadPostMcpClient
     safe(async (args) => {
       const result = await client.sdk.listUsers();
       const guidance = listUsersGuidance(result, (args as { platforms?: string[] }).platforms, {
-        connectView: showsMcpAppsViews(ctx) ? NETWORKS_TOOL : undefined,
+        connectView: ctx.profile?.mcpApps === true ? NETWORKS_TOOL : undefined,
       });
       if (!guidance || !result || typeof result !== "object") return result;
       return { ...(result as Record<string, unknown>), ...guidance };
@@ -151,8 +151,7 @@ export function registerUserTools(server: McpServer, client: UploadPostMcpClient
         connectTitle: z.string().optional(),
         connectDescription: z.string().optional(),
         language: z
-          // The 7 languages of the surface OpenAI reviewed; every other client gets
-          // the 16 the connect page ships (applySecondWaveParameters).
+          // Widened to the 16 the connect page ships in applySecondWaveParameters.
           .enum(["en", "es", "de", "fr", "pt", "pl", "tr"])
           .optional()
           .describe(

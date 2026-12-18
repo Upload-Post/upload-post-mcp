@@ -5,7 +5,7 @@
  * team info, scheduled post detail, profile management, queue slots,
  * publishing limits, Pinterest boards, saving Pins, and the new YouTube,
  * Google Business and Telegram actions):
- *   - ChatGPT sees none of them (its surface is the reviewed one);
+ *   - ChatGPT sees them all, like every other client;
  *   - each tool hits the documented route with the API's field names;
  *   - what spends money, reaches other people or cannot be undone is behind the
  *     confirmation step, and the rest runs straight away;
@@ -75,11 +75,18 @@ async function connect(name, { respond, sdk } = {}) {
 const last = (s) => s.calls[s.calls.length - 1];
 const isPreview = (r) => r.structuredContent?.result?.status === "confirmation_required";
 
-// --- ChatGPT keeps its reviewed surface ----------------------------------------
+// --- ChatGPT sees the same tools -----------------------------------------------
 {
   const s = await connect("openai-mcp");
-  for (const name of NEW_TOOLS) assert.ok(!s.tools.has(name), `ChatGPT must not see ${name} yet`);
-  assert.equal(s.tools.size, 73, "ChatGPT sees exactly the 72 reviewed tools plus threads_read");
+  for (const name of NEW_TOOLS) assert.ok(s.tools.has(name), `ChatGPT sees ${name}`);
+  const other = await connect("claude-ai");
+  const studio = ["open_upload_studio", "delete_media_upload"];
+  assert.deepEqual(
+    [...s.tools.keys()].filter((n) => !studio.includes(n)).sort(),
+    [...other.tools.keys()].sort(),
+    "ChatGPT sees every tool claude-ai sees, plus only the Studio"
+  );
+  await other.close();
   await s.close();
 }
 

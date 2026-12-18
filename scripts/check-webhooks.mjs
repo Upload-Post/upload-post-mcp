@@ -7,7 +7,7 @@
  *     the id URL-encoded;
  *   - redeliver_webhook needs `confirmed: true` (it re-sends an event to the
  *     user's server); the reads run straight away;
- *   - ChatGPT does not see these tools yet (not in its reviewed surface).
+ *   - ChatGPT sees these tools too, like every other client.
  * The HTTP layer is replaced by an in-memory fake. Run after `npm run build`.
  */
 import assert from "node:assert/strict";
@@ -42,10 +42,10 @@ async function connect(name) {
   };
 }
 
-// --- ChatGPT keeps its reviewed surface ----------------------------------------
+// --- ChatGPT sees the same tools -----------------------------------------------
 {
   const s = await connect("openai-mcp");
-  for (const name of TOOLS) assert.ok(!s.tools.has(name), `ChatGPT must not see ${name} yet`);
+  for (const name of TOOLS) assert.ok(s.tools.has(name), `ChatGPT sees ${name}`);
   await s.close();
 }
 

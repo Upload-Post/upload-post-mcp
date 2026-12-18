@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Regression check for the TikTok Ads tools (tiktok_ads_read, manage_tiktok_ads):
- *   - ChatGPT does not see them (its surface is the reviewed one);
+ *   - ChatGPT sees them, like every other client;
  *   - each action hits the documented route with the API's field names, and the
  *     ad account choice goes in the query string;
  *   - everything is created paused unless the user asks for active, and a boost
@@ -53,10 +53,10 @@ async function connect(name) {
 const last = (s) => s.calls[s.calls.length - 1];
 const isPreview = (r) => r.structuredContent?.result?.status === "confirmation_required";
 
-// --- ChatGPT keeps its reviewed surface -----------------------------------------
+// --- ChatGPT sees the same tools ------------------------------------------------
 {
   const s = await connect("openai-mcp");
-  for (const name of ["tiktok_ads_read", "manage_tiktok_ads"]) assert.ok(!s.tools.has(name), `ChatGPT must not see ${name} yet`);
+  for (const name of ["tiktok_ads_read", "manage_tiktok_ads"]) assert.ok(s.tools.has(name), `ChatGPT sees ${name}`);
   await s.close();
 }
 

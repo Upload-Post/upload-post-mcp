@@ -13,8 +13,7 @@ import { apiConfirmField, callRoute, mergeArgs, paramsField, type Route } from "
  * Pinterest API v5 gateway; Instagram stories and tagged posts; Threads reads
  * (ghost posts; mentions, keyword search, profile discovery, locations,
  * geo-gating and pending replies since Meta approved them on 2026-12-17); X
- * mentions, reads and lists. Not in ChatGPT's reviewed surface
- * (server.ts lists them in notYetReviewedForChatGpt), except threads_read.
+ * mentions, reads and lists.
  */
 
 const actionEnum = (routes: Record<string, Route>) => z.enum(Object.keys(routes) as [string, ...string[]]);
@@ -285,8 +284,6 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
     })
   );
 
-  // Offered to ChatGPT as well (chatgpt-app-submission.json): not returned in the
-  // list server.ts hides from ChatGPT.
   server.registerTool(
     "threads_read",
     {

@@ -3,8 +3,8 @@
  * Regression check for what the server tells the model about polling an async
  * upload: the statuses named are the ones GET /api/uploadposts/status returns
  * (there is no `success` status), with an interval and a limit, both in the
- * server instructions and in get_status (outside the reviewed ChatGPT surface,
- * which keeps its snapshot). Run after `npm run build`.
+ * server instructions and in get_status, for every client, ChatGPT included.
+ * Run after `npm run build`.
  */
 import assert from "node:assert/strict";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -33,6 +33,17 @@ for (const status of [...terminal, "in_progress", "pending_approval", "not_found
 }
 assert.match(description, /\d+\s*(s|seconds)\b/, "get_status gives a polling interval");
 assert.match(description, /\d+\s*min/, "get_status gives a polling limit");
+
+// ChatGPT gets the same get_status help.
+{
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  const chatgptServer = buildServer(upClient);
+  await chatgptServer.connect(st);
+  const chatgpt = new Client({ name: "openai-mcp", version: "0.0.0-test" });
+  await chatgpt.connect(ct);
+  const chatgptStatus = (await chatgpt.listTools()).tools.find((t) => t.name === "get_status").description;
+  assert.equal(chatgptStatus, description, "ChatGPT's get_status says the same");
+}
 
 console.log("check-status-guidance: ok");
 process.exit(0);

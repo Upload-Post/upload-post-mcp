@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
  * Regression check for WhatsApp DMs (the profile's own WhatsApp Business number):
- *   - ChatGPT keeps send_dm with Instagram and Bluesky only and gets no
- *     WhatsApp tools (its reviewed surface); every other client gets platform
- *     'whatsapp', its fields, and the template / business tools;
+ *   - every client, ChatGPT included, gets platform 'whatsapp', its fields,
+ *     and the template / business tools; ChatGPT sends on the first call (no
+ *     confirmation step);
  *   - descriptions say WhatsApp is available to every account (no rollout or
  *     allowlist wording); Messenger has its own check (check-messenger-dms.mjs);
  *   - every WhatsApp field reaches POST /uploadposts/dms/send under the API's
@@ -52,12 +52,12 @@ const WA_TOOLS = ["manage_whatsapp_templates", "manage_whatsapp_business"];
 {
   const s = await connect("openai-mcp");
   const send = s.tools.get("send_dm");
-  assert.deepEqual(send.inputSchema.properties.platform.enum, ["instagram", "bluesky"]);
-  for (const field of WA_FIELDS) assert.equal(send.inputSchema.properties[field], undefined, `ChatGPT: no ${field}`);
-  for (const tool of WA_TOOLS) assert.ok(!s.tools.has(tool), `ChatGPT: no ${tool} before review`);
+  assert.deepEqual(send.inputSchema.properties.platform.enum, ["instagram", "bluesky", "telegram", "whatsapp", "facebook"]);
+  for (const field of WA_FIELDS) assert.ok(send.inputSchema.properties[field], `ChatGPT: send_dm accepts ${field}`);
+  for (const tool of WA_TOOLS) assert.ok(s.tools.has(tool), `ChatGPT sees ${tool}`);
   const r = await s.call("send_dm", { user: "brand", platform: "whatsapp", recipient_id: "+34600111222", message: "hi" });
-  assert.ok(r.isError, "ChatGPT cannot send a WhatsApp DM");
-  assert.equal(s.calls.length, 0);
+  assert.ok(!r.isError, `ChatGPT sends a WhatsApp DM: ${JSON.stringify(r.content)}`);
+  assert.equal(s.calls.length, 1);
   await s.close();
 }
 

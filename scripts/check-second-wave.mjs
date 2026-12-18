@@ -2,7 +2,7 @@
 /**
  * Regression check for the Telegram / Bluesky / Google Business / best-times
  * tools and the parameters added to existing tools (0.24.0):
- *   - ChatGPT does not see the new tools nor the new parameters;
+ *   - ChatGPT sees the new tools and the new parameters, like every client;
  *   - each action reaches the right route with the API's field names, GET as
  *     query (lists comma-separated) and writes as JSON body, keeping `null`;
  *   - edit_post / repost_post / post_action preview first (confirmed), and the
@@ -77,18 +77,18 @@ async function connect(name) {
   };
 }
 
-// --- ChatGPT keeps its reviewed surface ------------------------------------------
+// --- ChatGPT sees the same tools -------------------------------------------------
 {
   const s = await connect("openai-mcp");
-  for (const name of NEW_TOOLS) assert.ok(!s.tools.has(name), `ChatGPT must not see ${name} yet`);
-  assert.equal(s.tools.get("unpublish_post").inputSchema.properties.delete_all_messages, undefined);
-  assert.ok(!s.tools.get("unpublish_post").inputSchema.properties.platform.enum.includes("telegram"));
-  assert.equal(s.tools.get("upload_text").inputSchema.properties.platformOptions.properties.telegramPoll, undefined);
-  assert.equal(s.tools.get("list_dm_conversations").inputSchema.properties.view, undefined);
-  assert.deepEqual(s.tools.get("like_comment").inputSchema.properties.platform.enum, ["tiktok", "facebook"]);
-  // A new key sent anyway is stripped by ChatGPT's schema: never reaches the API.
-  await s.call("unpublish_post", { user: "demo", platform: "x", postId: "1", delete_all_messages: true });
-  assert.equal(s.calls.at(-1).data.delete_all_messages, undefined);
+  for (const name of NEW_TOOLS) assert.ok(s.tools.has(name), `ChatGPT sees ${name}`);
+  assert.ok(s.tools.get("unpublish_post").inputSchema.properties.delete_all_messages, "ChatGPT sees delete_all_messages");
+  assert.ok(s.tools.get("unpublish_post").inputSchema.properties.platform.enum.includes("telegram"));
+  assert.ok(s.tools.get("upload_text").inputSchema.properties.platformOptions.properties.telegramPoll, "ChatGPT sees telegramPoll");
+  assert.ok(s.tools.get("list_dm_conversations").inputSchema.properties.view, "ChatGPT sees view");
+  assert.deepEqual(s.tools.get("like_comment").inputSchema.properties.platform.enum, ["tiktok", "facebook", "x", "bluesky"]);
+  // ChatGPT has no confirmation step: the new key reaches the API on the first call.
+  await s.call("unpublish_post", { user: "demo", platform: "telegram", postId: "1", delete_all_messages: true });
+  assert.equal(s.calls.at(-1).data.delete_all_messages, true);
   await s.close();
 }
 

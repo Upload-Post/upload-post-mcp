@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Regression check for Telegram DMs (the profile's own bot, private chats):
- *   - ChatGPT keeps send_dm with Instagram and Bluesky only (its reviewed
- *     surface); every other client gets platform 'telegram' and its fields;
+ *   - every client, ChatGPT included, gets platform 'telegram' and its fields;
+ *     ChatGPT sends on the first call (no confirmation step);
  *   - send_dm and list_dm_conversations reach /uploadposts/dms/* under the
  *     API's names; a Telegram DM without recipient_id never reaches the API,
  *     and Telegram-only fields are refused on the other networks;
@@ -45,12 +45,12 @@ const TELEGRAM_FIELDS = ["business_connection_id", "parse_mode", "location", "co
 {
   const s = await connect("openai-mcp");
   const send = s.tools.get("send_dm");
-  assert.deepEqual(send.inputSchema.properties.platform.enum, ["instagram", "bluesky"]);
-  for (const field of TELEGRAM_FIELDS) assert.equal(send.inputSchema.properties[field], undefined, `ChatGPT: no ${field}`);
-  assert.doesNotMatch(send.description, /Telegram/);
+  assert.deepEqual(send.inputSchema.properties.platform.enum, ["instagram", "bluesky", "telegram", "whatsapp", "facebook"]);
+  for (const field of TELEGRAM_FIELDS) assert.ok(send.inputSchema.properties[field], `ChatGPT: send_dm accepts ${field}`);
+  assert.match(send.description, /Telegram/);
   const r = await s.call("send_dm", { user: "brand", platform: "telegram", recipient_id: "42", message: "hi" });
-  assert.ok(r.isError, "ChatGPT cannot send a Telegram DM");
-  assert.equal(s.calls.length, 0);
+  assert.ok(!r.isError, `ChatGPT sends a Telegram DM: ${JSON.stringify(r.content)}`);
+  assert.equal(s.calls.length, 1);
   await s.close();
 }
 

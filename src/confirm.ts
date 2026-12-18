@@ -16,8 +16,7 @@ import { needsImmediateStartConsent } from "./tools/phone_numbers.js";
  * check lives in the server, so it holds even if a model skips the description.
  *
  * Requested by Anthropic's directory review (2026-10-27). ChatGPT does not get
- * the gates: its tool surface is the one OpenAI reviewed, and ChatGPT already
- * asks the user before every write tool.
+ * the gates: ChatGPT already asks the user before every write tool.
  *
  * Uploads with a `scheduledDate` or `addToQueue` are not gated: the review's
  * concern was a post going out immediately, and a scheduled or queued post can
