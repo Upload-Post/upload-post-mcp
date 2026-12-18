@@ -1,0 +1,310 @@
+import { chmodSync, mkdtempSync, statSync } from "node:fs";
+import dns from "node:dns";
+import http from "node:http";
+import https from "node:https";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import axios from "axios";
+
+/**
+ * Guards for the hosted (multi-tenant) server, where the disk and the network
+ * the process sees are the server's, never the caller's.
+ *
+ * 1. `guardSdk`: the `upload-post` SDK opens as a local file any value of a
+ *    "file" field that is not an http(s) URL, and which fields those are grows
+ *    with every SDK release (`thumbnail`, `telegramCover`, DM files, …). Listing
+ *    them tool by tool missed some, and a caller could have the server publish
+ *    one of its own files. Every call into the SDK now goes through a proxy that
+ *    refuses any argument naming something that exists on this machine.
+ *    So that plain text is never taken for one ("README.md" as a title, when
+ *    the process runs next to its own README.md), the hosted server works
+ *    from an empty directory (`enterEmptyWorkDir`): no relative name exists
+ *    there, for the guard or for the SDK.
+ * 2. `downloadPublicUrl`: the SDK downloads `firstCommentMedia` URLs from the
+ *    process that runs it. Here that would be a request from inside our network
+ *    to whatever host the caller names, so the hosted server downloads those
+ *    itself, refusing private, loopback, link-local and other reserved
+ *    addresses at connect time (redirects included).
+ */
+
+/** Paths this process wrote itself (inline uploads) and may hand to the SDK. */
+const ownFiles = new Set<string>();
+
+export function registerOwnFile(path: string): void {
+  ownFiles.add(path);
+}
+
+export function releaseOwnFile(path: string): void {
+  ownFiles.delete(path);
+}
+
+const MAX_PATH_CHARS = 4096;
+const MAX_DEPTH = 8;
+// Every text value of a call costs one stat (about 2 µs). A request body may
+// hold millions, and the stats run on the event loop every tenant shares.
+export const MAX_TEXT_VALUES = 50_000;
+
+/**
+ * Hosted server only, once at start: work from a new, empty, read-only
+ * directory, so that no relative name ("LICENSE", "package.json", "dist/x.js")
+ * names a file. The server reads its own files by module path, never by a path
+ * relative to the working directory. Returns the directory, or undefined when
+ * it could not be set up (the guard then works as before: safe, but a text
+ * equal to a file name of the old working directory is refused).
+ */
+export function enterEmptyWorkDir(): string | undefined {
+  try {
+    const dir = mkdtempSync(join(tmpdir(), "uppost-cwd-"));
+    chmodSync(dir, 0o500);
+    process.chdir(dir);
+    return dir;
+  } catch (err) {
+    process.stderr.write(
+      `[upload-post-mcp] could not move to an empty working directory: ${(err as Error)?.message ?? err}\n`
+    );
+    return undefined;
+  }
+}
+
+function isHttpUrl(value: string): boolean {
+  return /^https?:\/\//i.test(value);
+}
+
+/** True when `value` names something on this machine that a read would open. */
+export function namesServerFile(value: string): boolean {
+  if (!value || value.length > MAX_PATH_CHARS || value.includes("\n") || value.includes("\0")) return false;
+  if (isHttpUrl(value) || ownFiles.has(value)) return false;
+  try {
+    const stat = statSync(value, { throwIfNoEntry: false });
+    // Directories cannot be read as a file; anything else (regular files,
+    // devices, pipes, /proc entries) can.
+    return Boolean(stat && !stat.isDirectory());
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Where in `value` (arguments of an SDK call) a server file is named, as a
+ * dotted path for the error message; undefined when there is none.
+ */
+export function findServerPath(
+  value: unknown,
+  where = "",
+  depth = 0,
+  budget: { left: number } = { left: MAX_TEXT_VALUES }
+): string | undefined {
+  if (typeof value === "string") {
+    if (budget.left-- <= 0) throw new TooManyValuesError();
+    return namesServerFile(value) ? where || "value" : undefined;
+  }
+  if (!value || typeof value !== "object" || depth > MAX_DEPTH) return undefined;
+  if (Buffer.isBuffer(value) || ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return undefined;
+  if (typeof (value as { pipe?: unknown }).pipe === "function") return undefined;
+  // { buffer, filename }: bytes already in memory (see downloadPublicUrl); the name is only a label.
+  if (Buffer.isBuffer((value as { buffer?: unknown }).buffer)) return undefined;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      const hit = findServerPath(value[i], `${where}[${i}]`, depth + 1, budget);
+      if (hit) return hit;
+    }
+    return undefined;
+  }
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    const hit = findServerPath(item, where ? `${where}.${key}` : key, depth + 1, budget);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
+export const SERVER_PATH_MESSAGE =
+  "This hosted server cannot read file paths: pass a public http(s) URL. To publish a file from the user's device, " +
+  "stage it first (create_media_upload, or open_upload_studio in ChatGPT) and pass the returned media_url.";
+
+/** What a refused call is told: `where` is the argument that holds the path. */
+export function serverPathError(where: string): Error {
+  return new Error(
+    `\`${where}\` is a file path on this server, not a public URL. ${SERVER_PATH_MESSAGE} ` +
+      "If that value is meant as plain text, word it differently."
+  );
+}
+
+export class TooManyValuesError extends Error {
+  constructor() {
+    super(`This call carries more than ${MAX_TEXT_VALUES} text values: send them in several smaller calls.`);
+    this.name = "TooManyValuesError";
+  }
+}
+
+/**
+ * The SDK, with every public method refusing arguments that name a file of
+ * this machine. Private (`_x`) methods are reached through `this` on the real
+ * object and are not wrapped.
+ */
+export function guardSdk<T extends object>(sdk: T): T {
+  return new Proxy(sdk, {
+    get(target, prop) {
+      const member = Reflect.get(target, prop, target);
+      if (typeof member !== "function" || typeof prop !== "string" || prop.startsWith("_") || prop === "constructor") {
+        return member;
+      }
+      return (...args: unknown[]) => {
+        const hit = findServerPath(args.length === 1 ? args[0] : args, "");
+        if (hit) throw serverPathError(hit);
+        return (member as (...a: unknown[]) => unknown).apply(target, args);
+      };
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Downloads on behalf of a caller
+// ---------------------------------------------------------------------------
+
+const blocked = new net.BlockList();
+for (const [prefix, bits] of [
+  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16],
+  ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.0.2.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15],
+  ["198.51.100.0", 24], ["203.0.113.0", 24], ["224.0.0.0", 4], ["240.0.0.0", 4],
+] as Array<[string, number]>) {
+  blocked.addSubnet(prefix, bits, "ipv4");
+}
+for (const [prefix, bits] of [
+  ["::", 127], ["64:ff9b::", 96], ["64:ff9b:1::", 48], ["100::", 64], ["2001:db8::", 32],
+  ["fc00::", 7], ["fe80::", 10], ["ff00::", 8],
+  // Ranges that carry an IPv4 inside (6to4, Teredo, SIIT) or are site-local:
+  // nothing a caller's media lives on, and the IPv4 inside could be private.
+  ["2002::", 16], ["2001::", 32], ["::ffff:0:0:0", 96], ["fec0::", 10],
+] as Array<[string, number]>) {
+  blocked.addSubnet(prefix, bits, "ipv6");
+}
+
+/** True for an address on the public internet (not private, loopback, link-local or reserved). */
+export function isPublicAddress(address: string): boolean {
+  const raw = address.replace(/^\[|\]$/g, "").split("%")[0];
+  const kind = net.isIP(raw);
+  if (kind === 4) return !blocked.check(raw, "ipv4");
+  if (kind !== 6) return false;
+  // IPv4 carried inside IPv6 (::ffff:a.b.c.d, ::a.b.c.d): judge the IPv4.
+  const mapped = /^(?:0*:)*(?:ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(raw);
+  if (mapped) return isPublicAddress(mapped[1]);
+  const hexMapped = /^(?:0*:)*ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(raw);
+  if (hexMapped) {
+    const hi = parseInt(hexMapped[1], 16);
+    const lo = parseInt(hexMapped[2], 16);
+    return isPublicAddress(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+  }
+  return !blocked.check(raw, "ipv6");
+}
+
+class BlockedAddressError extends Error {
+  constructor(host: string) {
+    super(`${host} is not a public address`);
+    this.name = "BlockedAddressError";
+  }
+}
+
+type LookupCallback = (err: NodeJS.ErrnoException | null, address?: unknown, family?: number) => void;
+
+/** `dns.lookup` that only ever hands back public addresses (checked at connect time). */
+export function publicOnlyLookup(hostname: string, options: unknown, callback?: LookupCallback): void {
+  const cb = (typeof options === "function" ? options : callback) as LookupCallback;
+  const opts = typeof options === "object" && options !== null ? (options as dns.LookupOptions) : {};
+  dns.lookup(hostname, { ...opts, all: true }, (err, addresses) => {
+    if (err) return cb(err);
+    const list = addresses as dns.LookupAddress[];
+    if (!list.length || list.some((entry) => !isPublicAddress(entry.address))) {
+      return cb(new BlockedAddressError(hostname));
+    }
+    if (opts.all) return cb(null, list);
+    cb(null, list[0].address, list[0].family);
+  });
+}
+
+function assertPublicTarget(url: URL): void {
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new BlockedAddressError(url.protocol);
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  // An IP literal never goes through the lookup, so it is judged here.
+  if (net.isIP(host) && !isPublicAddress(host)) throw new BlockedAddressError(host);
+  if (host.toLowerCase() === "localhost" || host.toLowerCase().endsWith(".localhost")) {
+    throw new BlockedAddressError(host);
+  }
+}
+
+const httpAgent = new http.Agent({ lookup: publicOnlyLookup as never });
+const httpsAgent = new https.Agent({ lookup: publicOnlyLookup as never });
+
+export interface DownloadedFile {
+  buffer: Buffer;
+  filename: string;
+  contentType?: string;
+}
+
+export const DOWNLOAD_MAX_BYTES = 50 * 1024 * 1024;
+export const FIRST_COMMENT_MEDIA_MAX = 10;
+
+/**
+ * Download `rawUrl` for a caller of the hosted server. Refuses anything that is
+ * not http(s) to a public address, on the first request and on every redirect.
+ * The error never carries the remote answer or the address it resolved to.
+ */
+export async function downloadPublicUrl(rawUrl: string, field: string): Promise<DownloadedFile> {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+    assertPublicTarget(url);
+  } catch {
+    throw new Error(`\`${field}\` must be a public http(s) URL.`);
+  }
+  try {
+    const response = await axios.get<ArrayBuffer>(url.toString(), {
+      responseType: "arraybuffer",
+      timeout: 60_000,
+      maxContentLength: DOWNLOAD_MAX_BYTES,
+      maxBodyLength: 0,
+      maxRedirects: 3,
+      proxy: false,
+      headers: {},
+      httpAgent,
+      httpsAgent,
+      beforeRedirect: (options: Record<string, unknown>) => {
+        const next = new URL(String(options.href ?? `${options.protocol}//${options.hostname}${options.path ?? ""}`));
+        assertPublicTarget(next);
+      },
+      validateStatus: (status) => status >= 200 && status < 300,
+    });
+    const name = decodeURIComponent(url.pathname.split("/").pop() || "") || "image.jpg";
+    const contentType = String(response.headers?.["content-type"] || "").split(";")[0] || undefined;
+    return { buffer: Buffer.from(response.data), filename: name, contentType };
+  } catch {
+    throw new Error(
+      `\`${field}\`: could not download that URL. It must be a public http(s) address that answers 200 ` +
+        `with a file of at most ${DOWNLOAD_MAX_BYTES / (1024 * 1024)} MB.`
+    );
+  }
+}
+
+/**
+ * Hosted server only: replace the URLs of `options.firstCommentMedia` with the
+ * downloaded files, so the SDK has nothing left to fetch from this network.
+ */
+export async function resolveFirstCommentMedia(
+  client: { allowLocalFiles: boolean },
+  options: Record<string, unknown>
+): Promise<void> {
+  if (client.allowLocalFiles) return;
+  const value = options.firstCommentMedia;
+  if (value === undefined || value === null || value === "") return;
+  const items = Array.isArray(value) ? value : [value];
+  // Each one is downloaded into memory (up to DOWNLOAD_MAX_BYTES) in the
+  // process every tenant shares.
+  if (items.length > FIRST_COMMENT_MEDIA_MAX) {
+    throw new Error(`\`firstCommentMedia\` takes at most ${FIRST_COMMENT_MEDIA_MAX} files.`);
+  }
+  const resolved: unknown[] = [];
+  for (const item of items) {
+    resolved.push(typeof item === "string" && isHttpUrl(item) ? await downloadPublicUrl(item, "firstCommentMedia") : item);
+  }
+  options.firstCommentMedia = resolved;
+}

@@ -3,6 +3,7 @@ import UploadPost from "upload-post";
 
 import { createHash } from "node:crypto";
 import { createRequire } from "module";
+import { guardSdk } from "./hosted_guard.js";
 
 // Read from package.json so the version reported to the MCP host and sent in
 // X-Upload-Post-Source cannot drift from what was actually published.
@@ -100,7 +101,11 @@ export class UploadPostMcpClient {
     this.keyId = createHash("sha256").update(opts.apiKey).digest("hex").slice(0, 16);
     this.allowLocalFiles = opts.allowLocalFiles ?? true;
     const actAsUser = opts.actAsUser?.trim() || undefined;
-    this.sdk = new UploadPost(opts.apiKey, actAsUser ? { actAsUser } : {});
+    const sdk = new UploadPost(opts.apiKey, actAsUser ? { actAsUser } : {});
+    // Hosted server: the SDK opens as a local file any "file" argument that is
+    // not a URL, and that file would be the server's. guardSdk refuses those
+    // before the SDK sees them, whatever the field is called.
+    this.sdk = this.allowLocalFiles ? sdk : guardSdk(sdk);
     // The SDK defaults to the public API; without this, a custom baseUrl
     // applied only to the raw-HTTP endpoints and silently not to uploads.
     // `baseUrl` exists at runtime but upload-post does not declare it.

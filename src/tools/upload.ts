@@ -9,6 +9,7 @@ import { isChatGpt, localFileGuidance, showsMcpAppsViews, type SessionContext } 
 import type { UploadPostMcpClient } from "../client.js";
 import { safeUpload } from "../connect.js";
 import { normalizeTargetingOptions } from "../targeting.js";
+import { registerOwnFile, releaseOwnFile, resolveFirstCommentMedia } from "../hosted_guard.js";
 import {
   PhotoPlatform,
   REDDIT_UNAVAILABLE,
@@ -533,7 +534,11 @@ function isHttpUrl(value: string): boolean {
  * The SDK reads any media reference that is not an http(s) URL from the local
  * filesystem. On the hosted (multi-tenant) server that disk is the server's,
  * so such references are refused there before the SDK can open them. Covers
- * the main media argument and the option fields the SDK also reads from disk.
+ * the main media argument and the option fields known to be files, with a
+ * message that says what to do instead. It is not the only line of defence:
+ * every SDK call of the hosted server also goes through `guardSdk`
+ * (hosted_guard.ts), which refuses any argument naming a file of this machine,
+ * whatever the field is called.
  */
 export function assertNoServerPaths(
   client: Pick<UploadPostMcpClient, "allowLocalFiles">,
@@ -594,6 +599,8 @@ async function writeInlineVideo(
   const ext = filename?.match(/\.[a-z0-9]+$/i)?.[0] ?? ".mp4";
   const tmpPath = join(tmpdir(), `uppost-${randomUUID()}${ext}`);
   await writeFile(tmpPath, buf);
+  // The one local file the hosted server may hand to the SDK: it wrote it itself.
+  registerOwnFile(tmpPath);
   return tmpPath;
 }
 
@@ -802,12 +809,14 @@ export function registerUploadTools(
         videoPathOrUrl ? { videoPathOrUrl } : {},
         options as unknown as Record<string, unknown>
       );
+      await resolveFirstCommentMedia(client, options as unknown as Record<string, unknown>);
 
       if (videoBase64) {
         const tmpPath = await writeInlineVideo(videoBase64, videoFilename);
         try {
           return withIgnoredOptionsWarning(await client.sdk.upload(tmpPath, options), ignored);
         } finally {
+          releaseOwnFile(tmpPath);
           await unlink(tmpPath).catch(() => {});
         }
       }
@@ -889,6 +898,7 @@ export function registerUploadTools(
         idempotencyKey: uploadIdempotencyKey("upload_photos", args),
       } as never;
       assertNoServerPaths(client, { photosPathsOrUrls }, options as unknown as Record<string, unknown>);
+      await resolveFirstCommentMedia(client, options as unknown as Record<string, unknown>);
       const ignored = ignoredPlatformOptions(platformOptions);
       return withIgnoredOptionsWarning(await client.sdk.uploadPhotos(photosPathsOrUrls, options), ignored);
     })
@@ -936,6 +946,7 @@ export function registerUploadTools(
       } as never;
       // Text posts take files too (firstCommentMedia): same hosted-path guard.
       assertNoServerPaths(client, {}, options as unknown as Record<string, unknown>);
+      await resolveFirstCommentMedia(client, options as unknown as Record<string, unknown>);
       const ignored = ignoredPlatformOptions(platformOptions);
       return withIgnoredOptionsWarning(await client.sdk.uploadText(options), ignored);
     })
@@ -991,6 +1002,7 @@ export function registerUploadTools(
         );
       }
       assertNoServerPaths(client, { documentPathOrUrl }, rest);
+      await resolveFirstCommentMedia(client, rest as Record<string, unknown>);
       return client.sdk.uploadDocument(documentPathOrUrl, {
         ...rest,
         asyncUpload: asyncUploadDefault(rest.asyncUpload),
