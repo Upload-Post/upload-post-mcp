@@ -77,7 +77,7 @@ for (const caps of [undefined, MCP_APPS_CAPS]) {
 
 const send = (await toolsFor("openai-mcp")).find((t) => t.name === "send_dm");
 assert.ok(send.inputSchema.properties.platform.enum.includes("whatsapp"), "ChatGPT can send WhatsApp DMs");
-// Server instructions: same text, but ChatGPT's has no pricing URL (its scanner held that version).
+// Server instructions: ChatGPT keeps the version OpenAI approved.
 async function instructionsFor(name) {
   const upClient = new UploadPostMcpClient({ apiKey: "test", baseUrl: "https://example.invalid/api" });
   const server = buildServer(upClient, { name, version: "1.0.0" });
@@ -94,8 +94,12 @@ const chatgptInstructions = await instructionsFor("openai-mcp");
 const otherInstructions = await instructionsFor("claude-ai");
 assert.ok(otherInstructions.includes("app.upload-post.com/pricing"), "other clients get the upgrade link");
 assert.ok(!chatgptInstructions.includes("app.upload-post.com/pricing"), "ChatGPT's instructions carry no pricing URL");
-assert.ok(chatgptInstructions.includes("relay `next_step` and the link"), "ChatGPT still relays upgrade_url from tool answers");
-assert.equal(otherInstructions.replace(/, and give them the upgrade link \S+?(?=\. When)/, ""), chatgptInstructions, "otherwise the same text");
+// The text OpenAI approved, byte for byte (newer versions are held by its scanner).
+assert.equal(
+  chatgptInstructions,
+  "Tools for publishing, scheduling, analyzing and managing social media posts via Upload-Post (TikTok, Instagram, YouTube, LinkedIn, Facebook, Pinterest, Threads, Reddit, Bluesky, X, Google Business, Discord, Telegram). Async uploads return a request_id — poll get_status until success. Before publishing, call list_users to get the exact profile name (`user`) and see which platforms are connected; never invent a profile name. New accounts start with no profile and no connected social account. If list_users returns no profiles, or the platform the user wants is not connected or needs reconnecting, do not guess and do not try to publish: call get_connect_link (or use the `connect_url` in the response), give the user the link, ask them to tell you when they have connected their accounts, and wait. Then call list_users again and publish.",
+  "ChatGPT gets the approved server instructions"
+);
 
 const apps = await surfaceFor("openai-mcp", MCP_APPS_CAPS);
 assert.ok(apps.resources.includes("ui://upload-post/video-upload-studio.html"), "ChatGPT keeps the Studio resource");
