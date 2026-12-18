@@ -58,7 +58,8 @@ const isPreview = (r) => r.structuredContent?.result?.status === "confirmation_r
   const s = await connect("openai-mcp");
   for (const name of ["tiktok_ads_read", "manage_tiktok_ads"]) assert.ok(s.tools.has(name), `ChatGPT sees ${name}`);
   // OpenAI's scanner refuses operations that are not exposed one by one: ChatGPT
-  // gets every named action (area actions included), without the gateway.
+  // gets only the hand-written actions, each documented in the description; no
+  // gateway, no generated area actions, no describe_actions.
   const read = s.tools.get("tiktok_ads_read");
   const manage = s.tools.get("manage_tiktok_ads");
   const readActions = read.inputSchema.properties.action.enum;
@@ -68,11 +69,14 @@ const isPreview = (r) => r.structuredContent?.result?.status === "confirmation_r
   for (const p of ["endpoint", "method"]) {
     assert.ok(!(p in read.inputSchema.properties) && !(p in manage.inputSchema.properties), `ChatGPT's TikTok Ads tools take no ${p}`);
   }
-  for (const a of ["accounts", "insights", "capabilities", "describe_actions"]) assert.ok(readActions.includes(a), `ChatGPT keeps ${a}`);
-  for (const a of ["boost", "create_campaign", "delete_ad", "create_pixel"]) assert.ok(manageActions.includes(a), `ChatGPT keeps ${a}`);
-  assert.ok(readActions.some((a) => a.startsWith("reporting_")) && manageActions.some((a) => a.startsWith("smart_plus_")), "ChatGPT keeps the area actions");
+  assert.deepEqual(readActions, ["accounts", "account", "identities", "spark_posts", "campaigns", "adgroups", "ads", "insights", "campaign_insights", "adgroup_insights", "ad_insights", "locations", "interests", "audiences", "pixels", "capabilities"]);
+  for (const a of ["boost", "create_campaign", "update_adgroup", "resume_ad", "delete_ad", "create_pixel", "connect", "disconnect", "create_lookalike_audience"]) assert.ok(manageActions.includes(a), `ChatGPT keeps ${a}`);
+  assert.equal(manageActions.length, 24, "ChatGPT's manage_tiktok_ads: the 24 hand-written actions");
+  assert.ok(!readActions.includes("describe_actions"), "ChatGPT: no describe_actions");
+  assert.ok(![...readActions, ...manageActions].some((a) => /^(reporting|measurement|smart_plus|ads_extras|audiences|catalogs|commerce|creative|account|business_center|engagement)_/.test(a)), "ChatGPT: no area actions");
   for (const tool of [read, manage]) {
-    assert.doesNotMatch(tool.description, /api_operations|api_get|api_call|any GET|any other|own paths|endpoint/, `ChatGPT's ${tool.name}: no gateway in the description`);
+    assert.doesNotMatch(tool.description, /api_operations|api_get|api_call|any GET|any other|own paths|endpoint|describe_actions|[Aa]rea action|_\*/, `ChatGPT's ${tool.name}: only its own actions in the description`);
+    assert.ok(tool.description.length < 3500, `ChatGPT's ${tool.name}: a short description (${tool.description.length})`);
   }
   assert.equal(read.annotations.readOnlyHint, true);
   assert.equal(manage.annotations.destructiveHint, true);
@@ -82,7 +86,15 @@ const isPreview = (r) => r.structuredContent?.result?.status === "confirmation_r
   assert.ok(r.isError, "ChatGPT: api_call is refused");
   assert.equal(s.calls.length, 0, "ChatGPT: a refused gateway call reaches nothing");
   r = await s.call("tiktok_ads_read", { action: "describe_actions", params: { area: "reporting" } });
-  assert.ok(!r.isError && s.calls.length === 0, "ChatGPT: describe_actions still answers locally");
+  assert.ok(r.isError, "ChatGPT: describe_actions is refused");
+  r = await s.call("tiktok_ads_read", { action: "reporting_get_report_task", params: { task_id: "t1" } });
+  assert.ok(r.isError, "ChatGPT: a read area action is refused");
+  r = await s.call("manage_tiktok_ads", { action: "smart_plus_create_campaign", params: {} });
+  assert.ok(r.isError, "ChatGPT: a write area action is refused");
+  assert.equal(s.calls.length, 0, "ChatGPT: refused actions reach nothing");
+  r = await s.call("manage_tiktok_ads", { action: "pause_campaign", campaign_id: "c1" });
+  assert.ok(!r.isError, JSON.stringify(r.content));
+  assert.equal(s.calls.at(-1).url, `${T}/campaigns/c1/pause`, "ChatGPT: the hand-written writes still run");
   r = await s.call("tiktok_ads_read", { action: "campaigns", advertiser_id: "7300", endpoint: "campaign/get" });
   assert.ok(!r.isError, JSON.stringify(r.content));
   assert.equal(s.calls.at(-1).url, `${T}/campaigns`, "ChatGPT: named reads still run");

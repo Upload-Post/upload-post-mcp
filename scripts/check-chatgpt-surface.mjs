@@ -12,7 +12,9 @@
  *     drop their generic passthrough actions (any path or method) and the
  *     parameters only those use, keeping every named action; its
  *     pinterest_api_read takes `endpoint` from the list of offered reads, with
- *     the path ids as fields;
+ *     the path ids as fields; its TikTok Ads tools keep only the hand-written
+ *     actions, each documented in the description (no generated area actions,
+ *     no describe_actions);
  *   - identity documents, ID numbers and PINs never go through ChatGPT's chat:
  *     its phone number tools drop kyc_fields and the `values` / `documents` /
  *     `attachments` fields (a purchase that needs the identity check goes
@@ -58,10 +60,28 @@ const PASSTHROUGH_TEXT = /\bapi_(operations|get|call|post|patch|delete)\b|\bxrpc
 // Words that ask for identity documents, ID numbers or a PIN in the chat.
 const ID_TEXT = /kyc_fields|`values`|`documents`|attachments|passport|collect (it|them) from the user|fills in their own identity and documents|send identity documents/;
 const PIN_TEXT = /\bPIN\b|\bpin\b|change_pin/;
+// TikTok Ads on ChatGPT: the hand-written actions only, each documented in the description.
+const TIKTOK_CORE_READS = ["accounts", "account", "identities", "spark_posts", "campaigns", "adgroups", "ads", "insights", "campaign_insights", "adgroup_insights", "ad_insights", "locations", "interests", "audiences", "pixels", "capabilities"];
+const TIKTOK_CORE_WRITES = [
+  "connect", "disconnect", "boost",
+  ...["campaign", "adgroup", "ad"].flatMap((k) => ["create", "update", "pause", "resume", "delete"].map((v) => `${v}_${k}`)),
+  "upload_video", "upload_image", "create_customer_file_audience", "create_lookalike_audience", "delete_audience", "create_pixel",
+];
+const TIKTOK_AREA_TEXT = new RegExp(`${PASSTHROUGH_TEXT.source}|describe_actions|[Aa]rea action|<area>|[a-z]_\\*|reporting|smart_plus|business_center|Business Center|GMV Max`);
 const PASSTHROUGH = {
   bluesky_read: { actions: ["xrpc"], params: [], text: PASSTHROUGH_TEXT },
-  tiktok_ads_read: { actions: ["api_operations", "api_get"], params: ["endpoint"], text: PASSTHROUGH_TEXT },
-  manage_tiktok_ads: { actions: ["api_call"], params: ["endpoint", "method"], text: PASSTHROUGH_TEXT },
+  tiktok_ads_read: {
+    actions: ["api_operations", "api_get", "describe_actions", "reporting_get_report_task"],
+    keep: TIKTOK_CORE_READS,
+    params: ["endpoint"],
+    text: TIKTOK_AREA_TEXT,
+  },
+  manage_tiktok_ads: {
+    actions: ["api_call"],
+    keep: TIKTOK_CORE_WRITES,
+    params: ["endpoint", "method"],
+    text: TIKTOK_AREA_TEXT,
+  },
   pinterest_ads_read: { actions: ["operations", "api_get"], params: ["endpoint"], text: PASSTHROUGH_TEXT },
   manage_pinterest_ads: { actions: ["api_post", "api_patch", "api_delete"], params: ["endpoint", "confirm"], text: PASSTHROUGH_TEXT },
   phone_numbers_read: { actions: ["kyc_fields"], params: [], text: ID_TEXT },
@@ -100,7 +120,14 @@ for (const caps of [undefined, MCP_APPS_CAPS]) {
       const ours = strip(mine);
       const enumOf = (t) => t.inputSchema.properties.action?.enum;
       for (const action of cut.actions) assert.ok(enumOf(theirs).includes(action), `other clients' ${tool.name} has ${action} (${label})`);
-      if (enumOf(theirs)) {
+      if (cut.keep) {
+        assert.deepEqual([...enumOf(ours)].sort(), [...cut.keep].sort(), `ChatGPT's ${tool.name} keeps exactly its documented actions (${label})`);
+        for (const action of cut.keep) {
+          assert.ok(enumOf(theirs).includes(action), `other clients' ${tool.name} has ${action} (${label})`);
+          assert.match(mine.description, new RegExp(`\\b${action}\\b|${action.replace(/_(campaign|adgroup|ad)$/, "_\\*")}`), `ChatGPT's ${tool.name} documents ${action} (${label})`);
+        }
+        theirs.inputSchema.properties.action = ours.inputSchema.properties.action;
+      } else if (enumOf(theirs)) {
         assert.deepEqual(enumOf(ours), enumOf(theirs).filter((a) => !cut.actions.includes(a)), `ChatGPT's ${tool.name} keeps every other action (${label})`);
         theirs.inputSchema.properties.action = ours.inputSchema.properties.action;
       }
