@@ -911,9 +911,29 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
           });
         }
 
+        // The file input's accept list, with the kind being published first.
+        // An Android WebView (the ChatGPT Android app) builds its file picker
+        // from the FIRST accept type alone: with a fixed list that began with
+        // video/*, photo mode offered only videos. The other kinds stay in the
+        // list, so where the whole list is honoured any kind can still be
+        // picked and the Studio switches to it. On Android the photo list opens
+        // with image/*: a picker built from image/jpeg alone would hide PNG
+        // screenshots (an unsupported format still gets the usual message).
+        function acceptFor(kind, android) {
+          var lists = {
+            video: "video/*",
+            photos: (android ? "image/*," : "") + "image/jpeg,image/png,image/webp,image/gif",
+            document: "application/pdf,.pdf"
+          };
+          var first = lists[kind] ? kind : "video";
+          var rest = ["video", "photos", "document"].filter(function (k) { return k !== first; });
+          return [first].concat(rest).map(function (k) { return lists[k]; }).join(",");
+        }
+
         // Re-label the Studio for the kind of media being published.
         function setKind(kind) {
           state.kind = kind === "photos" ? "photos" : kind === "document" ? "document" : "video";
+          els.fileInput.accept = acceptFor(state.kind, /Android/i.test(navigator.userAgent || ""));
           if (renderedKind !== state.kind || !els.platforms.children.length) {
             renderedKind = state.kind;
             var keepPlatforms = els.platforms.children.length ? selectedPlatforms() : null;
