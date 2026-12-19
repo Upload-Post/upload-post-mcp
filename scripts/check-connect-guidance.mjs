@@ -774,7 +774,7 @@ const called = (account, method) => account.calls.filter((c) => c[0] === method)
       "studioTitle", "statusChip", "statusText", "fileInput", "pickButton",
       "libraryButton", "dropTarget", "fileMeta", "preview", "thumbs", "profile",
       "instagramFormatField", "instagramFormat", "platforms", "caption",
-      "firstComment", "handoffButton", "handoffHint", "publishButton", "result",
+      "firstComment", "handoffButton", "handoffHint", "scheduleNote", "publishButton", "result",
       "connectButton", "upgradeButton",
     ];
     const byId = Object.fromEntries(ids.map((id) => [id, makeEl("div", id)]));

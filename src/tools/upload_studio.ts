@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { RegisteredResource, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { PhotoPlatform, REDDIT_ENABLED, REDDIT_UNAVAILABLE, VideoPlatform } from "../schemas.js";
+import { PhotoPlatform, REDDIT_ENABLED, REDDIT_UNAVAILABLE, VideoPlatform, schedulingFields } from "../schemas.js";
 import type { UploadPostMcpClient } from "../client.js";
 import { DEFAULT_PROFILE, profilesOf } from "../connect.js";
 import {
@@ -156,7 +156,7 @@ export function registerUploadStudio(server: McpServer, client?: UploadPostMcpCl
       description:
         "Open the upload studio in the user's browser for local or attached videos, images (one photo or a carousel of up to " +
         STUDIO_MAX_PHOTOS +
-        " images) AND PDF documents for LinkedIn. Use this FIRST when the user attaches a video, image(s) or a PDF and does not provide a public HTTPS URL. Do not try upload_video, upload_photos or upload_document with /mnt/data, sandbox, or other mounted local paths first: a hosted MCP server cannot read files on the client's machine. Pass `mediaType: \"photos\"` for images/carousels, `\"document\"` for a PDF (published to LinkedIn as a native document post; a title is required) and `\"video\"` (default) for a video. The Studio lets the user select the file(s) in the browser, stages them unchanged in short-lived Upload-Post storage, and publishes them through Upload-Post; for photos it can also hand the staged media URLs back to you, in order, to pass to upload_photos (for example to set a different caption per platform), and for a document it can hand back the staged URL to pass to upload_document. " +
+        " images) AND PDF documents for LinkedIn. Use this FIRST when the user attaches a video, image(s) or a PDF and does not provide a public HTTPS URL. Do not try upload_video, upload_photos or upload_document with /mnt/data, sandbox, or other mounted local paths first: a hosted MCP server cannot read files on the client's machine. Pass `mediaType: \"photos\"` for images/carousels, `\"document\"` for a PDF (published to LinkedIn as a native document post; a title is required) and `\"video\"` (default) for a video. The Studio lets the user select the file(s) in the browser, stages them unchanged in short-lived Upload-Post storage, and publishes them through Upload-Post; for photos it can also hand the staged media URLs back to you, in order, to pass to upload_photos (for example to set a different caption per platform), and for a document it can hand back the staged URL to pass to upload_document. If the user asked for a publish date or time, pass `scheduledDate` (and `timezone`): the Studio then schedules the post for that date; without it the Studio's publish button publishes right away. " +
         REDDIT_UNAVAILABLE,
       inputSchema: {
         mediaType: StudioMediaType.optional().describe(
@@ -173,6 +173,10 @@ export function registerUploadStudio(server: McpServer, client?: UploadPostMcpCl
         instagramMediaType: InstagramMediaType.optional().describe(
           "Instagram format to preselect: REELS or STORIES for video, IMAGE (feed) or STORIES for photos."
         ),
+        scheduledDate: schedulingFields.scheduledDate.describe(
+          "ISO 8601 date the user wants the post published, e.g. '2026-12-25T10:00:00Z'. The Studio shows it and schedules the post for that date instead of publishing right away. Omit to publish as soon as the user presses the button."
+        ),
+        timezone: schedulingFields.timezone,
       },
       outputSchema: {
         mediaType: StudioMediaType,
@@ -182,6 +186,8 @@ export function registerUploadStudio(server: McpServer, client?: UploadPostMcpCl
         description: z.string(),
         firstComment: z.string(),
         instagramMediaType: InstagramMediaType,
+        scheduledDate: z.string(),
+        timezone: z.string(),
       },
       annotations: {
         title: "Open upload studio",
@@ -209,8 +215,14 @@ export function registerUploadStudio(server: McpServer, client?: UploadPostMcpCl
         description?: string;
         firstComment?: string;
         instagramMediaType?: z.infer<typeof InstagramMediaType>;
+        scheduledDate?: string;
+        timezone?: string;
       };
       const mediaType = input.mediaType ?? "video";
+      // A date the user asked for travels with the Studio: without it the
+      // publish button would send the post out right away.
+      const scheduledDate = input.scheduledDate?.trim() || "";
+      const timezone = scheduledDate ? input.timezone?.trim() || "" : "";
       const explicitUser = input.user?.trim() || "";
       const user = explicitUser || (client ? await resolveDefaultStudioUser(client) : "");
       const title = input.title ?? input.description ?? "";
@@ -236,6 +248,8 @@ export function registerUploadStudio(server: McpServer, client?: UploadPostMcpCl
             title,
             description: input.description ?? title,
             firstComment: input.firstComment,
+            scheduledDate: scheduledDate || undefined,
+            timezone: timezone || undefined,
             platformOptions: { instagramMediaType },
           });
           composerMeta = { [COMPOSER_META_KEY]: { ...session, prefill } };
@@ -254,17 +268,22 @@ export function registerUploadStudio(server: McpServer, client?: UploadPostMcpCl
           description: input.description ?? title,
           firstComment: input.firstComment ?? "",
           instagramMediaType,
+          scheduledDate,
+          timezone,
         },
         ...(composerMeta ? { _meta: composerMeta } : {}),
         content: [
           {
             type: "text",
             text:
-              mediaType === "photos"
+              (mediaType === "photos"
                 ? "Upload-Post photo studio is ready. The user selects one image or several for a carousel."
                 : mediaType === "document"
                 ? "Upload-Post document studio is ready. The user selects a PDF to publish to LinkedIn."
-                : "Upload-Post video studio is ready.",
+                : "Upload-Post video studio is ready.") +
+              (scheduledDate
+                ? ` Its publish button will schedule the post for ${scheduledDate}${timezone ? ` (${timezone})` : ""}, not publish it now.`
+                : ""),
           },
         ],
       };
@@ -522,6 +541,14 @@ const uploadStudioHtml = `<!doctype html>
         font-size: 12px;
         margin: 10px 0 0;
       }
+      .scheduleNote {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--soft);
+        font-size: 13px;
+        margin: 0 0 10px;
+        padding: 8px 10px;
+      }
       pre {
         display: none;
         white-space: pre-wrap;
@@ -650,6 +677,8 @@ const uploadStudioHtml = `<!doctype html>
             <input id="firstComment" type="text" placeholder="Optional" />
           </div>
 
+          <p id="scheduleNote" class="scheduleNote" hidden></p>
+
           <div class="footer">
             <div id="statusText" class="status">Waiting for a video, images, or a PDF.</div>
             <div class="actions">
@@ -699,7 +728,11 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
           stagedMediaUrls: [],
           // Last failure of a Studio action, kept in the widget state so the
           // model can see which phase failed and why: { phase, message, detail }.
-          lastError: null
+          lastError: null,
+          // Publish date ChatGPT opened the Studio with (open_upload_studio
+          // scheduledDate / timezone). Set: every publish call carries it.
+          scheduledDate: "",
+          timezone: ""
         };
         var dirty = {
           profile: false,
@@ -730,6 +763,7 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
           firstComment: document.getElementById("firstComment"),
           handoffButton: document.getElementById("handoffButton"),
           handoffHint: document.getElementById("handoffHint"),
+          scheduleNote: document.getElementById("scheduleNote"),
           publishButton: document.getElementById("publishButton"),
           result: document.getElementById("result"),
           connectButton: document.getElementById("connectButton"),
@@ -851,8 +885,14 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
             title: els.caption.value.trim(),
             description: els.caption.value.trim(),
             firstComment: els.firstComment.value.trim(),
-            instagramMediaType: state.kind === "document" ? undefined : els.instagramFormat.value
+            instagramMediaType: state.kind === "document" ? undefined : els.instagramFormat.value,
+            scheduledDate: state.scheduledDate || undefined,
+            timezone: (state.scheduledDate && state.timezone) || undefined
           };
+        }
+
+        function scheduleLabel() {
+          return state.scheduledDate + (state.timezone ? " (" + state.timezone + ")" : "");
         }
 
         function saveState() {
@@ -888,11 +928,17 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
             : photos
             ? (count > 1 ? "Carousel upload studio" : "Photo upload studio")
             : "Video upload studio";
-          els.publishButton.textContent = doc
-            ? "Publish document"
+          // With a date from ChatGPT the button schedules; say so, and show the date.
+          var verb = state.scheduledDate ? "Schedule " : "Publish ";
+          els.publishButton.textContent = verb + (doc
+            ? "document"
             : photos
-            ? (count > 1 ? "Publish carousel" : "Publish photo")
-            : "Publish video";
+            ? (count > 1 ? "carousel" : "photo")
+            : "video");
+          els.scheduleNote.hidden = !state.scheduledDate;
+          els.scheduleNote.textContent = state.scheduledDate
+            ? "Scheduled for " + scheduleLabel() + ". It will not be published now."
+            : "";
           // Video, photos, and documents alike: ChatGPT publishes with every option
           // the user asked for in the chat, which the Studio form does not show.
           els.handoffButton.hidden = !oa().sendFollowUpMessage;
@@ -1392,6 +1438,8 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
           if (!dirty.firstComment && data.firstComment) {
             els.firstComment.value = data.firstComment;
           }
+          state.scheduledDate = typeof data.scheduledDate === "string" ? data.scheduledDate.trim() : "";
+          state.timezone = state.scheduledDate && typeof data.timezone === "string" ? data.timezone.trim() : "";
           if (!dirty.kind && !state.items.length) {
             var nextKind = data.mediaType === "photos" ? "photos" : data.mediaType === "document" ? "document" : "video";
             if (nextKind !== state.kind || !els.platforms.children.length) {
@@ -1514,7 +1562,8 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
             ? [
                 "The Upload-Post studio staged " + urls.length + (urls.length === 1 ? " image" : " images (a carousel)") + ".",
                 "Publish them with upload_photos, passing photosPathsOrUrls exactly in this order:",
-                JSON.stringify(urls)
+                JSON.stringify(urls),
+                "Include every option I asked for in this chat (for example a caption per platform, a Facebook Page, scheduledDate) in the call."
               ]
             : kind === "document"
             ? [
@@ -1534,6 +1583,12 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
           }
           if (form.title) lines.push((kind === "document" ? "Title / caption: " : "Caption: ") + form.title);
           if (form.firstComment) lines.push("First comment: " + form.firstComment);
+          if (form.scheduledDate) {
+            lines.push(
+              "Schedule it, do not publish it now. scheduledDate: " + form.scheduledDate +
+              (form.timezone ? ", timezone: " + form.timezone : "")
+            );
+          }
           lines.push(
             "The staged " + (kind === "photos" ? "URLs stay" : "URL stays") +
             " valid for a few hours. Ask me for anything still missing" +
@@ -1572,6 +1627,15 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
           );
         }
 
+        // The date ChatGPT opened the Studio with goes on every publish call;
+        // without one the payload is the same as before.
+        function withSchedule(payload, form) {
+          if (!form.scheduledDate) return payload;
+          payload.scheduledDate = form.scheduledDate;
+          if (form.timezone) payload.timezone = form.timezone;
+          return payload;
+        }
+
         async function publish() {
           var form = requireForm();
           var kind = state.kind;
@@ -1586,6 +1650,7 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
               firstComment: form.firstComment || undefined,
               asyncUpload: true
             };
+            withSchedule(docPayload, form);
             setStatus("Calling Upload-Post…", "warn");
             var docResult;
             try {
@@ -1607,7 +1672,12 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
               setStatus(docFailure, "bad");
               return;
             }
-            setStatus("Document upload queued. You can close this window; request_id is only for optional status checks.", "ok");
+            setStatus(
+              form.scheduledDate
+                ? "Document scheduled for " + scheduleLabel() + ". You can close this window."
+                : "Document upload queued. You can close this window; request_id is only for optional status checks.",
+              "ok"
+            );
             return;
           }
           var photos = kind === "photos";
@@ -1638,6 +1708,7 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
                 asyncUpload: true,
                 platformOptions: platformOptions
               };
+          withSchedule(payload, form);
           setStatus("Calling Upload-Post…", "warn");
           var result = await api.callTool(toolName, payload);
           els.result.style.display = "block";
@@ -1650,7 +1721,12 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
             setStatus(failure, "bad");
             return;
           }
-          setStatus("Upload queued. You can close this window; request_id is only for optional status checks.", "ok");
+          setStatus(
+            form.scheduledDate
+              ? "Scheduled for " + scheduleLabel() + ". You can close this window."
+              : "Upload queued. You can close this window; request_id is only for optional status checks.",
+            "ok"
+          );
         }
 
         // Stage the media and hand the URLs back to ChatGPT, which then calls
