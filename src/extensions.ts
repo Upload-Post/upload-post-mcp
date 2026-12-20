@@ -66,7 +66,7 @@ const SPONSORED: Shape = {
     .boolean()
     .optional()
     .describe(
-      "Mark the post as sponsored / paid partnership with each network's own label (TikTok branded content, YouTube paid product placement, X paid partnership; Facebook also needs facebookSponsorId). A network-specific field wins. Networks without a label publish without it and return a warning. Not allowed with TikTok privacy SELF_ONLY."
+      "Mark the post as sponsored / paid partnership with each network's own label (TikTok branded content, YouTube paid product placement, X paid partnership; Facebook also needs facebookSponsorId; Instagram takes its own instagramPaidPartnership / instagramSponsorIds instead). A network-specific field wins. Networks without a label publish without it and return a warning. Not allowed with TikTok privacy SELF_ONLY."
     ),
   facebookSponsorId: z
     .string()

@@ -419,6 +419,8 @@ export const GATES: Record<string, Gate> = {
       // Bookmarks are private; delete_reaction carries the API's own `confirm`.
       if (a.action === "bookmark" || a.action === "unbookmark" || a.action === "delete_reaction") return undefined;
       if (a.action === "react") return `Reacts ${str(a.emoji ?? "")} to message ${str(a.post_id)} on Telegram as profile "${str(a.user)}"; the chat sees it.`;
+      if (a.action === "accept_collaboration") return `Accepts the Instagram collaboration invite on post ${str(a.post_id)} as profile "${str(a.user)}": the account shows as co-author of that post.`;
+      if (a.action === "decline_collaboration") return `Declines the Instagram collaboration invite on post ${str(a.post_id)} as profile "${str(a.user)}".`;
       if (a.platform === "x") return `Runs ${str(a.action)} on X post ${str(a.post_id)} as profile "${str(a.user)}"; it changes what others see.`;
       return `Runs ${str(a.action)} on Bluesky post ${str(a.post_id ?? "(pinned)")} as profile "${str(a.user)}"; it changes what others see on the post or profile.`;
     },

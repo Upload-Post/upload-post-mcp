@@ -9,7 +9,8 @@ import { apiConfirmField, callRoute, paramsField } from "./resource.js";
 /**
  * Work on posts that are already published: edit, repost / forward, and the
  * per-network actions (Telegram reactions; Bluesky bookmark, pin and the
- * reply / quote settings). Deleting stays in unpublish_post.
+ * reply / quote settings; X bookmarks; answering Instagram collaboration
+ * invites). Deleting stays in unpublish_post.
  */
 
 /** The field that holds the new text on each network's edit call. */
@@ -34,11 +35,13 @@ const BLUESKY_ACTIONS = [
 ] as const;
 const TELEGRAM_ACTIONS = ["react", "delete_reaction"] as const;
 const X_ACTIONS = ["bookmark", "unbookmark", "unrepost"] as const;
+const INSTAGRAM_ACTIONS = ["accept_collaboration", "decline_collaboration"] as const;
 /** Which actions each platform takes. */
 const POST_ACTIONS_BY_PLATFORM: Record<string, readonly string[]> = {
   bluesky: BLUESKY_ACTIONS,
   telegram: TELEGRAM_ACTIONS,
   x: X_ACTIONS,
+  instagram: INSTAGRAM_ACTIONS,
 };
 
 export function registerPostActionTools(server: McpServer, client: UploadPostMcpClient): RegisteredTool[] {
@@ -138,12 +141,18 @@ export function registerPostActionTools(server: McpServer, client: UploadPostMcp
         "Actions on a published post. Bluesky: bookmark / unbookmark (private), pin / unpin on the profile (unpin takes no post_id), reply_settings (who can reply: `reply_settings` everyone, nobody, mention, following, followers or list:<at-uri>, one or several), quote_settings (`quote_settings` disable_quotes or everyone), detach_quote / reattach_quote (`quote_uri` = the post that quotes this one). " +
         "Telegram: react (`emoji`, or `params.telegram_reaction`, `params.telegram_is_big`), delete_reaction (removes another person's reaction in a group: `params.user_id` or `params.actor_chat_id`, needs `confirm`). " +
         "X: bookmark (optional folder_id, a bookmark folder) / unbookmark (private), unrepost (undo a repost the account made). Each counts toward the daily X write limit shared with replies, edits, reposts and likes (429 x_daily_write_limit); bookmarks need the X bookmark permission, so accounts connected before it get 403 x_reconnect_required (reconnect X); 502 x_write_outcome_unknown means X did not answer: check before retrying. " +
+        "Instagram: accept_collaboration / decline_collaboration answer an invite to co-author another account's post (post_id = the invite's media id from instagram_account_read action 'collaboration_invites'); accepting shows the account as co-author of that post, and an answer cannot be taken back here. Instagram allows 50 answers per account and day (429 before calling); needs the newer Instagram connection: an account connected before it answers 400 instagram_reconnect_required with a `connect_url` (ask the user to reconnect Instagram once, get_connect_link). 502 instagram_write_outcome_unknown means Instagram did not answer: check collaboration_invites before retrying. " +
         "Bluesky likes and reposts are not available.",
       inputSchema: {
         user: z.string().describe("Upload-Post profile name."),
-        platform: z.enum(["bluesky", "telegram", "x"]),
-        action: z.enum([...BLUESKY_ACTIONS, ...TELEGRAM_ACTIONS, "unrepost"]),
-        post_id: z.string().optional().describe("Bluesky: at:// URI or bsky.app link. Telegram: the post id returned by the upload. X: the post id."),
+        platform: z.enum(["bluesky", "telegram", "x", "instagram"]),
+        action: z.enum([...BLUESKY_ACTIONS, ...TELEGRAM_ACTIONS, "unrepost", ...INSTAGRAM_ACTIONS]),
+        post_id: z
+          .string()
+          .optional()
+          .describe(
+            "Bluesky: at:// URI or bsky.app link. Telegram: the post id returned by the upload. X: the post id. Instagram: the numeric media id of the collaboration invite."
+          ),
         folder_id: z.string().optional().describe("X bookmark only: bookmark folder id."),
         reply_settings: z.union([z.string(), z.array(z.string())]).optional().describe("Bluesky reply_settings action only."),
         quote_settings: z.enum(["disable_quotes", "everyone"]).optional().describe("Bluesky quote_settings action only."),
@@ -165,6 +174,15 @@ export function registerPostActionTools(server: McpServer, client: UploadPostMcp
       const { params, ...named } = args as { params?: Record<string, unknown>; platform: string; action: string };
       if (!(POST_ACTIONS_BY_PLATFORM[named.platform] ?? []).includes(named.action)) {
         throw new Error(`Action '${named.action}' is not available on ${named.platform}.`);
+      }
+      if (named.platform === "instagram") {
+        const { user, post_id } = named as unknown as { user: string; post_id?: string };
+        if (!post_id || !/^\d+$/.test(post_id)) throw new Error("`post_id` is the numeric media id of the Instagram collaboration invite.");
+        return callRoute(
+          client,
+          { method: "POST", path: "/uploadposts/instagram/collaboration-invites" },
+          { profile: user, media_id: post_id, accept: named.action === "accept_collaboration" }
+        );
       }
       return callRoute(client, { method: "POST", path: "/uploadposts/posts/action" }, { ...(params ?? {}), ...compact(named) });
     })

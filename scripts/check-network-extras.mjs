@@ -3,7 +3,8 @@
  * Regression check for what the API switched on in production on 2026-11-25:
  * Facebook Page reads and video captions, the Pinterest API v5 gateway,
  * Instagram stories and tagged posts (and, since 2026-12-20, music for
- * Reels), Threads reads (and, since Meta approved
+ * Reels, other accounts, collaborations, poll and prompt results, copyright
+ * checks and the post extras), Threads reads (and, since Meta approved
  * them on 2026-12-17, Threads post and reply deletes), X mentions, reads,
  * lists and actions, WhatsApp extras, TikTok image comments and trending
  * searches.
@@ -199,7 +200,17 @@ assert.deepEqual(last(s).params, { profile: "brand" }, "stories takes no audio f
   assert.ok(bad.isError, "a non-numeric audio_id is refused");
   assert.equal(s.calls.length, n);
   const read = s.tools.get("instagram_account_read");
-  assert.deepEqual(props(s, "instagram_account_read").action.enum, ["stories", "tagged", "audio"]);
+  assert.deepEqual(props(s, "instagram_account_read").action.enum, [
+    "stories",
+    "tagged",
+    "audio",
+    "business_discovery",
+    "collaboration_invites",
+    "collaborative_media",
+    "poll",
+    "prompt_responses",
+    "copyright",
+  ]);
   assert.deepEqual(props(s, "instagram_account_read").audio_type.enum, ["music", "original_sound"]);
   assert.match(read.description, /instagramAudioId/);
   assert.match(read.description, /instagram_reconnect_required/);
@@ -216,6 +227,79 @@ assert.deepEqual(last(s).params, { profile: "brand" }, "stories takes no audio f
   for (const key of ["instagramAudioId", "instagramAudioVolume", "instagramVideoVolume"]) {
     assert.ok(sdkOptionKeys().has(key), `the installed SDK sends ${key}`);
   }
+}
+// Opened on 2026-12-20 for the newer Instagram connection: reads of other accounts,
+// collaborations, poll and prompt results and copyright, each with its own fields.
+for (const [args, url, params] of [
+  [{ action: "business_discovery", username: "@brand.co", media_limit: 5, limit: 9 }, "/uploadposts/instagram/business-discovery", { profile: "brand", username: "@brand.co", media_limit: 5 }],
+  [{ action: "collaboration_invites", limit: 20, after: "c1", media_id: "77" }, "/uploadposts/instagram/collaboration-invites", { profile: "brand", limit: 20, after: "c1" }],
+  [{ action: "collaborative_media", media_id: "77" }, "/uploadposts/instagram/collaborative-media", { profile: "brand", media_id: "77" }],
+  [{ action: "poll", media_id: "178", limit: 5 }, "/uploadposts/instagram/media/178/poll", { profile: "brand" }],
+  [{ action: "prompt_responses", media_id: "178", limit: 5, after: "c2" }, "/uploadposts/instagram/media/178/prompt-responses", { profile: "brand", limit: 5, after: "c2" }],
+  [{ action: "copyright", media_id: "179", username: "stray" }, "/uploadposts/instagram/media/179/copyright", { profile: "brand" }],
+]) {
+  const r = await s.call("instagram_account_read", { user: "brand", ...args });
+  assert.ok(!r.isError, JSON.stringify(r.content));
+  assert.equal(last(s).method, "GET");
+  assert.equal(last(s).url, url, `instagram_account_read ${args.action}`);
+  assert.deepEqual(last(s).params, params, `${args.action} sends only its own fields`);
+}
+{
+  const n = s.calls.length;
+  for (const args of [
+    { action: "business_discovery" },
+    { action: "poll" },
+    { action: "prompt_responses" },
+    { action: "copyright" },
+    { action: "copyright", media_id: "17x" },
+    { action: "business_discovery", username: "no spaces" },
+    { action: "business_discovery", username: "brand", media_limit: 51 },
+  ]) {
+    const bad = await s.call("instagram_account_read", { user: "brand", ...args });
+    assert.ok(bad.isError, `refused: ${JSON.stringify(args)}`);
+  }
+  assert.equal(s.calls.length, n, "refused reads reach nothing");
+  const read = s.tools.get("instagram_account_read").description;
+  for (const text of [/instagram_copyright_video_only/, /newer Instagram connection/, /reconnect Instagram once/, /instagramSponsorIds/, /accept_collaboration/, /instagramPoll/, /instagramCommentPrompt/]) {
+    assert.match(read, text);
+  }
+  const videoOpts = props(s, "upload_video").platformOptions.properties;
+  const photoOpts = props(s, "upload_photos").platformOptions.properties;
+  const opened = JSON.stringify([
+    s.tools.get("instagram_account_read"),
+    s.tools.get("post_action"),
+    ...["instagramPoll", "instagramPollExtended", "instagramCommentPrompt", "instagramPaidPartnership", "instagramSponsorIds"].flatMap((k) => [videoOpts[k], photoOpts[k]]),
+  ]);
+  for (const word of [/Unified Login/i, /allowlist/i, /feature switch/i, /App Review/i, /INSTAGRAM_UL/]) {
+    assert.doesNotMatch(opened, word, `nothing internal in what opened (${word})`);
+  }
+  assert.doesNotMatch(everything, /Unified Login|App Review|INSTAGRAM_UL/, "nothing internal in any tool");
+}
+// The post extras on uploads: offered on video and photo posts, with the rules
+// the API enforces before anything is uploaded.
+{
+  const EXTRAS = ["instagramPoll", "instagramPollExtended", "instagramCommentPrompt", "instagramPaidPartnership", "instagramSponsorIds"];
+  for (const tool of ["upload_video", "upload_photos"]) {
+    const opts = props(s, tool).platformOptions.properties;
+    for (const key of EXTRAS) assert.ok(key in opts, `${tool} takes ${key}`);
+    assert.equal(opts.instagramPoll.minItems, 2);
+    assert.equal(opts.instagramPoll.maxItems, 4);
+    assert.equal(opts.instagramPoll.items.maxLength, 25);
+    assert.equal(opts.instagramSponsorIds.maxItems, 2);
+    for (const key of ["instagramPoll", "instagramCommentPrompt"]) {
+      assert.match(opts[key].description, /not Stories/);
+      assert.match(opts[key].description, /non-empty caption/);
+    }
+    assert.match(opts.instagramPoll.description, /not together with instagramCommentPrompt/);
+    assert.match(opts.instagramPoll.description, /action 'poll'/);
+    assert.match(opts.instagramSponsorIds.description, /business_discovery/);
+    for (const key of ["instagramPoll", "instagramCommentPrompt", "instagramPaidPartnership", "instagramSponsorIds"]) {
+      assert.match(opts[key].description, /instagram_reconnect_required/);
+      assert.match(opts[key].description, /reconnect Instagram once/);
+    }
+  }
+  assert.ok(!("instagramPoll" in props(s, "upload_text").platformOptions.properties), "no Instagram poll on text posts");
+  for (const key of EXTRAS) assert.ok(sdkOptionKeys().has(key), `the installed SDK sends ${key} (upload-post 2.35.0 or later)`);
 }
 await s.call("threads_read", { action: "ghost_posts", user: "brand", params: { limit: 5 } });
 assert.equal(last(s).url, "/uploadposts/threads/ghost-posts");
@@ -299,6 +383,28 @@ r = await s.call("post_action", { user: "brand", platform: "x", action: "unrepos
 assert.ok(isPreview(r), "unrepost changes what others see: confirmation first");
 r = await s.call("post_action", { user: "brand", platform: "x", action: "pin", post_id: "186", confirmed: true });
 assert.equal(r.isError, true, "pin is not an X action");
+// Instagram collaboration invites are answered through post_action.
+n = s.calls.length;
+r = await s.call("post_action", { user: "brand", platform: "instagram", action: "accept_collaboration", post_id: "178" });
+assert.ok(isPreview(r), "accepting an invite shows the account as co-author: confirmation first");
+assert.match(JSON.stringify(r.structuredContent), /co-author/, "the preview says what accepting does");
+assert.equal(s.calls.length, n, "the preview sends nothing");
+await s.call("post_action", { user: "brand", platform: "instagram", action: "accept_collaboration", post_id: "178", confirmed: true });
+assert.equal(last(s).method.toUpperCase(), "POST");
+assert.equal(last(s).url, "/uploadposts/instagram/collaboration-invites");
+assert.deepEqual(last(s).data, { profile: "brand", media_id: "178", accept: true });
+await s.call("post_action", { user: "brand", platform: "instagram", action: "decline_collaboration", post_id: "179", confirmed: true });
+assert.deepEqual(last(s).data, { profile: "brand", media_id: "179", accept: false });
+n = s.calls.length;
+r = await s.call("post_action", { user: "brand", platform: "instagram", action: "bookmark", post_id: "178", confirmed: true });
+assert.equal(r.isError, true, "bookmark is not an Instagram action");
+r = await s.call("post_action", { user: "brand", platform: "instagram", action: "decline_collaboration", confirmed: true });
+assert.equal(r.isError, true, "the invite's media id is required");
+r = await s.call("post_action", { user: "brand", platform: "x", action: "accept_collaboration", post_id: "186", confirmed: true });
+assert.equal(r.isError, true, "collaboration invites are Instagram only");
+assert.equal(s.calls.length, n, "refused actions reach nothing");
+assert.match(s.tools.get("post_action").description, /instagram_reconnect_required/);
+assert.match(s.tools.get("post_action").description, /50 answers per account and day/);
 await s.call("save_post", { user: "brand", platform: "x", post_id: "186" });
 assert.equal(last(s).url, "/uploadposts/posts/save");
 await s.call("comment_action", { user: "brand", platform: "x", action: "hide", commentId: "187" });

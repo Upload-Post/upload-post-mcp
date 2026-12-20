@@ -134,6 +134,50 @@ const tiktokLocationFields = {
     ),
 };
 
+const INSTAGRAM_RECONNECT_NOTE =
+  "Needs the newer Instagram connection: an Instagram account connected before it fails with 400 instagram_reconnect_required and a `connect_url`, checked before anything is uploaded — ask the user to reconnect Instagram once (get_connect_link), then publish again.";
+
+// Poll, comment prompt and the Paid partnership label are identical on video
+// and photo posts. Each one is refused by older Instagram connections.
+const instagramPostExtrasFields = {
+  instagramPoll: z
+    .array(z.string().min(1).max(25))
+    .min(2)
+    .max(4)
+    .optional()
+    .describe(
+      "A poll on the Instagram post: 2-4 options, 1-25 characters each, e.g. ['Yes', 'No']. The caption is the question, so the post needs a non-empty caption. Feed photos, carousels and Reels; not Stories. One add-on per post: not together with instagramCommentPrompt. Read the votes later with instagram_account_read action 'poll'. " +
+        INSTAGRAM_RECONNECT_NOTE
+    ),
+  instagramPollExtended: z
+    .boolean()
+    .optional()
+    .describe("true keeps the instagramPoll open longer than Instagram's default of 3 days. Only together with instagramPoll."),
+  instagramCommentPrompt: z
+    .boolean()
+    .optional()
+    .describe(
+      "true turns the caption into a prompt that people answer in the comments. Needs a non-empty caption. Feed photos, carousels and Reels; not Stories. One add-on per post: not together with instagramPoll. Read the answers later with instagram_account_read action 'prompt_responses'. " +
+        INSTAGRAM_RECONNECT_NOTE
+    ),
+  instagramPaidPartnership: z
+    .boolean()
+    .optional()
+    .describe(
+      "true adds Instagram's 'Paid partnership' label to the post. instagramSponsorIds turns it on too (do not send false with it). " +
+        INSTAGRAM_RECONNECT_NOTE
+    ),
+  instagramSponsorIds: z
+    .array(z.string().regex(/^\d+$/, "instagramSponsorIds are numeric Instagram user ids."))
+    .min(1)
+    .max(2)
+    .optional()
+    .describe(
+      "Up to 2 brands of the 'Paid partnership' label, as numeric Instagram user ids (instagram_account_read action 'business_discovery' with the brand's username returns its id); sending them turns the label on. " +
+        INSTAGRAM_RECONNECT_NOTE
+    ),
+};
+
 const VideoPlatformOptions = z
   .object({
     ...commonPlatformOptionFields,
@@ -264,6 +308,7 @@ const VideoPlatformOptions = z
       .describe(
         "Label the Instagram post as AI-generated. Sent as the generic is_ai_generated, which other platforms in the same post read too (it is the same media)."
       ),
+    ...instagramPostExtrasFields,
     // YouTube
     youtubePrivacyStatus: z
       .enum(["public", "private", "unlisted"])
@@ -385,6 +430,7 @@ const PhotoPlatformOptions = z
       .describe(
         "Label the Instagram post as AI-generated. Sent as the generic is_ai_generated, which other platforms in the same post read too (it is the same media)."
       ),
+    ...instagramPostExtrasFields,
     facebookMediaType: z
       .enum(["POSTS", "STORIES"])
       .optional()

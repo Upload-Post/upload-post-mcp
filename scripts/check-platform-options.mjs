@@ -45,7 +45,7 @@ const parse = (res) => JSON.parse(res.content[0].text);
 
 // The key list comes from the installed SDK source.
 const keys = sdkOptionKeys();
-for (const k of ["instagramAudioId", "instagramAudioVolume", "instagramVideoVolume", "youtubePublishAt", "youtubeNotifySubscribers", "instagramShareMode", "instagramIsAiGenerated", "facebookMediaType", "tiktokIsAiGenerated", "linkedinPageId"]) {
+for (const k of ["instagramPoll", "instagramPollExtended", "instagramCommentPrompt", "instagramPaidPartnership", "instagramSponsorIds", "instagramAudioId", "instagramAudioVolume", "instagramVideoVolume", "youtubePublishAt", "youtubeNotifySubscribers", "instagramShareMode", "instagramIsAiGenerated", "facebookMediaType", "tiktokIsAiGenerated", "linkedinPageId"]) {
   assert.ok(keys.has(k), `SDK key list includes ${k}`);
 }
 assert.ok(!keys.has("instagramTrialMode"), "made-up keys are not in the list");
@@ -65,6 +65,8 @@ const videoArgs = {
     instagramAudioId: "1234567890",
     instagramAudioVolume: 80,
     instagramVideoVolume: 20,
+    instagramPoll: ["Yes", "No"],
+    instagramPollExtended: true,
     instagramTrialMode: "yes",
   },
 };
@@ -85,6 +87,9 @@ assert.equal(v.is_ai_generated, "true");
 assert.equal(v.instagram_audio_id, "1234567890", "Reel music reaches the form");
 assert.equal(v.instagram_audio_volume, "80");
 assert.equal(v.instagram_video_volume, "20");
+// Poll on a Reel (upload-post 2.35.0 sends it): the options as a JSON list.
+assert.deepEqual(JSON.parse(v.instagram_poll), ["Yes", "No"], "the Instagram poll reaches the form");
+assert.equal(v.instagram_poll_extended, "true");
 assert.deepEqual(result.ignored_platform_options, ["instagramTrialMode"]);
 assert.match(result.platform_options_warning, /NOT sent/);
 assert.equal(result.request_id, "r1", "the upload result is kept");
@@ -98,7 +103,14 @@ const photo = parse(
       user: "demo",
       platforms: ["facebook", "instagram"],
       title: "t",
-      platformOptions: { facebookPageId: "123", facebookMediaType: "STORIES", instagramIsAiGenerated: true },
+      platformOptions: {
+        facebookPageId: "123",
+        facebookMediaType: "STORIES",
+        instagramIsAiGenerated: true,
+        instagramCommentPrompt: true,
+        instagramPaidPartnership: true,
+        instagramSponsorIds: ["111", "222"],
+      },
       confirmed: true,
     },
   })
@@ -106,6 +118,9 @@ const photo = parse(
 const p = sent[1].fields;
 assert.equal(p.facebook_media_type, "STORIES");
 assert.equal(p.is_ai_generated, "true");
+assert.equal(p.instagram_comment_prompt, "true", "the comment prompt reaches the form");
+assert.equal(p.instagram_paid_partnership, "true", "the Paid partnership label reaches the form");
+assert.deepEqual(JSON.parse(p.instagram_sponsor_ids), ["111", "222"]);
 assert.equal(photo.ignored_platform_options, undefined, "no warning when all keys are known");
 
 console.log("check-platform-options: ok");

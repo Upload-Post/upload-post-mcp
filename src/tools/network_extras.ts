@@ -11,7 +11,9 @@ import { apiConfirmField, callRoute, mergeArgs, paramsField, type Route } from "
 /**
  * Network reads and actions beyond publishing, switched on in the API on
  * 2026-11-25: Facebook Page reviews, tags, Insights and video captions; the
- * Pinterest API v5 gateway; Instagram stories and tagged posts; Threads reads
+ * Pinterest API v5 gateway; Instagram stories and tagged posts (plus Reel
+ * music and, since 2026-12-20, other accounts, collaborations, poll and prompt
+ * results and copyright checks); Threads reads
  * (ghost posts; mentions, keyword search, profile discovery, locations,
  * geo-gating and pending replies since Meta approved them on 2026-12-17); X
  * mentions, reads and lists.
@@ -105,6 +107,12 @@ const INSTAGRAM_READS: Record<string, Route> = {
   stories: { method: "GET", path: "/uploadposts/instagram/stories" },
   tagged: { method: "GET", path: "/uploadposts/instagram/tagged" },
   audio: { method: "GET", path: "/uploadposts/instagram/audio" },
+  business_discovery: { method: "GET", path: "/uploadposts/instagram/business-discovery" },
+  collaboration_invites: { method: "GET", path: "/uploadposts/instagram/collaboration-invites" },
+  collaborative_media: { method: "GET", path: "/uploadposts/instagram/collaborative-media" },
+  poll: { method: "GET", path: "/uploadposts/instagram/media/{media_id}/poll" },
+  prompt_responses: { method: "GET", path: "/uploadposts/instagram/media/{media_id}/prompt-responses" },
+  copyright: { method: "GET", path: "/uploadposts/instagram/media/{media_id}/copyright" },
 };
 
 /** The fields each Instagram read takes; anything else an agent sends is dropped. */
@@ -112,6 +120,20 @@ const INSTAGRAM_READ_FIELDS: Record<string, string[]> = {
   stories: [],
   tagged: ["limit", "after"],
   audio: ["audio_type", "q", "audio_id"],
+  business_discovery: ["username", "media_limit", "after"],
+  collaboration_invites: ["limit", "after"],
+  collaborative_media: ["media_id", "limit", "after"],
+  poll: ["media_id"],
+  prompt_responses: ["media_id", "limit", "after"],
+  copyright: ["media_id"],
+};
+
+/** Fields an Instagram read cannot run without (path ids are also checked by callRoute). */
+const INSTAGRAM_READ_REQUIRED: Record<string, string[]> = {
+  business_discovery: ["username"],
+  poll: ["media_id"],
+  prompt_responses: ["media_id"],
+  copyright: ["media_id"],
 };
 
 /** `text` only when the installed upload-post SDK sends the platformOptions key `key`. */
@@ -355,16 +377,28 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
   const instagramRead = server.registerTool(
     "instagram_account_read",
     {
-      title: "Instagram stories, tagged posts and Reel music",
+      title: "Read Instagram: stories, tagged posts, Reel music, other accounts, collaborations, polls, copyright",
       description:
-        "Three reads of the Instagram account connected to a profile. stories: its stories of the last 24 hours (id, media_type, media_product_type, media_url, thumbnail_url, permalink, timestamp, caption; cached 2 minutes). tagged: public posts where other accounts tagged it (id, caption, media_type, media_url, permalink, timestamp, username, like_count, comments_count; limit 1-50, `after` = the previous next_cursor; cached 5 minutes). For the account's own posts use get_media. " +
+        "Reads of the Instagram account connected to a profile. stories: its stories of the last 24 hours (id, media_type, media_product_type, media_url, thumbnail_url, permalink, timestamp, caption; cached 2 minutes). tagged: public posts where other accounts tagged it (id, caption, media_type, media_url, permalink, timestamp, username, like_count, comments_count; limit 1-50, `after` = the previous next_cursor; cached 5 minutes). For the account's own posts use get_media. " +
         "audio: music from Instagram's library to put on a Reel. audio_type music (licensed tracks, the default) or original_sound (sounds from other Reels); without `q` it returns what is trending, with `q` (song, artist or keywords, up to 100 characters) a search, with `audio_id` that one audio's details. Answers { audio_type, query, trending, cached, audio: [{ audio_id, title, display_artist, duration_in_ms, audio_type, on_platform_audio_preview_link, ig_username, is_ads_eligible }] } (cached 10 minutes). Pass the chosen `audio_id` as platformOptions.instagramAudioId in upload_video (Reels only), with optional instagramAudioVolume / instagramVideoVolume. " +
-        "audio needs the `audio` capability on the Instagram account (see `capabilities` in list_users): an account connected before the current Instagram connection answers 400 instagram_reconnect_required with a `connect_url` — ask the user to reconnect Instagram once (get_connect_link), then try again.",
+        "audio needs the `audio` capability on the Instagram account (see `capabilities` in list_users). " +
+        "business_discovery (username, required): public data of another Instagram Business or Creator account: `account` { id, username, name, biography, website, profile_picture_url, followers_count, follows_count, media_count } and `items` = its recent public posts (id, caption, media_type, media_product_type, permalink, timestamp, like_count, comments_count, view_count; media_limit 0-50, default 12; `after` = the previous next_cursor). Personal and age-gated accounts return nothing. Cached 15 minutes. `account.id` is the Instagram user id platformOptions.instagramSponsorIds takes. " +
+        "collaboration_invites: posts, Reels and carousels other accounts invited this account to co-author (limit 1-50, default 10; `after`); answer one with post_action platform 'instagram', action accept_collaboration or decline_collaboration and its media id. " +
+        "collaborative_media: posts of other accounts this account already co-authors, with their counters (limit 1-50, default 25; `after`); `media_id` looks up one. " +
+        "poll (media_id): the options and share of votes of a poll published with platformOptions.instagramPoll; `poll` is null when the post has none. prompt_responses (media_id): the comments answering a post published with platformOptions.instagramCommentPrompt (id, text, timestamp, username; limit 1-50, default 25; `after`). " +
+        "copyright (media_id): Meta's copyright check of a video or Reel the account published: `status`, `matches_found` and, when found, `copyright_matches` (owner, policy to block or mute per country, matched segments); cached 5 minutes. A photo or carousel answers 400 instagram_copyright_video_only. " +
+        "Lists answer `items` and `next_cursor`. Every read but stories and tagged needs the newer Instagram connection: an account connected before it answers 400 instagram_reconnect_required with a `connect_url` — ask the user to reconnect Instagram once (get_connect_link), then try again. 403 instagram_permission_missing means Instagram has not granted that permission for the account yet; 429 instagram_rate_limited means Instagram's rate limit: try later.",
       inputSchema: {
         action: actionEnum(INSTAGRAM_READS),
         user: z.string().describe("Upload-Post profile name with Instagram connected. Sent as `profile`."),
-        limit: z.number().int().min(1).max(50).optional().describe("tagged: posts per page (default 25)."),
-        after: z.string().optional().describe("tagged: next_cursor of the previous page."),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(50)
+          .optional()
+          .describe("tagged, collaboration_invites, collaborative_media, prompt_responses: items per page (1-50)."),
+        after: z.string().optional().describe("tagged, business_discovery, collaboration_invites, collaborative_media, prompt_responses: next_cursor of the previous page."),
         audio_type: z
           .enum(["music", "original_sound"])
           .optional()
@@ -375,12 +409,32 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
           .regex(/^\d+$/, "audio_id is numeric.")
           .optional()
           .describe("audio: one audio's details, by its numeric audio_id."),
+        username: z
+          .string()
+          .regex(/^@?[A-Za-z0-9._]{1,30}$/, "username is an Instagram username (letters, numbers, . and _).")
+          .optional()
+          .describe("business_discovery (required): the other account's Instagram username, with or without @."),
+        media_limit: z
+          .number()
+          .int()
+          .min(0)
+          .max(50)
+          .optional()
+          .describe("business_discovery: how many recent posts to include, 0-50 (default 12)."),
+        media_id: z
+          .string()
+          .regex(/^\d+$/, "media_id is the numeric Instagram media id.")
+          .optional()
+          .describe("poll, prompt_responses, copyright (required): the numeric Instagram media id of the post (as returned by the upload or get_media). collaborative_media: look up only this post."),
       },
       outputSchema: genericResultOutputSchema,
-      annotations: { title: "Instagram stories, tagged posts and Reel music", readOnlyHint: true, openWorldHint: true, destructiveHint: false },
+      annotations: { title: "Read Instagram", readOnlyHint: true, openWorldHint: true, destructiveHint: false },
     },
     safe(async (args) => {
       const { action, user, ...rest } = args as { action: string; user: string } & Record<string, unknown>;
+      for (const key of INSTAGRAM_READ_REQUIRED[action] ?? []) {
+        if (rest[key] === undefined || rest[key] === "") throw new Error(`\`${key}\` is required for action '${action}'.`);
+      }
       const fields: Record<string, unknown> = { profile: user };
       for (const key of INSTAGRAM_READ_FIELDS[action] ?? []) fields[key] = rest[key];
       return callRoute(client, INSTAGRAM_READS[action], fields);
