@@ -104,6 +104,14 @@ const PINTEREST_OFFERED =
 const INSTAGRAM_READS: Record<string, Route> = {
   stories: { method: "GET", path: "/uploadposts/instagram/stories" },
   tagged: { method: "GET", path: "/uploadposts/instagram/tagged" },
+  audio: { method: "GET", path: "/uploadposts/instagram/audio" },
+};
+
+/** The fields each Instagram read takes; anything else an agent sends is dropped. */
+const INSTAGRAM_READ_FIELDS: Record<string, string[]> = {
+  stories: [],
+  tagged: ["limit", "after"],
+  audio: ["audio_type", "q", "audio_id"],
 };
 
 /** `text` only when the installed upload-post SDK sends the platformOptions key `key`. */
@@ -347,21 +355,35 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
   const instagramRead = server.registerTool(
     "instagram_account_read",
     {
-      title: "Instagram stories and tagged posts",
+      title: "Instagram stories, tagged posts and Reel music",
       description:
-        "Two reads of the Instagram account connected to a profile. stories: its stories of the last 24 hours (id, media_type, media_product_type, media_url, thumbnail_url, permalink, timestamp, caption; cached 2 minutes). tagged: public posts where other accounts tagged it (id, caption, media_type, media_url, permalink, timestamp, username, like_count, comments_count; limit 1-50, `after` = the previous next_cursor; cached 5 minutes). For the account's own posts use get_media.",
+        "Three reads of the Instagram account connected to a profile. stories: its stories of the last 24 hours (id, media_type, media_product_type, media_url, thumbnail_url, permalink, timestamp, caption; cached 2 minutes). tagged: public posts where other accounts tagged it (id, caption, media_type, media_url, permalink, timestamp, username, like_count, comments_count; limit 1-50, `after` = the previous next_cursor; cached 5 minutes). For the account's own posts use get_media. " +
+        "audio: music from Instagram's library to put on a Reel. audio_type music (licensed tracks, the default) or original_sound (sounds from other Reels); without `q` it returns what is trending, with `q` (song, artist or keywords, up to 100 characters) a search, with `audio_id` that one audio's details. Answers { audio_type, query, trending, cached, audio: [{ audio_id, title, display_artist, duration_in_ms, audio_type, on_platform_audio_preview_link, ig_username, is_ads_eligible }] } (cached 10 minutes). Pass the chosen `audio_id` as platformOptions.instagramAudioId in upload_video (Reels only), with optional instagramAudioVolume / instagramVideoVolume. " +
+        "audio needs the `audio` capability on the Instagram account (see `capabilities` in list_users): an account connected before the current Instagram connection answers 400 instagram_reconnect_required with a `connect_url` — ask the user to reconnect Instagram once (get_connect_link), then try again.",
       inputSchema: {
         action: actionEnum(INSTAGRAM_READS),
         user: z.string().describe("Upload-Post profile name with Instagram connected. Sent as `profile`."),
         limit: z.number().int().min(1).max(50).optional().describe("tagged: posts per page (default 25)."),
         after: z.string().optional().describe("tagged: next_cursor of the previous page."),
+        audio_type: z
+          .enum(["music", "original_sound"])
+          .optional()
+          .describe("audio: music (licensed tracks, default) or original_sound (sounds from other Reels)."),
+        q: z.string().max(100).optional().describe("audio: song title, artist or keywords. Omit to get what is trending."),
+        audio_id: z
+          .string()
+          .regex(/^\d+$/, "audio_id is numeric.")
+          .optional()
+          .describe("audio: one audio's details, by its numeric audio_id."),
       },
       outputSchema: genericResultOutputSchema,
-      annotations: { title: "Instagram stories and tagged posts", readOnlyHint: true, openWorldHint: true, destructiveHint: false },
+      annotations: { title: "Instagram stories, tagged posts and Reel music", readOnlyHint: true, openWorldHint: true, destructiveHint: false },
     },
     safe(async (args) => {
       const { action, user, ...rest } = args as { action: string; user: string } & Record<string, unknown>;
-      return callRoute(client, INSTAGRAM_READS[action], { profile: user, ...rest });
+      const fields: Record<string, unknown> = { profile: user };
+      for (const key of INSTAGRAM_READ_FIELDS[action] ?? []) fields[key] = rest[key];
+      return callRoute(client, INSTAGRAM_READS[action], fields);
     })
   );
 

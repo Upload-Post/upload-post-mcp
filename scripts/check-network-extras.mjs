@@ -2,7 +2,8 @@
 /**
  * Regression check for what the API switched on in production on 2026-11-25:
  * Facebook Page reads and video captions, the Pinterest API v5 gateway,
- * Instagram stories and tagged posts, Threads reads (and, since Meta approved
+ * Instagram stories and tagged posts (and, since 2026-12-20, music for
+ * Reels), Threads reads (and, since Meta approved
  * them on 2026-12-17, Threads post and reply deletes), X mentions, reads,
  * lists and actions, WhatsApp extras, TikTok image comments and trending
  * searches.
@@ -116,7 +117,6 @@ for (const off of [/catalog/i, /\bterms\b/, /search\/(pins|boards)/, /product_ta
 const everything = JSON.stringify([...s.tools.values()]);
 for (const off of [
   /linkedin\/reactions/,
-  /instagram\/audio/,
   /threads\/(mentions|search|locations)/,
   /ads\/(meta|tiktok)/,
   /dm\.read|dm\.write|participant_ids/,
@@ -183,6 +183,40 @@ assert.deepEqual(last(s).params, { user: "brand", confirm: true });
 await s.call("instagram_account_read", { action: "tagged", user: "brand", limit: 10 });
 assert.equal(last(s).url, "/uploadposts/instagram/tagged");
 assert.deepEqual(last(s).params, { profile: "brand", limit: 10 });
+// Reel music: the audio read takes only its own fields; the id goes to upload_video.
+await s.call("instagram_account_read", { action: "audio", user: "brand" });
+assert.equal(last(s).url, "/uploadposts/instagram/audio");
+assert.deepEqual(last(s).params, { profile: "brand" }, "no q = trending");
+await s.call("instagram_account_read", { action: "audio", user: "brand", audio_type: "original_sound", q: "summer vibes", limit: 10 });
+assert.deepEqual(last(s).params, { profile: "brand", audio_type: "original_sound", q: "summer vibes" }, "tagged's limit is not sent");
+await s.call("instagram_account_read", { action: "audio", user: "brand", audio_id: "1234567890" });
+assert.deepEqual(last(s).params, { profile: "brand", audio_id: "1234567890" });
+await s.call("instagram_account_read", { action: "stories", user: "brand", q: "stray" });
+assert.deepEqual(last(s).params, { profile: "brand" }, "stories takes no audio fields");
+{
+  const n = s.calls.length;
+  const bad = await s.call("instagram_account_read", { action: "audio", user: "brand", audio_id: "abc" });
+  assert.ok(bad.isError, "a non-numeric audio_id is refused");
+  assert.equal(s.calls.length, n);
+  const read = s.tools.get("instagram_account_read");
+  assert.deepEqual(props(s, "instagram_account_read").action.enum, ["stories", "tagged", "audio"]);
+  assert.deepEqual(props(s, "instagram_account_read").audio_type.enum, ["music", "original_sound"]);
+  assert.match(read.description, /instagramAudioId/);
+  assert.match(read.description, /instagram_reconnect_required/);
+  assert.match(read.description, /`audio` capability/);
+  assert.match(s.tools.get("list_users").description, /Instagram account object carries a `capabilities` array/);
+  const video = s.tools.get("upload_video").inputSchema.properties.platformOptions.properties;
+  for (const key of ["instagramAudioId", "instagramAudioVolume", "instagramVideoVolume"]) assert.ok(key in video, `upload_video takes ${key}`);
+  assert.match(video.instagramAudioId.description, /instagram_account_read/);
+  assert.match(video.instagramAudioId.description, /Reels only/);
+  assert.match(video.instagramAudioId.description, /reconnect Instagram/);
+  assert.match(video.instagramAudioName.description, /adds no music/);
+  assert.equal(video.instagramAudioVolume.minimum, 1);
+  assert.equal(video.instagramVideoVolume.maximum, 100);
+  for (const key of ["instagramAudioId", "instagramAudioVolume", "instagramVideoVolume"]) {
+    assert.ok(sdkOptionKeys().has(key), `the installed SDK sends ${key}`);
+  }
+}
 await s.call("threads_read", { action: "ghost_posts", user: "brand", params: { limit: 5 } });
 assert.equal(last(s).url, "/uploadposts/threads/ghost-posts");
 assert.deepEqual(last(s).params, { limit: 5, user: "brand" });

@@ -221,7 +221,37 @@ const VideoPlatformOptions = z
     instagramCollaborators: z.string().optional().describe("Comma-separated collaborator usernames."),
     instagramUserTags: z.string().optional().describe("Comma-separated user tags."),
     instagramLocationId: z.string().optional().describe("Instagram location ID."),
-    instagramAudioName: z.string().optional().describe("Audio track name."),
+    instagramAudioName: z
+      .string()
+      .optional()
+      .describe(
+        "Renames the video's OWN sound as it shows on the Reel (e.g. 'Original audio by brand'). It adds no music: to add a track from Instagram's library use instagramAudioId."
+      ),
+    // Music from Instagram's library. Reels only, and only on connections
+    // whose Instagram account lists `audio` in `capabilities` (list_users).
+    instagramAudioId: z
+      .string()
+      .regex(/^\d+$/, "instagramAudioId is the numeric audio_id returned by instagram_account_read action 'audio'.")
+      .optional()
+      .describe(
+        "Music from Instagram's library to add to the Reel — pass the numeric `audio_id` of a result of instagram_account_read with action 'audio' (trending tracks, a search by song or artist, or original sounds). Reels only (instagramMediaType REELS, the default for videos); on a Story Instagram's part fails with instagram_audio_reels_only. Needs the `audio` capability on the Instagram account (see `capabilities` in list_users): an account connected before the current Instagram connection lacks it and Instagram's part of the upload fails with 400 instagram_reconnect_required and a `connect_url` — ask the user to reconnect Instagram once (get_connect_link), then publish again."
+      ),
+    instagramAudioVolume: z
+      .number()
+      .int()
+      .min(1)
+      .max(100)
+      .optional()
+      .describe("Volume of the instagramAudioId track, 1-100 (Instagram's default: 100). Only with instagramAudioId."),
+    instagramVideoVolume: z
+      .number()
+      .int()
+      .min(1)
+      .max(100)
+      .optional()
+      .describe(
+        "Volume of the video's own sound while the instagramAudioId track plays, 1-100 (Instagram's default: 100). Lower it to let the music lead. Only with instagramAudioId."
+      ),
     instagramShareMode: z
       .enum(["TRIAL_REELS_SHARE_TO_FOLLOWERS_IF_LIKED", "TRIAL_REELS_DONT_SHARE_TO_FOLLOWERS"])
       .optional()
@@ -654,7 +684,7 @@ function uploadVideoShape(videoPathOrUrlDescription: string) {
     platformOptions: VideoPlatformOptions
       .optional()
       .describe(
-        "Platform-specific overrides as a flat object (camelCase keys), e.g. { tiktokPrivacyLevel: 'PUBLIC_TO_EVERYONE', youtubePrivacyStatus: 'public', youtubePlaylistId: 'PLxxxxxxxxxxxx', facebookPageId: '123' }. `youtubePlaylistId` may also be an array or a comma-separated list of playlist IDs to add the uploaded video to. The `tiktokMusic*`, `tiktokLocation*`, and `tiktokCoverImageUrl` keys depend on the TikTok connection's `capabilities` (see list_users); discover valid values with tiktok_music_trending and tiktok_location_search. tiktokPostMode=MEDIA_UPLOAD and tiktokUploadToDraft=true are the same draft/inbox flag for every TikTok account."
+        "Platform-specific overrides as a flat object (camelCase keys), e.g. { tiktokPrivacyLevel: 'PUBLIC_TO_EVERYONE', youtubePrivacyStatus: 'public', youtubePlaylistId: 'PLxxxxxxxxxxxx', facebookPageId: '123' }. `youtubePlaylistId` may also be an array or a comma-separated list of playlist IDs to add the uploaded video to. The `tiktokMusic*`, `tiktokLocation*`, and `tiktokCoverImageUrl` keys depend on the TikTok connection's `capabilities` (see list_users); discover valid values with tiktok_music_trending and tiktok_location_search. Music on an Instagram Reel: `instagramAudioId` (an `audio_id` from instagram_account_read action 'audio', with optional `instagramAudioVolume` / `instagramVideoVolume`) needs the `audio` capability on the Instagram account (see list_users); `instagramAudioName` only renames the video's own sound. tiktokPostMode=MEDIA_UPLOAD and tiktokUploadToDraft=true are the same draft/inbox flag for every TikTok account."
       ),
   };
 }

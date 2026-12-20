@@ -45,7 +45,7 @@ const parse = (res) => JSON.parse(res.content[0].text);
 
 // The key list comes from the installed SDK source.
 const keys = sdkOptionKeys();
-for (const k of ["youtubePublishAt", "youtubeNotifySubscribers", "instagramShareMode", "instagramIsAiGenerated", "facebookMediaType", "tiktokIsAiGenerated", "linkedinPageId"]) {
+for (const k of ["instagramAudioId", "instagramAudioVolume", "instagramVideoVolume", "youtubePublishAt", "youtubeNotifySubscribers", "instagramShareMode", "instagramIsAiGenerated", "facebookMediaType", "tiktokIsAiGenerated", "linkedinPageId"]) {
   assert.ok(keys.has(k), `SDK key list includes ${k}`);
 }
 assert.ok(!keys.has("instagramTrialMode"), "made-up keys are not in the list");
@@ -62,6 +62,9 @@ const videoArgs = {
     instagramMediaType: "REELS",
     instagramShareMode: "TRIAL_REELS_DONT_SHARE_TO_FOLLOWERS",
     instagramIsAiGenerated: true,
+    instagramAudioId: "1234567890",
+    instagramAudioVolume: 80,
+    instagramVideoVolume: 20,
     instagramTrialMode: "yes",
   },
 };
@@ -79,6 +82,9 @@ assert.equal(v.youtube_publish_at, "2026-12-01T10:00:00Z");
 assert.equal(v.youtube_notify_subscribers, "false");
 assert.equal(v.share_mode, "TRIAL_REELS_DONT_SHARE_TO_FOLLOWERS");
 assert.equal(v.is_ai_generated, "true");
+assert.equal(v.instagram_audio_id, "1234567890", "Reel music reaches the form");
+assert.equal(v.instagram_audio_volume, "80");
+assert.equal(v.instagram_video_volume, "20");
 assert.deepEqual(result.ignored_platform_options, ["instagramTrialMode"]);
 assert.match(result.platform_options_warning, /NOT sent/);
 assert.equal(result.request_id, "r1", "the upload result is kept");
