@@ -4,6 +4,8 @@
  * dropped (send_feedback, 2026-11-09/10):
  *   - YouTube native scheduling and notify flag, Instagram trial Reels and AI
  *     label, Facebook photo stories reach the API form under the right names;
+ *   - the Facebook AI label is declared on upload_video (clients that only send
+ *     declared keys, such as ChatGPT, never saw it) and reaches the form;
  *   - unknown keys are listed in `ignored_platform_options`, both in the
  *     confirmation preview and in the upload result.
  * The SDK's HTTP call is replaced by an in-memory fake. Run after `npm run build`.
@@ -45,7 +47,7 @@ const parse = (res) => JSON.parse(res.content[0].text);
 
 // The key list comes from the installed SDK source.
 const keys = sdkOptionKeys();
-for (const k of ["instagramPoll", "instagramPollExtended", "instagramCommentPrompt", "instagramPaidPartnership", "instagramSponsorIds", "instagramAudioId", "instagramAudioVolume", "instagramVideoVolume", "youtubePublishAt", "youtubeNotifySubscribers", "instagramShareMode", "instagramIsAiGenerated", "facebookMediaType", "tiktokIsAiGenerated", "linkedinPageId"]) {
+for (const k of ["instagramPoll", "instagramPollExtended", "instagramCommentPrompt", "instagramPaidPartnership", "instagramSponsorIds", "instagramAudioId", "instagramAudioVolume", "instagramVideoVolume", "youtubePublishAt", "youtubeNotifySubscribers", "instagramShareMode", "instagramIsAiGenerated", "facebookMediaType", "facebookIsAiGenerated", "tiktokIsAiGenerated", "linkedinPageId"]) {
   assert.ok(keys.has(k), `SDK key list includes ${k}`);
 }
 assert.ok(!keys.has("instagramTrialMode"), "made-up keys are not in the list");
@@ -122,5 +124,36 @@ assert.equal(p.instagram_comment_prompt, "true", "the comment prompt reaches the
 assert.equal(p.instagram_paid_partnership, "true", "the Paid partnership label reaches the form");
 assert.deepEqual(JSON.parse(p.instagram_sponsor_ids), ["111", "222"]);
 assert.equal(photo.ignored_platform_options, undefined, "no warning when all keys are known");
+
+// Facebook AI label: declared on upload_video only (the API reads it on Reels and
+// video Stories, not on photos or text), and sent under its own field name.
+const { tools } = await client.listTools();
+const optionsOf = (name) => tools.find((t) => t.name === name).inputSchema.properties.platformOptions.properties;
+assert.equal(optionsOf("upload_video").facebookIsAiGenerated?.type, "boolean", "upload_video declares facebookIsAiGenerated");
+assert.match(optionsOf("upload_video").facebookIsAiGenerated.description, /Reel or video Story.*ignored with facebookMediaType VIDEO/);
+for (const name of ["upload_photos", "upload_text"]) {
+  assert.ok(!("facebookIsAiGenerated" in optionsOf(name)), `${name} does not offer facebookIsAiGenerated`);
+}
+for (const value of [true, false, undefined]) {
+  const res = parse(
+    await client.callTool({
+      name: "upload_video",
+      arguments: {
+        videoPathOrUrl: "https://example.com/v.mp4",
+        user: "demo",
+        platforms: ["facebook"],
+        // One title per call: an identical upload would be answered as a repeat.
+        title: `ai label ${value}`,
+        platformOptions: { facebookPageId: "123", facebookMediaType: "REELS", facebookIsAiGenerated: value },
+        confirmed: true,
+      },
+    })
+  );
+  const f = sent.at(-1).fields;
+  assert.equal(f.title, `ai label ${value}`);
+  assert.equal(f.facebook_is_ai_generated, value === undefined ? undefined : String(value), `facebookIsAiGenerated ${value}`);
+  assert.equal(f.is_ai_generated, undefined, "the generic label is not set for the other networks");
+  assert.equal(res.ignored_platform_options, undefined);
+}
 
 console.log("check-platform-options: ok");
