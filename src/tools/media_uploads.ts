@@ -45,6 +45,75 @@ function createShape(mediaType: z.ZodTypeAny) {
 const MEDIA_TYPE_DESCRIPTION_OTHER =
   "Kind of media being uploaded. `subtitle` = a caption file (.srt, .vtt, .sbv, .sub, .ass, .ssa, .ttml, .dfxp, .lrc; max 10 MB; contentType e.g. application/x-subrip, text/vtt or text/plain): pass its media_url as `platformOptions.youtubeSubtitles[].url` in upload_video, or as `file_url` in manage_youtube_videos upload_caption.";
 
+const LIST_DESCRIPTION =
+  "List the media this account staged and can still publish (staged in the last 24 hours), newest first, each with a fresh temporary media_url. " +
+  "Use it when the user says they selected files in the Upload Studio and pressed Send to ChatGPT (or staged them any other way) but no message with the staged URLs reached you: do not ask them to upload again. " +
+  "`latest_batch` is the newest selection in the order the user chose it (a carousel stays in order): pass `latest_batch.media_urls` as photosPathsOrUrls to upload_photos, or its single URL as videoPathOrUrl to upload_video or documentPathOrUrl to upload_document. " +
+  "If the list is empty, nothing was staged (or it expired): ask the user to open the Studio again.";
+
+/** Uploads staged one right after another belong to the same Studio selection. */
+const BATCH_GAP_MS = 3 * 60 * 1000;
+
+interface StagedUpload {
+  upload_id?: string;
+  media_type?: string;
+  source?: string | null;
+  filename?: string;
+  created_at?: string | null;
+  completed_at?: string | null;
+  media_url?: string;
+  [key: string]: unknown;
+}
+
+interface StagedListResponse {
+  success?: boolean;
+  uploads?: StagedUpload[];
+  count?: number;
+  [key: string]: unknown;
+}
+
+/**
+ * Adds `latest_batch`: the newest upload plus the ones staged just before it
+ * with the same kind and source, oldest first. The Studio stages a carousel
+ * one file at a time in the order the user arranged it, so creation order is
+ * the carousel order.
+ */
+export function withLatestBatch(res: StagedListResponse): StagedListResponse {
+  const uploads = Array.isArray(res?.uploads) ? res.uploads : [];
+  const time = (u: StagedUpload) => Date.parse(u.created_at ?? "") || 0;
+  const newestFirst = [...uploads].sort((a, b) => time(b) - time(a));
+  const head = newestFirst[0];
+  if (!head) {
+    return {
+      ...res,
+      uploads,
+      latest_batch: null,
+      message: "Nothing staged in the last 24 hours. Ask the user to open the Upload Studio again and pick the files.",
+    };
+  }
+  const batch: StagedUpload[] = [head];
+  for (const u of newestFirst.slice(1)) {
+    const prev = batch[batch.length - 1];
+    if (u.media_type !== head.media_type || (u.source ?? null) !== (head.source ?? null)) break;
+    if (time(prev) - time(u) > BATCH_GAP_MS) break;
+    batch.push(u);
+  }
+  batch.reverse();
+  return {
+    ...res,
+    uploads,
+    latest_batch: {
+      media_type: head.media_type,
+      source: head.source ?? null,
+      count: batch.length,
+      staged_at: batch[0].created_at ?? null,
+      upload_ids: batch.map((u) => u.upload_id),
+      filenames: batch.map((u) => u.filename),
+      media_urls: batch.map((u) => u.media_url).filter((u): u is string => typeof u === "string"),
+    },
+  };
+}
+
 export function registerMediaUploadTools(server: McpServer, client: UploadPostMcpClient): MediaUploadHandles {
   const createTool = server.registerTool(
     "create_media_upload",
@@ -146,6 +215,40 @@ export function registerMediaUploadTools(server: McpServer, client: UploadPostMc
         query: includeUrl ? { include_url: "true" } : undefined,
       })
     )
+  );
+
+  server.registerTool(
+    "list_media_uploads",
+    {
+      title: "List staged media",
+      description: LIST_DESCRIPTION,
+      inputSchema: {
+        mediaType: MediaTypeWithSubtitle.optional().describe("Only this kind of media. Omit for every kind."),
+        limit: z.number().int().min(1).max(50).optional().describe("How many to return, newest first (default 20, at most 50)."),
+      },
+      outputSchema: genericResultOutputSchema,
+      annotations: {
+        title: "List staged media",
+        readOnlyHint: true,
+        openWorldHint: false,
+        destructiveHint: false,
+      },
+      _meta: {
+        ui: {
+          visibility: ["model", "app"],
+        },
+        "openai/widgetAccessible": true,
+        "openai/toolInvocation/invoking": "Looking for your staged media…",
+        "openai/toolInvocation/invoked": "Staged media found",
+      },
+    },
+    safe(async ({ mediaType, limit }) => {
+      const query: Record<string, unknown> = { include_url: "true" };
+      if (mediaType) query.media_type = mediaType;
+      if (limit) query.limit = limit;
+      const res = await client.request<StagedListResponse>("GET", "/uploadposts/media-uploads", { query });
+      return withLatestBatch(res);
+    })
   );
 
   const deleteTool = server.registerTool(

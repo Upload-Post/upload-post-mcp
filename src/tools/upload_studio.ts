@@ -283,7 +283,8 @@ export function registerUploadStudio(server: McpServer, client?: UploadPostMcpCl
                 : "Upload-Post video studio is ready.") +
               (scheduledDate
                 ? ` Its publish button will schedule the post for ${scheduledDate}${timezone ? ` (${timezone})` : ""}, not publish it now.`
-                : ""),
+                : "") +
+              STUDIO_LOST_HANDOFF_TEXT,
           },
         ],
       };
@@ -292,6 +293,15 @@ export function registerUploadStudio(server: McpServer, client?: UploadPostMcpCl
 
   return { tool, resource };
 }
+
+/**
+ * ChatGPT can drop the Studio's "Send to ChatGPT" follow-up message and still
+ * report it sent (agent feedback, December 2026), so the model learns here how
+ * to get the staged files back instead of asking the user to start over.
+ */
+export const STUDIO_LOST_HANDOFF_TEXT =
+  " If the user says they pressed Send to ChatGPT in the Studio but no message with the staged media URLs reached you," +
+  " call list_media_uploads and use its latest_batch.media_urls (in that order) instead of asking them to upload again.";
 
 const uploadStudioHtml = `<!doctype html>
 <html lang="en">
@@ -688,6 +698,7 @@ const uploadStudioHtml = `<!doctype html>
           </div>
           <p id="handoffHint" class="hint" hidden>Asked ChatGPT for other settings, such as a TikTok cover frame, privacy or a publish date? Use Send to ChatGPT so it publishes with them.</p>
           <pre id="result"></pre>
+          <button id="copyButton" type="button" hidden>Copy message for ChatGPT</button>
           <button id="connectButton" class="primary" type="button" hidden>Connect accounts</button>
           <button id="upgradeButton" class="primary" type="button" hidden>Upgrade plan</button>
         </section>
@@ -766,6 +777,7 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
           scheduleNote: document.getElementById("scheduleNote"),
           publishButton: document.getElementById("publishButton"),
           result: document.getElementById("result"),
+          copyButton: document.getElementById("copyButton"),
           connectButton: document.getElementById("connectButton"),
           upgradeButton: document.getElementById("upgradeButton")
         };
@@ -1617,32 +1629,86 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
           return lines.join("\\n");
         }
 
+        // The message for ChatGPT stays on screen with a copy button, even after
+        // ChatGPT says it took it: ChatGPT can drop a follow-up message and still
+        // report success (agent feedback, December 2026, mostly the iOS app), and
+        // then this text is the only way the user can hand the files over.
+        var pendingCopyText = "";
+
+        function showHandoffMessage(prompt) {
+          pendingCopyText = prompt;
+          els.result.style.display = "block";
+          els.result.textContent = prompt;
+          els.copyButton.textContent = "Copy message for ChatGPT";
+          els.copyButton.hidden = false;
+          notifyHeight();
+        }
+
+        function selectResultText() {
+          try {
+            var range = document.createRange();
+            range.selectNodeContents(els.result);
+            var selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            return true;
+          } catch (_error) {
+            return false;
+          }
+        }
+
+        async function copyHandoffMessage() {
+          var text = pendingCopyText;
+          if (!text) return;
+          var copied = false;
+          try {
+            if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText) {
+              await navigator.clipboard.writeText(text);
+              copied = true;
+            }
+          } catch (_error) {
+            copied = false;
+          }
+          if (!copied) {
+            // The chat can sandbox the clipboard; leave the text selected to copy by hand.
+            var selected = selectResultText();
+            try {
+              copied = selected && typeof document.execCommand === "function" && document.execCommand("copy");
+            } catch (_error) {
+              copied = false;
+            }
+          }
+          if (copied) {
+            els.copyButton.textContent = "Copied";
+            setStatus("Copied. Paste it in the chat and send it.", "ok");
+          } else {
+            setStatus("Select the message above, copy it, and paste it in the chat.", "warn");
+          }
+        }
+
         async function sendHandoff(urls, form) {
           var kind = state.kind;
           var api = oa();
-          var urlText = urls.length === 1 ? urls[0] : urls.join("\\n");
           var prompt = buildHandoffPrompt(kind, urls, form);
           var noun = kind === "photos" ? "images" : kind === "document" ? "PDF document" : "video";
+          showHandoffMessage(prompt);
           if (!api.sendFollowUpMessage) {
-            els.result.style.display = "block";
-            els.result.textContent =
-              "Your " + noun + " is staged. Copy and paste this URL into ChatGPT to publish:\\n" + urlText;
-            setStatus("Staged. Copy the URL below and paste it into ChatGPT.", "warn");
+            setStatus("Your " + noun + " is staged. Copy the message below and paste it into ChatGPT.", "warn");
             return;
           }
           setStatus("Sending the staged " + noun + " to ChatGPT…", "warn");
           try {
             await api.sendFollowUpMessage({ prompt: prompt });
           } catch (error) {
-            els.result.style.display = "block";
-            els.result.textContent =
-              "Your " + noun + " is staged, but ChatGPT could not receive the automatic message (" + errorDetail(error) + ").\\n" +
-              "Copy and paste this URL into ChatGPT to publish:\\n" + urlText;
-            setStatus("Staged, but couldn't send to ChatGPT automatically. Copy the URL below.", "warn");
+            setStatus(
+              "Staged, but ChatGPT could not receive it automatically (" + errorDetail(error) + "). Copy the message below and paste it in the chat.",
+              "warn"
+            );
             return;
           }
           setStatus(
-            (kind === "photos" ? "Images" : kind === "document" ? "PDF document" : "Video") + " staged and sent to ChatGPT.",
+            "Sent to ChatGPT. If ChatGPT does not answer about your " + (kind === "photos" && urls.length === 1 ? "image" : noun) +
+              " in a few seconds, tap Copy message for ChatGPT and paste it in the chat.",
             "ok"
           );
         }
@@ -1818,6 +1884,7 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
           els.publishButton.disabled = true;
           els.handoffButton.disabled = true;
           els.result.style.display = "none";
+          els.copyButton.hidden = true;
           showConnect("");
           showUpgrade(null);
           state.lastError = null;
@@ -1847,6 +1914,9 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
         });
         els.handoffButton.addEventListener("click", function () {
           runAction(handOff);
+        });
+        els.copyButton.addEventListener("click", function () {
+          copyHandoffMessage();
         });
 
         applyInitial();

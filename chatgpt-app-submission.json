@@ -356,6 +356,18 @@
         "destructive_justification": "Does not delete, overwrite, send, publish, or cancel anything."
       }
     },
+    "list_media_uploads": {
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false,
+        "destructiveHint": false
+      },
+      "justifications": {
+        "read_only_justification": "Lists the user's own temporary staged media and returns fresh read links without changing anything.",
+        "open_world_justification": "Only reads the user's private staging records and does not publish or contact external services.",
+        "destructive_justification": "Does not delete, overwrite, send, publish, or cancel anything."
+      }
+    },
     "get_media_upload": {
       "annotations": {
         "readOnlyHint": true,

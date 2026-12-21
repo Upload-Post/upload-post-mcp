@@ -94,7 +94,7 @@ The server exposes Upload-Post API tools plus one ChatGPT App UI launcher.
 | Group         | Tools |
 |---------------|-------|
 | Upload        | `upload_video`, `upload_photos`, `upload_text`, `upload_document`, `open_upload_studio`, `open_composer` (MCP Apps hosts; not exposed in ChatGPT yet) |
-| Media staging | `create_media_upload`, `complete_media_upload`, `get_media_upload`, `delete_media_upload` |
+| Media staging | `create_media_upload`, `complete_media_upload`, `get_media_upload`, `list_media_uploads`, `delete_media_upload` |
 | Status        | `get_status`, `get_job_status`, `get_history`, `get_media` |
 | Schedule      | `list_scheduled`, `cancel_scheduled`, `edit_scheduled`, `get_scheduled_post` (one post's options, preview and thumbnail; not exposed in ChatGPT yet) |
 | Analytics     | `get_analytics`, `get_total_impressions`, `get_post_analytics`, `get_cached_post_analytics`, `get_platform_metrics` |
