@@ -775,7 +775,7 @@ const called = (account, method) => account.calls.filter((c) => c[0] === method)
       "libraryButton", "dropTarget", "fileMeta", "preview", "thumbs", "profile",
       "instagramFormatField", "instagramFormat", "platforms", "caption",
       "firstComment", "handoffButton", "handoffHint", "scheduleNote", "publishButton", "result",
-      "connectButton", "upgradeButton",
+      "connectButton", "upgradeButton", "copyButton",
     ];
     const byId = Object.fromEntries(ids.map((id) => [id, makeEl("div", id)]));
     const winListeners = new Map();
@@ -910,7 +910,9 @@ const called = (account, method) => account.calls.filter((c) => c[0] === method)
 
     assert.equal(byId.result.style.display, "block");
     assert.match(byId.result.textContent, /https:\/\/r2\.example\/get\/up_vid\.mp4/, "staged video URL displayed on handoff error");
-    assert.match(byId.result.textContent, /Copy and paste/, "copy-paste guidance shown");
+    // The whole message for ChatGPT is on screen, with a button to copy it and a status that says so.
+    assert.match(byId.statusText.textContent, /Copy the message below and paste it in the chat/, "copy-paste guidance shown");
+    assert.equal(byId.copyButton.hidden, false, "copy button shown");
     const lastState = states[states.length - 1];
     assert.deepEqual(lastState.uploadPostStudio.stagedMediaUrls, ["https://r2.example/get/up_vid.mp4"], "video URL kept in widgetState");
   }
