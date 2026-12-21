@@ -358,6 +358,12 @@ const VideoPlatformOptions = z
     // Facebook
     facebookMediaType: z.enum(["REELS", "STORIES", "VIDEO"]).optional().describe("Facebook video placement."),
     facebookVideoState: z.enum(["PUBLISHED", "DRAFT"]).optional().describe("Facebook video state."),
+    facebookIsAiGenerated: z
+      .boolean()
+      .optional()
+      .describe(
+        "Label the Facebook Reel or video Story as AI-generated. Facebook has no such label for regular Page videos: it is ignored with facebookMediaType VIDEO, and when a Reel longer than 90 s is published as a Page video."
+      ),
     thumbnailUrl: z
       .string()
       .optional()
