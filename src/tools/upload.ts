@@ -8,6 +8,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { isChatGpt, localFileGuidance, showsMcpAppsViews, type SessionContext } from "../client_profile.js";
 import type { UploadPostMcpClient } from "../client.js";
 import { safeUpload } from "../connect.js";
+import { chatGptFileSchema, chatGptFileUrl, readChatGptFile, runsLater, stageChatGptFile, withoutDownloadUrls, type ChatGptFile } from "./chatgpt_files.js";
 import { normalizeTargetingOptions } from "../targeting.js";
 import { registerOwnFile, releaseOwnFile, resolveFirstCommentMedia } from "../hosted_guard.js";
 import {
@@ -534,7 +535,7 @@ export const idempotencyClock = { now: (): number => Date.now() };
  */
 function uploadIdempotencyKey(tool: string, args: unknown): string {
   const window = Math.floor(idempotencyClock.now() / IDEMPOTENCY_WINDOW_MS);
-  return `mcp-${tool}-${createHash("sha256").update(canonicalJson([window, args])).digest("hex")}`;
+  return `mcp-${tool}-${createHash("sha256").update(canonicalJson([window, withoutDownloadUrls(args)])).digest("hex")}`;
 }
 
 const REPEATED_CALL_NOTE =
@@ -750,7 +751,7 @@ const LINKEDIN_MENTIONS =
 // Kept verbatim: this is the description ChatGPT has always seen, and the
 // Studio flow depends on it. Other clients get the variant below.
 const UPLOAD_VIDEO_DESCRIPTION_CHATGPT =
-  "Publish a video to one or more platforms. Use `videoPathOrUrl` only for public/signed HTTPS URLs, or for absolute local paths when the MCP server runs on the same machine as the file. A hosted MCP server cannot publish attached files passed as `/mnt/data`, sandbox, or other mounted local paths; for those files, ALWAYS call `open_upload_studio` first so the browser stages the video, then publishes it. `videoBase64` is only for clients that can provide raw bytes directly and is capped by UPLOAD_POST_MAX_INLINE_MB (default 100). Returns a `request_id` you can poll with `get_status`. Supports per-platform overrides (tiktokPrivacyLevel, youtubePrivacyStatus, youtubePlaylistId, youtubeThumbnailUrl, youtubeTags, facebookPageId, instagramMediaType, etc.).";
+  "Publish a video to one or more platforms. Use `videoPathOrUrl` only for public/signed HTTPS URLs, or for absolute local paths when the MCP server runs on the same machine as the file. A hosted MCP server cannot publish attached files passed as `/mnt/data`, sandbox, or other mounted local paths; for a video that is in this conversation (attached by the user or generated here), pass the file itself in `videoFile`, a YouTube thumbnail image from the conversation in `youtubeThumbnailFile`, and YouTube subtitle files in `youtubeSubtitleFiles`. If the file is not in the conversation, or `videoFile` does not work, call `open_upload_studio` so the user selects it in the browser. `videoBase64` is only for clients that can provide raw bytes directly and is capped by UPLOAD_POST_MAX_INLINE_MB (default 100). Returns a `request_id` you can poll with `get_status`. Supports per-platform overrides (tiktokPrivacyLevel, youtubePrivacyStatus, youtubePlaylistId, youtubeThumbnailUrl, youtubeTags, facebookPageId, instagramMediaType, etc.).";
 
 /**
  * For hosts that render the composer view: when the direct tool fits and when
@@ -773,7 +774,7 @@ function uploadVideoDescriptionOther(ctx: SessionContext): string {
 }
 
 const VIDEO_PATH_OR_URL_DESCRIPTION_CHATGPT =
-  "Public/signed HTTPS URL of the video. Absolute local paths are supported only for local/self-hosted MCP clients sharing the same filesystem. Do not pass `/mnt/data`, sandbox, or other mounted attachment paths; use open_upload_studio instead.";
+  "Public/signed HTTPS URL of the video. Absolute local paths are supported only for local/self-hosted MCP clients sharing the same filesystem. Do not pass `/mnt/data`, sandbox, or other mounted attachment paths; use videoFile for a file of this conversation, or open_upload_studio.";
 
 const VIDEO_PATH_OR_URL_DESCRIPTION_OTHER =
   "Public/signed HTTPS URL of the video (a staged `media_url` from complete_media_upload also works). Absolute local paths are supported only for local/self-hosted MCP clients sharing the same filesystem. Never pass `/mnt/data`, sandbox, or other mounted attachment paths: the server cannot read them.";
@@ -782,7 +783,7 @@ const PER_PLATFORM_CAPTIONS =
   "One call can carry a different caption per platform: `title` is the default and `platformOptions.facebookTitle`, `platformOptions.instagramTitle`, `platformOptions.linkedinTitle`, `platformOptions.xTitle`, … override it for that platform.";
 
 const UPLOAD_PHOTOS_DESCRIPTION_CHATGPT =
-  "Publish one or more photos (single image or carousel; items are published in array order). Each item in `photosPathsOrUrls` must be a public/signed HTTPS URL (a staged `media_url` works), or an absolute local path only when the MCP server runs on the same machine as the file. A hosted MCP server cannot read images the user attached in the chat (`/mnt/data`, sandbox, or other mounted paths); for attached images, ALWAYS call `open_upload_studio` with `mediaType: \"photos\"` first so the user selects the image(s) in the browser (several for a carousel) and the Studio stages them, then either publishes them or hands back the staged media URLs in order to pass here. " +
+  "Publish one or more photos (single image or carousel; items are published in array order). Each item in `photosPathsOrUrls` must be a public/signed HTTPS URL (a staged `media_url` works), or an absolute local path only when the MCP server runs on the same machine as the file. A hosted MCP server cannot read images the user attached in the chat (`/mnt/data`, sandbox, or other mounted paths); for images that are in this conversation (attached by the user or generated here), pass the files themselves in `photoFiles`, in carousel order. If they are not in the conversation, or `photoFiles` does not work, call `open_upload_studio` with `mediaType: \"photos\"` so the user selects the image(s) in the browser (several for a carousel) and the Studio stages them, then either publishes them or hands back the staged media URLs in order to pass here. " +
   PER_PLATFORM_CAPTIONS +
   " " +
   BLUESKY_PHOTO_LIMITS +
@@ -819,10 +820,118 @@ const UPLOAD_DOCUMENT_DESCRIPTION =
 // ChatGPT only: the Studio is the way to publish a PDF the user attached.
 const UPLOAD_DOCUMENT_DESCRIPTION_CHATGPT =
   UPLOAD_DOCUMENT_DESCRIPTION +
-  " `documentPathOrUrl` must be a public or signed HTTPS URL (a Google Drive link shared with anyone with the link works). For a PDF the user attached in the chat or keeps on their device, call open_upload_studio with mediaType \"document\" instead of passing /mnt/data or another mounted path: a hosted MCP server cannot read those files.";
+  " `documentPathOrUrl` must be a public or signed HTTPS URL (a Google Drive link shared with anyone with the link works). For a document that is in this conversation (attached or generated here), pass the file itself in `documentFile`. For a PDF the user keeps on their device, or if `documentFile` does not work, call open_upload_studio with mediaType \"document\". Never pass /mnt/data or another mounted path: a hosted MCP server cannot read those files.";
 
 const HOSTED_PATH_STUDIO_PHOTOS =
-  "The MCP server cannot read mounted paths such as /mnt/data, so it cannot see images attached in the chat. Call open_upload_studio with mediaType \"photos\" so the user can select the image(s) in the browser (several for a carousel). The Studio stages them through Upload-Post and publishes them, or returns the staged media URLs in order; pass those URLs to upload_photos.";
+  "The MCP server cannot read mounted paths such as /mnt/data, so pass images of this conversation in `photoFiles`. If that does not work, call open_upload_studio with mediaType \"photos\" so the user can select the image(s) in the browser (several for a carousel). The Studio stages them through Upload-Post and publishes them, or returns the staged media URLs in order; pass those URLs to upload_photos.";
+
+// ChatGPT only: files of the conversation (see chatgpt_files.ts).
+const VIDEO_FILE_FIELDS = ["videoFile", "youtubeThumbnailFile", "youtubeSubtitleFiles"];
+const PHOTO_FILE_FIELDS = ["photoFiles"];
+const DOCUMENT_FILE_FIELDS = ["documentFile"];
+
+function uploadVideoShapeChatGpt() {
+  return {
+    ...uploadVideoShape(VIDEO_PATH_OR_URL_DESCRIPTION_CHATGPT),
+    videoFile: chatGptFileSchema()
+      .optional()
+      .describe("The video, when it is a file of this conversation (attached or generated here). Provide this OR videoPathOrUrl."),
+    youtubeThumbnailFile: chatGptFileSchema()
+      .optional()
+      .describe(
+        "Custom YouTube thumbnail, when it is an image of this conversation. For an image at a URL use platformOptions.youtubeThumbnailUrl instead."
+      ),
+    youtubeSubtitleFiles: z
+      .array(chatGptFileSchema())
+      .min(1)
+      .max(20)
+      .optional()
+      .describe(
+        "YouTube subtitle tracks, when they are files of this conversation (.srt, .vtt, .sbv, .sub, .ass, .ssa, .ttml). Give the language of each one in youtubeSubtitleLanguages. For subtitles at a URL use platformOptions.youtubeSubtitles instead."
+      ),
+    youtubeSubtitleLanguages: z
+      .array(z.string())
+      .optional()
+      .describe("BCP-47 language of each file of youtubeSubtitleFiles, in the same order, e.g. ['en', 'es']."),
+  };
+}
+
+function uploadPhotosShape() {
+  return {
+    photosPathsOrUrls: z
+      .array(z.string())
+      .min(1)
+      .describe(
+        "Photo URLs (or same-machine local paths), in carousel order. Never `/mnt/data` or sandbox attachment paths."
+      ),
+    user: z.string(),
+    platforms: z
+      .array(PhotoPlatform)
+      .min(1)
+      .describe("Required array of platform identifiers."),
+    title: z.string().optional(),
+    description: z.string().optional().describe(GENERIC_DESCRIPTION),
+    firstComment: z
+      .string()
+      .optional()
+      .describe(
+        FIRST_COMMENT_DESCRIPTION
+      ),
+    altText: z.string().optional(),
+    ...schedulingFields,
+    platformOptions: PhotoPlatformOptions.optional(),
+  };
+}
+
+function uploadPhotosShapeChatGpt() {
+  const shape = uploadPhotosShape();
+  return {
+    ...shape,
+    photosPathsOrUrls: shape.photosPathsOrUrls.optional(),
+    photoFiles: z
+      .array(chatGptFileSchema())
+      .min(1)
+      .optional()
+      .describe(
+        "The images, in carousel order, when they are files of this conversation (attached or generated here). Provide this OR photosPathsOrUrls."
+      ),
+  };
+}
+
+function uploadDocumentShape() {
+  return {
+    documentPathOrUrl: z.string(),
+    title: z.string(),
+    user: z.string(),
+    description: z.string().optional(),
+    firstComment: z
+      .string()
+      .optional()
+      .describe("Comment posted under the document post right after publishing (e.g. the link you kept out of the post text). Cannot be changed once the post is scheduled."),
+    linkedinVisibility: z
+      .enum(["PUBLIC", "CONNECTIONS", "LOGGED_IN", "CONTAINER"])
+      .optional(),
+    targetLinkedinPageId: z.string().optional(),
+    ...schedulingFields,
+  };
+}
+
+function uploadDocumentShapeChatGpt() {
+  const shape = uploadDocumentShape();
+  return {
+    ...shape,
+    documentPathOrUrl: shape.documentPathOrUrl.optional(),
+    documentFile: chatGptFileSchema()
+      .optional()
+      .describe("The document, when it is a file of this conversation (attached or generated here). Provide this OR documentPathOrUrl."),
+  };
+}
+
+/** `_meta` for the clients that get no file parameters. */
+function withoutFileParams(meta: Record<string, unknown> | undefined): Record<string, unknown> {
+  const { "openai/fileParams": _fileParams, ...rest } = meta ?? {};
+  return rest;
+}
 
 export function registerUploadTools(
   server: McpServer,
@@ -834,7 +943,7 @@ export function registerUploadTools(
     {
       title: "Upload video",
       description: UPLOAD_VIDEO_DESCRIPTION_CHATGPT,
-      inputSchema: uploadVideoShape(VIDEO_PATH_OR_URL_DESCRIPTION_CHATGPT),
+      inputSchema: uploadVideoShapeChatGpt(),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Upload video",
@@ -847,21 +956,32 @@ export function registerUploadTools(
           visibility: ["model", "app"],
         },
         "openai/widgetAccessible": true,
+        "openai/fileParams": VIDEO_FILE_FIELDS,
         "openai/toolInvocation/invoking": "Uploading video…",
         "openai/toolInvocation/invoked": "Upload started",
       },
     },
     safeUpload(client, async (args) => {
-      const { videoPathOrUrl, videoBase64, videoFilename, platformOptions, ...rest } =
+      const { videoPathOrUrl: videoUrlArg, videoFile, youtubeThumbnailFile, youtubeSubtitleFiles, youtubeSubtitleLanguages, videoBase64, videoFilename, platformOptions: optionsArg, ...rest } =
         args as {
           videoPathOrUrl?: string;
+          videoFile?: ChatGptFile;
+          youtubeThumbnailFile?: ChatGptFile;
+          youtubeSubtitleFiles?: ChatGptFile[];
+          youtubeSubtitleLanguages?: string[];
           videoBase64?: string;
           videoFilename?: string;
           platformOptions?: Record<string, unknown>;
           [k: string]: unknown;
         };
+      if (videoFile && (videoUrlArg || videoBase64)) {
+        throw new Error("Provide only one of videoFile, videoPathOrUrl or videoBase64.");
+      }
+      const videoPathOrUrl = videoFile ? chatGptFileUrl(videoFile, "videoFile") : videoUrlArg;
       if (!videoPathOrUrl && !videoBase64) {
-        throw new Error("Provide either videoPathOrUrl or videoBase64.");
+        throw new Error(
+          isChatGpt(ctx) ? "Provide videoFile, videoPathOrUrl or videoBase64." : "Provide either videoPathOrUrl or videoBase64."
+        );
       }
       if (videoPathOrUrl && videoBase64) {
         throw new Error(
@@ -871,9 +991,35 @@ export function registerUploadTools(
       if (videoPathOrUrl && looksLikeHostedAttachmentPath(videoPathOrUrl)) {
         throw new Error(
           isChatGpt(ctx)
-            ? "This looks like a hosted attachment path. The MCP server cannot read mounted paths such as /mnt/data. Use open_upload_studio so the user can select the file in the browser and stage it through Upload-Post, then publish from the returned media URL."
+            ? "This looks like a hosted attachment path. The MCP server cannot read mounted paths such as /mnt/data. Pass a file of this conversation in `videoFile`. If that does not work, use open_upload_studio so the user can select the file in the browser and stage it through Upload-Post, then publish from the returned media URL."
             : "This looks like a hosted attachment path. The MCP server cannot read mounted paths such as /mnt/data. " + localFileGuidance(ctx)
         );
+      }
+
+      if (youtubeThumbnailFile && optionsArg?.youtubeThumbnailUrl) {
+        throw new Error("Provide only one of youtubeThumbnailFile or platformOptions.youtubeThumbnailUrl.");
+      }
+      if (youtubeSubtitleFiles && optionsArg?.youtubeSubtitles) {
+        throw new Error("Provide only one of youtubeSubtitleFiles or platformOptions.youtubeSubtitles.");
+      }
+      if ((youtubeSubtitleFiles?.length ?? 0) !== (youtubeSubtitleLanguages?.length ?? 0)) {
+        throw new Error("Provide one language in youtubeSubtitleLanguages for each file of youtubeSubtitleFiles.");
+      }
+      // Sent as a file: a link would be dead if the upload waits (YouTube's
+      // daily limit, a retry, a scheduled date), and the API keeps files.
+      const youtubeThumbnail = youtubeThumbnailFile
+        ? await readChatGptFile(youtubeThumbnailFile, "youtubeThumbnailFile")
+        : undefined;
+      let platformOptions = optionsArg;
+      if (youtubeSubtitleFiles) {
+        const tracks: Array<{ language: string; url: string }> = [];
+        for (const [i, file] of youtubeSubtitleFiles.entries()) {
+          tracks.push({
+            language: (youtubeSubtitleLanguages as string[])[i],
+            url: await stageChatGptFile(client, file, "subtitle", "youtubeSubtitleFiles"),
+          });
+        }
+        platformOptions = { ...optionsArg, youtubeSubtitles: tracks };
       }
 
       const options = {
@@ -881,6 +1027,7 @@ export function registerUploadTools(
           ...(rest as Record<string, unknown>),
           ...(platformOptions ?? {}),
         })),
+        ...(youtubeThumbnail ? { youtubeThumbnail } : {}),
         asyncUpload: asyncUploadDefault(rest.asyncUpload),
         idempotencyKey: uploadIdempotencyKey("upload_video", args),
       } as never;
@@ -911,30 +1058,7 @@ export function registerUploadTools(
     {
       title: "Upload photos / carousel",
       description: UPLOAD_PHOTOS_DESCRIPTION_CHATGPT,
-      inputSchema: {
-        photosPathsOrUrls: z
-          .array(z.string())
-          .min(1)
-          .describe(
-            "Photo URLs (or same-machine local paths), in carousel order. Never `/mnt/data` or sandbox attachment paths."
-          ),
-        user: z.string(),
-        platforms: z
-          .array(PhotoPlatform)
-          .min(1)
-          .describe("Required array of platform identifiers."),
-        title: z.string().optional(),
-        description: z.string().optional().describe(GENERIC_DESCRIPTION),
-        firstComment: z
-          .string()
-          .optional()
-          .describe(
-            FIRST_COMMENT_DESCRIPTION
-          ),
-        altText: z.string().optional(),
-        ...schedulingFields,
-        platformOptions: PhotoPlatformOptions.optional(),
-      },
+      inputSchema: uploadPhotosShapeChatGpt(),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Upload photos / carousel",
@@ -948,16 +1072,23 @@ export function registerUploadTools(
         },
         // The Upload Studio publishes staged images through this tool.
         "openai/widgetAccessible": true,
+        "openai/fileParams": PHOTO_FILE_FIELDS,
         "openai/toolInvocation/invoking": "Uploading photos…",
         "openai/toolInvocation/invoked": "Upload started",
       },
     },
     safeUpload(client, async (args) => {
-      const { photosPathsOrUrls, platformOptions, ...rest } = args as {
-        photosPathsOrUrls: string[];
+      const { photosPathsOrUrls: photoUrlsArg, photoFiles, platformOptions, ...rest } = args as {
+        photosPathsOrUrls?: string[];
+        photoFiles?: ChatGptFile[];
         platformOptions?: Record<string, unknown>;
         [k: string]: unknown;
       };
+      if (photoFiles && photoUrlsArg) {
+        throw new Error("Provide only one of photoFiles or photosPathsOrUrls, with every image in it.");
+      }
+      const photosPathsOrUrls = photoFiles ? photoFiles.map((file) => chatGptFileUrl(file, "photoFiles")) : photoUrlsArg;
+      if (!photosPathsOrUrls) throw new Error("Provide photoFiles or photosPathsOrUrls.");
       const hosted = photosPathsOrUrls.filter(
         (item) => typeof item === "string" && looksLikeHostedAttachmentPath(item)
       );
@@ -1039,21 +1170,7 @@ export function registerUploadTools(
     {
       title: "Upload document (LinkedIn)",
       description: UPLOAD_DOCUMENT_DESCRIPTION_CHATGPT,
-      inputSchema: {
-        documentPathOrUrl: z.string(),
-        title: z.string(),
-        user: z.string(),
-        description: z.string().optional(),
-        firstComment: z
-          .string()
-          .optional()
-          .describe("Comment posted under the document post right after publishing (e.g. the link you kept out of the post text). Cannot be changed once the post is scheduled."),
-        linkedinVisibility: z
-          .enum(["PUBLIC", "CONNECTIONS", "LOGGED_IN", "CONTAINER"])
-          .optional(),
-        targetLinkedinPageId: z.string().optional(),
-        ...schedulingFields,
-      },
+      inputSchema: uploadDocumentShapeChatGpt(),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Upload document (LinkedIn)",
@@ -1067,19 +1184,30 @@ export function registerUploadTools(
         },
         // The Upload Studio publishes a staged PDF through this tool.
         "openai/widgetAccessible": true,
+        "openai/fileParams": DOCUMENT_FILE_FIELDS,
         "openai/toolInvocation/invoking": "Uploading document…",
         "openai/toolInvocation/invoked": "Upload started",
       },
     },
     safeUpload(client, async (args) => {
-      const { documentPathOrUrl, ...rest } = args as {
-        documentPathOrUrl: string;
+      const { documentPathOrUrl: documentUrlArg, documentFile, ...rest } = args as {
+        documentPathOrUrl?: string;
+        documentFile?: ChatGptFile;
         [k: string]: unknown;
       };
+      if (documentFile && documentUrlArg) {
+        throw new Error("Provide only one of documentFile or documentPathOrUrl.");
+      }
+      const documentPathOrUrl = !documentFile
+        ? documentUrlArg
+        : runsLater(rest)
+          ? await stageChatGptFile(client, documentFile, "document", "documentFile")
+          : chatGptFileUrl(documentFile, "documentFile");
+      if (!documentPathOrUrl) throw new Error("Provide documentFile or documentPathOrUrl.");
       if (looksLikeHostedAttachmentPath(documentPathOrUrl)) {
         throw new Error(
           isChatGpt(ctx)
-            ? 'This looks like a hosted attachment path. The MCP server cannot read mounted paths such as /mnt/data. Call open_upload_studio with mediaType "document" so the user can select the PDF in the browser; the Studio stages it and publishes it with upload_document (or returns the staged media URL to pass here).'
+            ? 'This looks like a hosted attachment path. The MCP server cannot read mounted paths such as /mnt/data. Pass a file of this conversation in `documentFile`. If that does not work, call open_upload_studio with mediaType "document" so the user can select the PDF in the browser; the Studio stages it and publishes it with upload_document (or returns the staged media URL to pass here).'
             : "This looks like a hosted attachment path. The MCP server cannot read mounted paths such as /mnt/data. " + localFileGuidance(ctx)
         );
       }
@@ -1103,9 +1231,18 @@ export function registerUploadTools(
       uploadVideoTool.update({
         description: uploadVideoDescriptionOther(profileCtx),
         paramsSchema: uploadVideoShape(VIDEO_PATH_OR_URL_DESCRIPTION_OTHER),
+        _meta: withoutFileParams(uploadVideoTool._meta),
       });
-      uploadPhotosTool.update({ description: uploadPhotosDescriptionOther(profileCtx) });
-      uploadDocumentTool.update({ description: UPLOAD_DOCUMENT_DESCRIPTION });
+      uploadPhotosTool.update({
+        description: uploadPhotosDescriptionOther(profileCtx),
+        paramsSchema: uploadPhotosShape(),
+        _meta: withoutFileParams(uploadPhotosTool._meta),
+      });
+      uploadDocumentTool.update({
+        description: UPLOAD_DOCUMENT_DESCRIPTION,
+        paramsSchema: uploadDocumentShape(),
+        _meta: withoutFileParams(uploadDocumentTool._meta),
+      });
       uploadTextTool.update({
         description: showsMcpAppsViews(profileCtx)
           ? `${UPLOAD_TEXT_DESCRIPTION} ${COMPOSER_NOTE_TEXT} ${REPEATED_CALL_NOTE}`

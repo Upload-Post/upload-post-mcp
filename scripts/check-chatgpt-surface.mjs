@@ -6,6 +6,8 @@
  *   - ChatGPT gets the Studio widget (open_upload_studio, delete_media_upload)
  *     instead of the MCP Apps composer (open_composer, create_composer_session);
  *   - upload/staging tool texts point ChatGPT at the Studio;
+ *   - the upload tools take files of the conversation from ChatGPT
+ *     (`openai/fileParams`), so there the URL fields are optional;
  *   - ChatGPT gets no confirmation gates (it confirms every write itself);
  *   - OpenAI's scanner refuses a tool with an operation that is not exposed on
  *     its own, so ChatGPT's bluesky_read, TikTok Ads and Pinterest Ads tools
@@ -92,6 +94,13 @@ const PASSTHROUGH = {
 };
 const PINTEREST_PATH_IDS = ["board_id", "section_id", "pin_id", "media_id", "username", "region", "trend_type"];
 
+// ChatGPT hands over files of the conversation in these (_meta["openai/fileParams"]).
+const FILE_PARAMS = {
+  upload_video: ["videoFile", "youtubeThumbnailFile", "youtubeSubtitleFiles"],
+  upload_photos: ["photoFiles"],
+  upload_document: ["documentFile"],
+};
+
 const names = (list) => list.map((t) => t.name).sort();
 const strip = (t) => {
   const { description, _meta, ...rest } = t;
@@ -162,7 +171,12 @@ for (const caps of [undefined, MCP_APPS_CAPS]) {
       continue;
     }
     if (TEXT_MAY_DIFFER.has(tool.name)) {
-      assert.deepEqual(Object.keys(strip(mine).inputSchema.properties ?? {}).sort(), Object.keys(strip(tool).inputSchema.properties ?? {}).sort(), `ChatGPT's ${tool.name} takes the same parameters (${label})`);
+      const files = FILE_PARAMS[tool.name] ?? [];
+      const chatgptOnly = tool.name === "upload_video" ? [...files, "youtubeSubtitleLanguages"] : files;
+      assert.deepEqual(mine._meta?.["openai/fileParams"] ?? [], files, `ChatGPT's ${tool.name} declares its file parameters (${label})`);
+      assert.equal(tool._meta?.["openai/fileParams"], undefined, `other clients' ${tool.name} declares none (${label})`);
+      for (const f of chatgptOnly) assert.ok(!(f in tool.inputSchema.properties), `other clients' ${tool.name} has no ${f} (${label})`);
+      assert.deepEqual(Object.keys(strip(mine).inputSchema.properties ?? {}).filter((k) => !chatgptOnly.includes(k)).sort(), Object.keys(strip(tool).inputSchema.properties ?? {}).sort(), `ChatGPT's ${tool.name} takes the same parameters (${label})`);
       continue;
     }
     assert.deepEqual(strip(mine), strip(tool), `ChatGPT's ${tool.name} has the same schema (${label})`);
