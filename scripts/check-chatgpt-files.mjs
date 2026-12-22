@@ -61,7 +61,7 @@ for (const tool of tools) {
     assert.ok(!(tool.inputSchema.required ?? []).includes(name), `${tool.name}.${name} is optional`);
   }
 }
-assert.equal(fields, 4);
+assert.equal(fields, 5);
 
 const file = (id, extra = {}) => ({ download_url: `https://files.example/${id}?sig=1`, file_id: id, ...extra });
 async function call(name, args) {
@@ -111,6 +111,23 @@ r = await call("upload_document", { ...later, documentFile: file("d", { file_nam
 assert.equal(r.sent.media, "https://r2.example/staged");
 assert.equal(staged.at(-1).content_type, "application/pdf");
 
+// Subtitles always go through staging, named so the API knows their format.
+r = await call("upload_video", {
+  ...video,
+  youtubeSubtitleFiles: [file("s1", { file_name: "es.srt", mime_type: "application/octet-stream" }), file("s2", { mime_type: "text/vtt" })],
+  youtubeSubtitleLanguages: ["es", "en"],
+});
+assert.equal(r.error, undefined);
+assert.deepEqual(r.sent.options.youtubeSubtitles, [
+  { language: "es", url: "https://r2.example/staged" },
+  { language: "en", url: "https://r2.example/staged" },
+]);
+assert.deepEqual(staged.slice(-2).map((s) => [s.filename, s.content_type, s.media_type]), [
+  ["es.srt", "application/x-subrip", "subtitle"],
+  ["subtitles.vtt", "text/vtt", "subtitle"],
+]);
+assert.ok(!("youtubeSubtitleFiles" in r.sent.options) && !("youtubeSubtitleLanguages" in r.sent.options));
+
 // URLs still work as before.
 r = await call("upload_video", { platforms: ["youtube"], videoPathOrUrl: "https://example.com/v.mp4" });
 assert.equal(r.sent.media, "https://example.com/v.mp4");
@@ -121,6 +138,7 @@ for (const [name, args, expected] of [
   ["upload_video", { platforms: ["youtube"] }, /Provide videoFile/],
   ["upload_video", { platforms: ["youtube"], videoFile: { download_url: "/mnt/data/v.mp4", file_id: "v" } }, /open_upload_studio/],
   ["upload_video", { ...video, youtubeThumbnailFile: file("t"), platformOptions: { youtubeThumbnailUrl: "https://example.com/t.png" } }, /only one of/],
+  ["upload_video", { ...video, youtubeSubtitleFiles: [file("s")] }, /one language/],
   ["upload_photos", { platforms: ["instagram"] }, /Provide photoFiles/],
   ["upload_photos", { platforms: ["instagram"], photoFiles: [file("a")], photosPathsOrUrls: ["https://example.com/b.jpg"] }, /only one of/],
   ["upload_document", {}, /Provide documentFile/],

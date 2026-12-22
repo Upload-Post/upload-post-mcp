@@ -57,6 +57,18 @@ export function withoutDownloadUrls(args: unknown): unknown {
   );
 }
 
+const SUBTITLE_TYPES: Record<string, string> = {
+  srt: "application/x-subrip",
+  vtt: "text/vtt",
+  sbv: "text/plain",
+  sub: "text/x-subviewer",
+  ass: "text/x-ass",
+  ssa: "text/x-ssa",
+  ttml: "application/ttml+xml",
+  dfxp: "application/ttml+xml",
+  lrc: "application/x-subtitle-lrc",
+};
+
 const EXTENSION_TYPES: Record<string, string> = {
   jpg: "image/jpeg",
   jpeg: "image/jpeg",
@@ -80,11 +92,13 @@ function extensionOf(name: string | undefined): string {
  * queued post: the API parks its own copy of those only when they come from
  * our staging, and ChatGPT's link would be dead by the time the post runs.
  * (Videos and photos are always copied when the post is created.)
+ * Subtitles always go this way: the API tells their format from the file name
+ * in the URL, which ChatGPT's links do not carry.
  */
 export async function stageChatGptFile(
   client: UploadPostMcpClient,
   file: ChatGptFile,
-  mediaType: "image" | "document",
+  mediaType: "image" | "document" | "subtitle",
   field: string
 ): Promise<string> {
   const downloaded = await downloadPublicUrl(chatGptFileUrl(file, field), field);
@@ -95,11 +109,30 @@ export async function stageChatGptFile(
     downloaded.contentType,
     EXTENSION_TYPES[extensionOf(downloaded.filename)],
   ].find((type) => !generic(type));
+  if (mediaType === "subtitle") return stage(client, downloaded.buffer, subtitleName(file), field, mediaType);
   const contentType = known ?? (mediaType === "image" ? "image/png" : "application/pdf");
   const extension = Object.keys(EXTENSION_TYPES).find((ext) => EXTENSION_TYPES[ext] === contentType);
   const filename =
     file.file_name && extensionOf(file.file_name) ? file.file_name : `chatgpt-${mediaType}${extension ? `.${extension}` : ""}`;
 
+  return stage(client, downloaded.buffer, { filename, contentType }, field, mediaType);
+}
+
+function subtitleName(file: ChatGptFile): { filename: string; contentType: string } {
+  const extension = extensionOf(file.file_name);
+  if (SUBTITLE_TYPES[extension]) return { filename: file.file_name as string, contentType: SUBTITLE_TYPES[extension] };
+  return /vtt/i.test(file.mime_type ?? "")
+    ? { filename: "subtitles.vtt", contentType: SUBTITLE_TYPES.vtt }
+    : { filename: "subtitles.srt", contentType: SUBTITLE_TYPES.srt };
+}
+
+async function stage(
+  client: UploadPostMcpClient,
+  bytes: Buffer,
+  { filename, contentType }: { filename: string; contentType: string },
+  field: string,
+  mediaType: "image" | "document" | "subtitle"
+): Promise<string> {
   const created = await client.request<{ upload_id?: string; upload_url?: string; headers?: Record<string, string> }>(
     "POST",
     "/uploadposts/media-uploads",
@@ -107,15 +140,15 @@ export async function stageChatGptFile(
       body: {
         filename,
         content_type: contentType,
-        content_length: downloaded.buffer.length,
+        content_length: bytes.length,
         media_type: mediaType,
         source: "mcp_chatgpt_file",
       },
     }
   );
-  if (!created?.upload_url || !created.upload_id) throw new Error(`\`${field}\`: could not store the file for the scheduled post.`);
+  if (!created?.upload_url || !created.upload_id) throw new Error(`\`${field}\`: could not store the file in Upload-Post.`);
   try {
-    await axios.put(created.upload_url, downloaded.buffer, {
+    await axios.put(created.upload_url, bytes, {
       headers: { "Content-Type": contentType, ...(created.headers ?? {}) },
       timeout: 120_000,
       maxBodyLength: Infinity,
@@ -123,10 +156,10 @@ export async function stageChatGptFile(
     });
   } catch {
     // The axios error carries the signed upload URL: keep it out of the answer.
-    throw new Error(`\`${field}\`: could not store the file for the scheduled post. Try again.`);
+    throw new Error(`\`${field}\`: could not store the file in Upload-Post. Try again.`);
   }
   const done = await client.request<{ media_url?: string }>("POST", `/uploadposts/media-uploads/${created.upload_id}/complete`);
-  if (!done?.media_url) throw new Error(`\`${field}\`: could not store the file for the scheduled post.`);
+  if (!done?.media_url) throw new Error(`\`${field}\`: could not store the file in Upload-Post.`);
   return done.media_url;
 }
 

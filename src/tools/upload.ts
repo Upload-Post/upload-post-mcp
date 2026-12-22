@@ -751,7 +751,7 @@ const LINKEDIN_MENTIONS =
 // Kept verbatim: this is the description ChatGPT has always seen, and the
 // Studio flow depends on it. Other clients get the variant below.
 const UPLOAD_VIDEO_DESCRIPTION_CHATGPT =
-  "Publish a video to one or more platforms. Use `videoPathOrUrl` only for public/signed HTTPS URLs, or for absolute local paths when the MCP server runs on the same machine as the file. A hosted MCP server cannot publish attached files passed as `/mnt/data`, sandbox, or other mounted local paths; for a video that is in this conversation (attached by the user or generated here), pass the file itself in `videoFile`, and a YouTube thumbnail image from the conversation in `youtubeThumbnailFile`. If the file is not in the conversation, or `videoFile` does not work, call `open_upload_studio` so the user selects it in the browser. `videoBase64` is only for clients that can provide raw bytes directly and is capped by UPLOAD_POST_MAX_INLINE_MB (default 100). Returns a `request_id` you can poll with `get_status`. Supports per-platform overrides (tiktokPrivacyLevel, youtubePrivacyStatus, youtubePlaylistId, youtubeThumbnailUrl, youtubeTags, facebookPageId, instagramMediaType, etc.).";
+  "Publish a video to one or more platforms. Use `videoPathOrUrl` only for public/signed HTTPS URLs, or for absolute local paths when the MCP server runs on the same machine as the file. A hosted MCP server cannot publish attached files passed as `/mnt/data`, sandbox, or other mounted local paths; for a video that is in this conversation (attached by the user or generated here), pass the file itself in `videoFile`, a YouTube thumbnail image from the conversation in `youtubeThumbnailFile`, and YouTube subtitle files in `youtubeSubtitleFiles`. If the file is not in the conversation, or `videoFile` does not work, call `open_upload_studio` so the user selects it in the browser. `videoBase64` is only for clients that can provide raw bytes directly and is capped by UPLOAD_POST_MAX_INLINE_MB (default 100). Returns a `request_id` you can poll with `get_status`. Supports per-platform overrides (tiktokPrivacyLevel, youtubePrivacyStatus, youtubePlaylistId, youtubeThumbnailUrl, youtubeTags, facebookPageId, instagramMediaType, etc.).";
 
 /**
  * For hosts that render the composer view: when the direct tool fits and when
@@ -826,7 +826,7 @@ const HOSTED_PATH_STUDIO_PHOTOS =
   "The MCP server cannot read mounted paths such as /mnt/data, so pass images of this conversation in `photoFiles`. If that does not work, call open_upload_studio with mediaType \"photos\" so the user can select the image(s) in the browser (several for a carousel). The Studio stages them through Upload-Post and publishes them, or returns the staged media URLs in order; pass those URLs to upload_photos.";
 
 // ChatGPT only: files of the conversation (see chatgpt_files.ts).
-const VIDEO_FILE_FIELDS = ["videoFile", "youtubeThumbnailFile"];
+const VIDEO_FILE_FIELDS = ["videoFile", "youtubeThumbnailFile", "youtubeSubtitleFiles"];
 const PHOTO_FILE_FIELDS = ["photoFiles"];
 const DOCUMENT_FILE_FIELDS = ["documentFile"];
 
@@ -841,6 +841,18 @@ function uploadVideoShapeChatGpt() {
       .describe(
         "Custom YouTube thumbnail, when it is an image of this conversation. For an image at a URL use platformOptions.youtubeThumbnailUrl instead."
       ),
+    youtubeSubtitleFiles: z
+      .array(chatGptFileSchema())
+      .min(1)
+      .max(20)
+      .optional()
+      .describe(
+        "YouTube subtitle tracks, when they are files of this conversation (.srt, .vtt, .sbv, .sub, .ass, .ssa, .ttml). Give the language of each one in youtubeSubtitleLanguages. For subtitles at a URL use platformOptions.youtubeSubtitles instead."
+      ),
+    youtubeSubtitleLanguages: z
+      .array(z.string())
+      .optional()
+      .describe("BCP-47 language of each file of youtubeSubtitleFiles, in the same order, e.g. ['en', 'es']."),
   };
 }
 
@@ -950,11 +962,13 @@ export function registerUploadTools(
       },
     },
     safeUpload(client, async (args) => {
-      const { videoPathOrUrl: videoUrlArg, videoFile, youtubeThumbnailFile, videoBase64, videoFilename, platformOptions: optionsArg, ...rest } =
+      const { videoPathOrUrl: videoUrlArg, videoFile, youtubeThumbnailFile, youtubeSubtitleFiles, youtubeSubtitleLanguages, videoBase64, videoFilename, platformOptions: optionsArg, ...rest } =
         args as {
           videoPathOrUrl?: string;
           videoFile?: ChatGptFile;
           youtubeThumbnailFile?: ChatGptFile;
+          youtubeSubtitleFiles?: ChatGptFile[];
+          youtubeSubtitleLanguages?: string[];
           videoBase64?: string;
           videoFilename?: string;
           platformOptions?: Record<string, unknown>;
@@ -985,7 +999,13 @@ export function registerUploadTools(
       if (youtubeThumbnailFile && optionsArg?.youtubeThumbnailUrl) {
         throw new Error("Provide only one of youtubeThumbnailFile or platformOptions.youtubeThumbnailUrl.");
       }
-      const platformOptions = youtubeThumbnailFile
+      if (youtubeSubtitleFiles && optionsArg?.youtubeSubtitles) {
+        throw new Error("Provide only one of youtubeSubtitleFiles or platformOptions.youtubeSubtitles.");
+      }
+      if ((youtubeSubtitleFiles?.length ?? 0) !== (youtubeSubtitleLanguages?.length ?? 0)) {
+        throw new Error("Provide one language in youtubeSubtitleLanguages for each file of youtubeSubtitleFiles.");
+      }
+      const withThumbnail = youtubeThumbnailFile
         ? {
             ...optionsArg,
             youtubeThumbnailUrl: runsLater(rest)
@@ -993,6 +1013,17 @@ export function registerUploadTools(
               : chatGptFileUrl(youtubeThumbnailFile, "youtubeThumbnailFile"),
           }
         : optionsArg;
+      let platformOptions = withThumbnail;
+      if (youtubeSubtitleFiles) {
+        const tracks: Array<{ language: string; url: string }> = [];
+        for (const [i, file] of youtubeSubtitleFiles.entries()) {
+          tracks.push({
+            language: (youtubeSubtitleLanguages as string[])[i],
+            url: await stageChatGptFile(client, file, "subtitle", "youtubeSubtitleFiles"),
+          });
+        }
+        platformOptions = { ...withThumbnail, youtubeSubtitles: tracks };
+      }
 
       const options = {
         ...(await resolvePlatformRouting(client, {

@@ -96,7 +96,7 @@ const PINTEREST_PATH_IDS = ["board_id", "section_id", "pin_id", "media_id", "use
 
 // ChatGPT hands over files of the conversation in these (_meta["openai/fileParams"]).
 const FILE_PARAMS = {
-  upload_video: ["videoFile", "youtubeThumbnailFile"],
+  upload_video: ["videoFile", "youtubeThumbnailFile", "youtubeSubtitleFiles"],
   upload_photos: ["photoFiles"],
   upload_document: ["documentFile"],
 };
@@ -172,10 +172,11 @@ for (const caps of [undefined, MCP_APPS_CAPS]) {
     }
     if (TEXT_MAY_DIFFER.has(tool.name)) {
       const files = FILE_PARAMS[tool.name] ?? [];
+      const chatgptOnly = tool.name === "upload_video" ? [...files, "youtubeSubtitleLanguages"] : files;
       assert.deepEqual(mine._meta?.["openai/fileParams"] ?? [], files, `ChatGPT's ${tool.name} declares its file parameters (${label})`);
       assert.equal(tool._meta?.["openai/fileParams"], undefined, `other clients' ${tool.name} declares none (${label})`);
-      for (const f of files) assert.ok(!(f in tool.inputSchema.properties), `other clients' ${tool.name} has no ${f} (${label})`);
-      assert.deepEqual(Object.keys(strip(mine).inputSchema.properties ?? {}).filter((k) => !files.includes(k)).sort(), Object.keys(strip(tool).inputSchema.properties ?? {}).sort(), `ChatGPT's ${tool.name} takes the same parameters (${label})`);
+      for (const f of chatgptOnly) assert.ok(!(f in tool.inputSchema.properties), `other clients' ${tool.name} has no ${f} (${label})`);
+      assert.deepEqual(Object.keys(strip(mine).inputSchema.properties ?? {}).filter((k) => !chatgptOnly.includes(k)).sort(), Object.keys(strip(tool).inputSchema.properties ?? {}).sort(), `ChatGPT's ${tool.name} takes the same parameters (${label})`);
       continue;
     }
     assert.deepEqual(strip(mine), strip(tool), `ChatGPT's ${tool.name} has the same schema (${label})`);
