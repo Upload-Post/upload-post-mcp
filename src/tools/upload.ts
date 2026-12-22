@@ -823,9 +823,11 @@ const UPLOAD_DOCUMENT_DESCRIPTION_CHATGPT =
   " `documentPathOrUrl` must be a public or signed HTTPS URL (a Google Drive link shared with anyone with the link works). For a document that is in this conversation (attached or generated here), pass the file itself in `documentFile`. For a PDF the user keeps on their device, or if `documentFile` does not work, call open_upload_studio with mediaType \"document\". Never pass /mnt/data or another mounted path: a hosted MCP server cannot read those files.";
 
 const HOSTED_PATH_STUDIO_PHOTOS =
-  "The MCP server cannot read mounted paths such as /mnt/data, so pass images of this conversation in `photoFiles`. If that does not work, call open_upload_studio with mediaType \"photos\" so the user can select the image(s) in the browser (several for a carousel). The Studio stages them through Upload-Post and publishes them, or returns the staged media URLs in order; pass those URLs to upload_photos.";
+  "The MCP server cannot read mounted paths such as /mnt/data. If this tool lists a `photoFiles` parameter, pass the images there. If it does not, or that fails, call open_upload_studio with mediaType \"photos\" so the user can select the image(s) in the browser (several for a carousel). The Studio stages them through Upload-Post and publishes them, or returns the staged media URLs in order; pass those URLs to upload_photos.";
 
 // ChatGPT only: files of the conversation (see chatgpt_files.ts).
+// OpenAI serves the previous tool definitions until its scan passes the new ones, so
+// the errors below must also work for a ChatGPT that does not know these fields.
 const VIDEO_FILE_FIELDS = ["videoFile", "youtubeThumbnailFile", "youtubeSubtitleFiles"];
 const PHOTO_FILE_FIELDS = ["photoFiles"];
 const DOCUMENT_FILE_FIELDS = ["documentFile"];
@@ -991,7 +993,7 @@ export function registerUploadTools(
       if (videoPathOrUrl && looksLikeHostedAttachmentPath(videoPathOrUrl)) {
         throw new Error(
           isChatGpt(ctx)
-            ? "This looks like a hosted attachment path. The MCP server cannot read mounted paths such as /mnt/data. Pass a file of this conversation in `videoFile`. If that does not work, use open_upload_studio so the user can select the file in the browser and stage it through Upload-Post, then publish from the returned media URL."
+            ? "This looks like a hosted attachment path. The MCP server cannot read mounted paths such as /mnt/data. If this tool lists a `videoFile` parameter, pass the file there. If it does not, or that fails, call open_upload_studio so the user can select the file in the browser and stage it through Upload-Post, then publish from the returned media URL."
             : "This looks like a hosted attachment path. The MCP server cannot read mounted paths such as /mnt/data. " + localFileGuidance(ctx)
         );
       }
@@ -1207,7 +1209,7 @@ export function registerUploadTools(
       if (looksLikeHostedAttachmentPath(documentPathOrUrl)) {
         throw new Error(
           isChatGpt(ctx)
-            ? 'This looks like a hosted attachment path. The MCP server cannot read mounted paths such as /mnt/data. Pass a file of this conversation in `documentFile`. If that does not work, call open_upload_studio with mediaType "document" so the user can select the PDF in the browser; the Studio stages it and publishes it with upload_document (or returns the staged media URL to pass here).'
+            ? 'This looks like a hosted attachment path. The MCP server cannot read mounted paths such as /mnt/data. If this tool lists a `documentFile` parameter, pass the file there. If it does not, or that fails, call open_upload_studio with mediaType "document" so the user can select the PDF in the browser; the Studio stages it and publishes it with upload_document (or returns the staged media URL to pass here).'
             : "This looks like a hosted attachment path. The MCP server cannot read mounted paths such as /mnt/data. " + localFileGuidance(ctx)
         );
       }
