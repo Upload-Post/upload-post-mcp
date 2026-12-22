@@ -647,7 +647,7 @@ const uploadStudioHtml = `<!doctype html>
           <div id="dropTarget" class="dropTarget">
             <div>
               <p id="dropTitle" class="dropTitle">Select a video, images, or a PDF</p>
-              <p id="dropHint" class="dropHint">One video (MP4/MOV recommended), up to 10 images (JPG, PNG, WEBP, GIF) for a carousel, or one PDF document for LinkedIn. Files upload to Upload-Post staging only when you publish.</p>
+              <p id="dropHint" class="dropHint">One video (MP4/MOV recommended), up to 10 images (JPG, PNG, WEBP, GIF, HEIC) for a carousel, or one PDF document for LinkedIn. Files upload to Upload-Post staging only when you publish.</p>
             </div>
           </div>
           <input id="fileInput" type="file" accept="video/*,image/jpeg,image/png,image/webp,image/gif,.pdf,application/pdf" multiple hidden />
@@ -931,10 +931,12 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
         // picked and the Studio switches to it. On Android the photo list opens
         // with image/*: a picker built from image/jpeg alone would hide PNG
         // screenshots (an unsupported format still gets the usual message).
-        function acceptFor(kind, android) {
+        // HEIC is listed except on iPhone and iPad: there, a list without it makes
+        // the system hand over a JPEG, which every browser can preview.
+        function acceptFor(kind, android, ios) {
           var lists = {
             video: "video/*",
-            photos: (android ? "image/*," : "") + "image/jpeg,image/png,image/webp,image/gif",
+            photos: (android ? "image/*," : "") + "image/jpeg,image/png,image/webp,image/gif" + (ios ? "" : ",.heic,.heif,.avif"),
             document: "application/pdf,.pdf"
           };
           var first = lists[kind] ? kind : "video";
@@ -945,7 +947,9 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
         // Re-label the Studio for the kind of media being published.
         function setKind(kind) {
           state.kind = kind === "photos" ? "photos" : kind === "document" ? "document" : "video";
-          els.fileInput.accept = acceptFor(state.kind, /Android/i.test(navigator.userAgent || ""));
+          var agent = navigator.userAgent || "";
+          var ios = /iPhone|iPad|iPod/i.test(agent) || (/Macintosh/i.test(agent) && navigator.maxTouchPoints > 1);
+          els.fileInput.accept = acceptFor(state.kind, /Android/i.test(agent), ios);
           if (renderedKind !== state.kind || !els.platforms.children.length) {
             renderedKind = state.kind;
             var keepPlatforms = els.platforms.children.length ? selectedPlatforms() : null;
@@ -992,9 +996,9 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
         // --- media selection (pure helpers, exercised by scripts/check-connect-guidance.mjs) ---
         var MAX_PHOTOS = 10;
         var VIDEO_EXT = /\\.(mp4|mov|m4v|webm|mpeg|mpg|avi|mkv)$/i;
-        var IMAGE_EXT = /\\.(jpe?g|png|webp|gif)$/i;
+        var IMAGE_EXT = /\\.(jpe?g|png|webp|gif|heic|heif|avif)$/i;
         var PDF_EXT = /\\.pdf$/i;
-        var IMAGE_TYPES = ["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif"];
+        var IMAGE_TYPES = ["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif", "image/avif"];
 
         function fileKind(name, type) {
           var mime = String(type || "").toLowerCase();
@@ -1012,7 +1016,7 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
           var ext = match ? match[1].toLowerCase() : "";
           if (ext === "png") return "image/png";
           if (ext === "webp") return "image/webp";
-          if (ext === "gif") return "image/gif";
+          if (ext === "gif" || ext === "heic" || ext === "heif" || ext === "avif") return "image/" + ext;
           return "image/jpeg";
         }
 
@@ -1021,10 +1025,10 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
           if (!items || !items.length) return { error: "Select a video, images, or a PDF document." };
           var kinds = items.map(function (item) { return fileKind(item.name, item.type); });
           if (kinds.indexOf("unsupported-image") >= 0) {
-            return { error: "That image format is not supported. Use JPG, PNG, WEBP or GIF (export HEIC photos as JPG)." };
+            return { error: "That image format is not supported. Use JPG, PNG, WEBP, GIF or HEIC." };
           }
           if (kinds.indexOf("") >= 0) {
-            return { error: "Only videos, images (JPG, PNG, WEBP, GIF), and PDF documents can be published from here." };
+            return { error: "Only videos, images (JPG, PNG, WEBP, GIF, HEIC), and PDF documents can be published from here." };
           }
           if (kinds.indexOf("document") >= 0) {
             if (items.length > 1) {
@@ -1331,6 +1335,13 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
               var img = document.createElement("img");
               img.src = item.previewUrl;
               img.alt = item.fileName;
+              // Only Safari draws HEIC: elsewhere the tile shows the file's name.
+              img.onerror = function () {
+                var fallback = document.createElement("div");
+                fallback.className = "thumbName";
+                fallback.textContent = item.fileName;
+                if (img.parentNode) img.parentNode.replaceChild(fallback, img);
+              };
               tile.appendChild(img);
             } else {
               var name = document.createElement("div");

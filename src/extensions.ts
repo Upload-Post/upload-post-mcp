@@ -185,7 +185,7 @@ const GBP_COMMON: Shape = {
 };
 
 const GBP_PHOTO: Shape = {
-  gbpMultiMedia: z.boolean().optional().describe("Google Business: attach every photo of the call to the post (up to 10) instead of only the first."),
+  gbpMultiMedia: z.boolean().optional().describe("Google Business: Google takes ONE photo per post and refuses a post with more. For several photos, send one call per photo, or gbpPostType MEDIA to add them to the gallery."),
 };
 
 // ---- Other existing tools ------------------------------------------------------

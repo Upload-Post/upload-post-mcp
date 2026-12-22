@@ -638,12 +638,14 @@ const called = (account, method) => account.calls.filter((c) => c[0] === method)
   );
   assert.match(api.classifySelection([{ name: "a.mp4", type: "video/mp4" }, { name: "b.jpg", type: "image/jpeg" }]).error, /can't be mixed/);
   assert.match(api.classifySelection([{ name: "a.mp4", type: "video/mp4" }, { name: "b.mp4", type: "video/mp4" }]).error, /one video/);
-  assert.match(api.classifySelection([{ name: "IMG.HEIC", type: "image/heic" }]).error, /HEIC/);
+  assert.deepEqual(api.classifySelection([{ name: "IMG.HEIC", type: "image/heic" }, { name: "b.heif", type: "" }]), { kind: "photos" });
+  assert.match(api.classifySelection([{ name: "logo.svg", type: "image/svg+xml" }]).error, /not supported/);
   assert.match(api.classifySelection([{ name: "archive.zip", type: "application/zip" }]).error, /Only videos, images.*PDF/);
   const eleven = Array.from({ length: 11 }, (_, i) => ({ name: `${i}.jpg`, type: "image/jpeg" }));
   assert.match(api.classifySelection(eleven).error, /up to 10 images/);
   assert.equal(api.guessImageMime("x.PNG", ""), "image/png");
   assert.equal(api.guessImageMime("x", "image/jpg"), "image/jpeg");
+  assert.equal(api.guessImageMime("IMG_1.HEIC", ""), "image/heic");
 
   // A 3-image carousel stages sequentially, in order, as images.
   const c = studio();

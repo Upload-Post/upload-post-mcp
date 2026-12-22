@@ -31,12 +31,12 @@ const html = contents[0].text;
 await client.close();
 
 // The widget's own function, as served.
-const source = html.match(/function acceptFor\(kind, android\) \{[\s\S]*?\n {8}\}\n/);
-assert.ok(source, "the Studio widget defines acceptFor(kind, android)");
+const source = html.match(/function acceptFor\(kind, android, ios\) \{[\s\S]*?\n {8}\}\n/);
+assert.ok(source, "the Studio widget defines acceptFor(kind, android, ios)");
 const acceptFor = new Function(`${source[0]}; return acceptFor;`)();
 
-const first = (kind, android) => acceptFor(kind, android).split(",")[0];
-const types = (kind, android) => new Set(acceptFor(kind, android).split(","));
+const first = (kind, android) => acceptFor(kind, android, false).split(",")[0];
+const types = (kind, android, ios = false) => new Set(acceptFor(kind, android, ios).split(","));
 
 // What a first-type-only picker (Android WebView) is built from.
 assert.equal(first("photos", true), "image/*", "Android photo mode opens on images, PNG screenshots included");
@@ -46,18 +46,20 @@ assert.ok(first("photos", false).startsWith("image/"), "photo mode lists an imag
 assert.equal(first("video", false), "video/*");
 assert.equal(first("anything-else", false), "video/*", "an unknown kind falls back to video");
 
-// Off Android nothing is added or lost: the same types as the list the input had before.
+// iPhone and iPad keep the original list: without HEIC in it the system hands over a JPEG.
 const BEFORE = new Set("video/*,image/jpeg,image/png,image/webp,image/gif,.pdf,application/pdf".split(","));
 for (const kind of ["video", "photos", "document"]) {
-  assert.deepEqual(types(kind, false), BEFORE, `${kind}: same accepted types as before, reordered`);
+  assert.deepEqual(types(kind, false, true), BEFORE, `${kind} on iOS: the original types, reordered`);
+  const withHeic = [...BEFORE, ".heic", ".heif", ".avif"];
+  assert.deepEqual(types(kind, false), new Set(withHeic), `${kind} on a computer: the same plus HEIC and AVIF`);
   // On Android only image/* is added; every kind stays selectable where the whole list is honoured.
-  assert.deepEqual(types(kind, true), new Set([...BEFORE, "image/*"]), `${kind} on Android: the same plus image/*`);
+  assert.deepEqual(types(kind, true), new Set([...withHeic, "image/*"]), `${kind} on Android: the same plus image/*`);
 }
 
 // setKind applies it to the input, from the user agent, each time the kind changes.
 assert.match(
   html,
-  /function setKind\(kind\) \{\s*state\.kind = [^\n]+\n\s*els\.fileInput\.accept = acceptFor\(state\.kind, \/Android\/i\.test\(navigator\.userAgent \|\| ""\)\);/,
+  /function setKind\(kind\) \{\s*state\.kind = [^\n]+\n[^\n]+\n[^\n]+\n\s*els\.fileInput\.accept = acceptFor\(state\.kind, \/Android\/i\.test\(agent\), ios\);/,
   "setKind sets the file input's accept list for the current kind"
 );
 // The markup default is the video list: the Studio opens in video mode until told otherwise.
