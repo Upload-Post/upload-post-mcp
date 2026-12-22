@@ -1,0 +1,136 @@
+import axios from "axios";
+import { z } from "zod";
+import type { UploadPostMcpClient } from "../client.js";
+import { downloadPublicUrl } from "../hosted_guard.js";
+
+/**
+ * Files of the ChatGPT conversation as tool arguments. A top-level field
+ * listed in `_meta["openai/fileParams"]` reaches this server as
+ * `{ download_url, file_id, mime_type?, file_name? }`, where `download_url` is
+ * a temporary link this server and the API can read (a `/mnt/data` path is not).
+ * https://developers.openai.com/apps-sdk/reference
+ */
+export interface ChatGptFile {
+  download_url: string;
+  file_id: string;
+  mime_type?: string;
+  file_name?: string;
+}
+
+/**
+ * OpenAI's scanner wants exactly these four properties declared, with only
+ * `download_url` and `file_id` required. A new object per field: a shared one
+ * would be sent as a `$ref` to the first field that uses it.
+ */
+export function chatGptFileSchema() {
+  return z
+    .object({
+      download_url: z.string().describe("Temporary download URL, filled in by ChatGPT."),
+      file_id: z.string().describe("ChatGPT file id, filled in by ChatGPT."),
+      mime_type: z.string().optional(),
+      file_name: z.string().optional(),
+    })
+    .passthrough();
+}
+
+/** The file's link, refused unless it is https. */
+export function chatGptFileUrl(file: ChatGptFile, field: string): string {
+  if (!/^https:\/\//i.test(file.download_url)) {
+    throw new Error(
+      `\`${field}\`: ChatGPT did not provide a download link for that file. Call open_upload_studio so the user can select it instead.`
+    );
+  }
+  return file.download_url;
+}
+
+/**
+ * The arguments without the temporary links, for the idempotency key: ChatGPT
+ * may sign a new link on every call, while `file_id` names the same file.
+ */
+export function withoutDownloadUrls(args: unknown): unknown {
+  if (Array.isArray(args)) return args.map(withoutDownloadUrls);
+  if (!args || typeof args !== "object") return args;
+  const entries = Object.entries(args as Record<string, unknown>);
+  const isFile = typeof (args as { file_id?: unknown }).file_id === "string";
+  return Object.fromEntries(
+    entries.filter(([key]) => !(isFile && key === "download_url")).map(([key, value]) => [key, withoutDownloadUrls(value)])
+  );
+}
+
+const EXTENSION_TYPES: Record<string, string> = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  gif: "image/gif",
+  pdf: "application/pdf",
+  ppt: "application/vnd.ms-powerpoint",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+};
+
+function extensionOf(name: string | undefined): string {
+  return /\.([a-z0-9]+)$/i.exec(name ?? "")?.[1].toLowerCase() ?? "";
+}
+
+/**
+ * Copy a conversation file into Upload-Post's staging storage and return its
+ * media_url. Needed for the thumbnail and the document of a scheduled or
+ * queued post: the API parks its own copy of those only when they come from
+ * our staging, and ChatGPT's link would be dead by the time the post runs.
+ * (Videos and photos are always copied when the post is created.)
+ */
+export async function stageChatGptFile(
+  client: UploadPostMcpClient,
+  file: ChatGptFile,
+  mediaType: "image" | "document",
+  field: string
+): Promise<string> {
+  const downloaded = await downloadPublicUrl(chatGptFileUrl(file, field), field);
+  const generic = (type: string | undefined) => !type || type === "application/octet-stream" || type === "binary/octet-stream";
+  const known = [
+    file.mime_type,
+    EXTENSION_TYPES[extensionOf(file.file_name)],
+    downloaded.contentType,
+    EXTENSION_TYPES[extensionOf(downloaded.filename)],
+  ].find((type) => !generic(type));
+  const contentType = known ?? (mediaType === "image" ? "image/png" : "application/pdf");
+  const extension = Object.keys(EXTENSION_TYPES).find((ext) => EXTENSION_TYPES[ext] === contentType);
+  const filename =
+    file.file_name && extensionOf(file.file_name) ? file.file_name : `chatgpt-${mediaType}${extension ? `.${extension}` : ""}`;
+
+  const created = await client.request<{ upload_id?: string; upload_url?: string; headers?: Record<string, string> }>(
+    "POST",
+    "/uploadposts/media-uploads",
+    {
+      body: {
+        filename,
+        content_type: contentType,
+        content_length: downloaded.buffer.length,
+        media_type: mediaType,
+        source: "mcp_chatgpt_file",
+      },
+    }
+  );
+  if (!created?.upload_url || !created.upload_id) throw new Error(`\`${field}\`: could not store the file for the scheduled post.`);
+  try {
+    await axios.put(created.upload_url, downloaded.buffer, {
+      headers: { "Content-Type": contentType, ...(created.headers ?? {}) },
+      timeout: 120_000,
+      maxBodyLength: Infinity,
+      maxRedirects: 0,
+    });
+  } catch {
+    // The axios error carries the signed upload URL: keep it out of the answer.
+    throw new Error(`\`${field}\`: could not store the file for the scheduled post. Try again.`);
+  }
+  const done = await client.request<{ media_url?: string }>("POST", `/uploadposts/media-uploads/${created.upload_id}/complete`);
+  if (!done?.media_url) throw new Error(`\`${field}\`: could not store the file for the scheduled post.`);
+  return done.media_url;
+}
+
+/** Whether the post runs later than this call. */
+export function runsLater(args: { scheduledDate?: unknown; addToQueue?: unknown }): boolean {
+  return Boolean(args.scheduledDate) || args.addToQueue === true;
+}
