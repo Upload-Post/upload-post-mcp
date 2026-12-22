@@ -8,6 +8,7 @@ import { downloadPublicUrl } from "../hosted_guard.js";
  * listed in `_meta["openai/fileParams"]` reaches this server as
  * `{ download_url, file_id, mime_type?, file_name? }`, where `download_url` is
  * a temporary link this server and the API can read (a `/mnt/data` path is not).
+ * It expires about 5 minutes after the call, so nothing that runs later may keep it.
  * https://developers.openai.com/apps-sdk/reference
  */
 export interface ChatGptFile {
@@ -70,11 +71,6 @@ const SUBTITLE_TYPES: Record<string, string> = {
 };
 
 const EXTENSION_TYPES: Record<string, string> = {
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  png: "image/png",
-  webp: "image/webp",
-  gif: "image/gif",
   pdf: "application/pdf",
   ppt: "application/vnd.ms-powerpoint",
   pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -88,9 +84,9 @@ function extensionOf(name: string | undefined): string {
 
 /**
  * Copy a conversation file into Upload-Post's staging storage and return its
- * media_url. Needed for the thumbnail and the document of a scheduled or
- * queued post: the API parks its own copy of those only when they come from
- * our staging, and ChatGPT's link would be dead by the time the post runs.
+ * media_url. Needed for the document of a scheduled or queued post: the API
+ * parks its own copy only when it comes from our staging, and ChatGPT's link
+ * would be dead by the time the post runs.
  * (Videos and photos are always copied when the post is created.)
  * Subtitles always go this way: the API tells their format from the file name
  * in the URL, which ChatGPT's links do not carry.
@@ -98,7 +94,7 @@ function extensionOf(name: string | undefined): string {
 export async function stageChatGptFile(
   client: UploadPostMcpClient,
   file: ChatGptFile,
-  mediaType: "image" | "document" | "subtitle",
+  mediaType: "document" | "subtitle",
   field: string
 ): Promise<string> {
   const downloaded = await downloadPublicUrl(chatGptFileUrl(file, field), field);
@@ -110,7 +106,7 @@ export async function stageChatGptFile(
     EXTENSION_TYPES[extensionOf(downloaded.filename)],
   ].find((type) => !generic(type));
   if (mediaType === "subtitle") return stage(client, downloaded.buffer, subtitleName(file), field, mediaType);
-  const contentType = known ?? (mediaType === "image" ? "image/png" : "application/pdf");
+  const contentType = known ?? "application/pdf";
   const extension = Object.keys(EXTENSION_TYPES).find((ext) => EXTENSION_TYPES[ext] === contentType);
   const filename =
     file.file_name && extensionOf(file.file_name) ? file.file_name : `chatgpt-${mediaType}${extension ? `.${extension}` : ""}`;
@@ -131,7 +127,7 @@ async function stage(
   bytes: Buffer,
   { filename, contentType }: { filename: string; contentType: string },
   field: string,
-  mediaType: "image" | "document" | "subtitle"
+  mediaType: "document" | "subtitle"
 ): Promise<string> {
   const created = await client.request<{ upload_id?: string; upload_url?: string; headers?: Record<string, string> }>(
     "POST",
@@ -161,6 +157,11 @@ async function stage(
   const done = await client.request<{ media_url?: string }>("POST", `/uploadposts/media-uploads/${created.upload_id}/complete`);
   if (!done?.media_url) throw new Error(`\`${field}\`: could not store the file in Upload-Post.`);
   return done.media_url;
+}
+
+/** The bytes of a conversation file, for the fields the API takes as an upload. */
+export async function readChatGptFile(file: ChatGptFile, field: string): Promise<Buffer> {
+  return (await downloadPublicUrl(chatGptFileUrl(file, field), field)).buffer;
 }
 
 /** Whether the post runs later than this call. */

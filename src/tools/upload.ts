@@ -8,7 +8,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { isChatGpt, localFileGuidance, showsMcpAppsViews, type SessionContext } from "../client_profile.js";
 import type { UploadPostMcpClient } from "../client.js";
 import { safeUpload } from "../connect.js";
-import { chatGptFileSchema, chatGptFileUrl, runsLater, stageChatGptFile, withoutDownloadUrls, type ChatGptFile } from "./chatgpt_files.js";
+import { chatGptFileSchema, chatGptFileUrl, readChatGptFile, runsLater, stageChatGptFile, withoutDownloadUrls, type ChatGptFile } from "./chatgpt_files.js";
 import { normalizeTargetingOptions } from "../targeting.js";
 import { registerOwnFile, releaseOwnFile, resolveFirstCommentMedia } from "../hosted_guard.js";
 import {
@@ -1005,15 +1005,12 @@ export function registerUploadTools(
       if ((youtubeSubtitleFiles?.length ?? 0) !== (youtubeSubtitleLanguages?.length ?? 0)) {
         throw new Error("Provide one language in youtubeSubtitleLanguages for each file of youtubeSubtitleFiles.");
       }
-      const withThumbnail = youtubeThumbnailFile
-        ? {
-            ...optionsArg,
-            youtubeThumbnailUrl: runsLater(rest)
-              ? await stageChatGptFile(client, youtubeThumbnailFile, "image", "youtubeThumbnailFile")
-              : chatGptFileUrl(youtubeThumbnailFile, "youtubeThumbnailFile"),
-          }
-        : optionsArg;
-      let platformOptions = withThumbnail;
+      // Sent as a file: a link would be dead if the upload waits (YouTube's
+      // daily limit, a retry, a scheduled date), and the API keeps files.
+      const youtubeThumbnail = youtubeThumbnailFile
+        ? await readChatGptFile(youtubeThumbnailFile, "youtubeThumbnailFile")
+        : undefined;
+      let platformOptions = optionsArg;
       if (youtubeSubtitleFiles) {
         const tracks: Array<{ language: string; url: string }> = [];
         for (const [i, file] of youtubeSubtitleFiles.entries()) {
@@ -1022,7 +1019,7 @@ export function registerUploadTools(
             url: await stageChatGptFile(client, file, "subtitle", "youtubeSubtitleFiles"),
           });
         }
-        platformOptions = { ...withThumbnail, youtubeSubtitles: tracks };
+        platformOptions = { ...optionsArg, youtubeSubtitles: tracks };
       }
 
       const options = {
@@ -1030,6 +1027,7 @@ export function registerUploadTools(
           ...(rest as Record<string, unknown>),
           ...(platformOptions ?? {}),
         })),
+        ...(youtubeThumbnail ? { youtubeThumbnail } : {}),
         asyncUpload: asyncUploadDefault(rest.asyncUpload),
         idempotencyKey: uploadIdempotencyKey("upload_video", args),
       } as never;

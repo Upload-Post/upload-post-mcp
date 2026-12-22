@@ -3,7 +3,7 @@
  * Files of the ChatGPT conversation (`_meta["openai/fileParams"]`):
  *   - each file schema has the shape OpenAI's scanner requires;
  *   - the temporary link reaches the SDK as the media URL;
- *   - a scheduled post's thumbnail and document go through staging first;
+ *   - the thumbnail is sent as a file, and a scheduled document goes through staging;
  *   - a new link for the same file keeps the idempotency key;
  *   - links that are not https, and two sources at once, are refused.
  * No network: the SDK, the API client and axios are fakes. Run after `npm run build`.
@@ -74,7 +74,8 @@ const later = { scheduledDate: "2030-01-01T10:00:00Z" };
 let r = await call("upload_video", { ...video, youtubeThumbnailFile: file("t") });
 assert.equal(r.error, undefined);
 assert.equal(r.sent.media, "https://files.example/v?sig=1");
-assert.equal(r.sent.options.youtubeThumbnailUrl, "https://files.example/t?sig=1");
+assert.ok(Buffer.isBuffer(r.sent.options.youtubeThumbnail), "the thumbnail goes as bytes, not as a link that expires");
+assert.equal(r.sent.options.youtubeThumbnailUrl, undefined);
 assert.ok(!("videoFile" in r.sent.options) && !("youtubeThumbnailFile" in r.sent.options));
 assert.equal(staged.length, 0, "an immediate post stages nothing");
 const key = r.sent.options.idempotencyKey;
@@ -87,17 +88,12 @@ assert.equal(r.sent.options.idempotencyKey, key, "a new link for the same file k
 r = await call("upload_video", { ...video, videoFile: file("v2"), youtubeThumbnailFile: file("t") });
 assert.notEqual(r.sent.options.idempotencyKey, key, "another file, another key");
 
-r = await call("upload_video", { ...video, ...later, youtubeThumbnailFile: file("t", { mime_type: "image/png" }) });
-assert.equal(r.error, undefined);
+r = await call("upload_video", { ...video, ...later, youtubeThumbnailFile: file("t") });
 assert.equal(r.sent.media, "https://files.example/v?sig=1", "the API copies a scheduled video itself");
-assert.equal(r.sent.options.youtubeThumbnailUrl, "https://r2.example/staged");
-assert.deepEqual(staged.at(-1), {
-  filename: "chatgpt-image.png", content_type: "image/png", content_length: 5, media_type: "image", source: "mcp_chatgpt_file",
-});
-assert.deepEqual(http.map((h) => h.method), ["get", "put"]);
+assert.equal(r.sent.options.youtubeThumbnail.toString(), "bytes");
 
 putFails = true;
-r = await call("upload_video", { ...video, ...later, youtubeThumbnailFile: file("t") });
+r = await call("upload_document", { ...later, documentFile: file("d") });
 assert.match(r.error, /could not store the file/);
 assert.ok(!r.error.includes("secret"), "the signed upload URL stays out of the error");
 putFails = false;
