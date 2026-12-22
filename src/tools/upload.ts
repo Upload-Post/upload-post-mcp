@@ -8,7 +8,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { isChatGpt, localFileGuidance, showsMcpAppsViews, type SessionContext } from "../client_profile.js";
 import type { UploadPostMcpClient } from "../client.js";
 import { safeUpload } from "../connect.js";
-import { chatGptFileSchema, chatGptFileUrl, readChatGptFile, runsLater, stageChatGptFile, withoutDownloadUrls, type ChatGptFile } from "./chatgpt_files.js";
+import { chatGptFileSchema, chatGptFileUrl, readChatGptFile, runsLater, stageChatGptFile, stageChatGptImage, withoutDownloadUrls, type ChatGptFile } from "./chatgpt_files.js";
+import { isSrtOrVtt, toSrt, toVtt } from "../subtitles.js";
 import { normalizeTargetingOptions } from "../targeting.js";
 import { registerOwnFile, releaseOwnFile, resolveFirstCommentMedia } from "../hosted_guard.js";
 import {
@@ -427,7 +428,7 @@ const PhotoPlatformOptions = z
     instagramMediaType: z
       .enum(["IMAGE", "STORIES"])
       .optional()
-      .describe("Instagram photo placement. Use IMAGE for feed, STORIES for Stories."),
+      .describe("Instagram photo placement. Use IMAGE for feed, STORIES for Stories. A Story takes one photo: for several, make one call per photo."),
     instagramCollaborators: z.string().optional().describe("Comma-separated collaborator usernames."),
     instagramUserTags: z.string().optional().describe("Comma-separated user tags."),
     instagramLocationId: z.string().optional().describe("Instagram location ID."),
@@ -474,7 +475,10 @@ const TextPlatformOptions = z
     linkedinLinkUrl: z.string().optional().describe("Link preview URL on LinkedIn."),
     blueskyLinkUrl: z.string().optional().describe("External embed link preview URL on Bluesky."),
     xPostUrl: z.string().optional().describe("URL to attach to the X post."),
-    xQuoteTweetId: z.string().optional().describe("Tweet ID to quote."),
+    xQuoteTweetId: z
+      .string()
+      .optional()
+      .describe("Not available: X only lets Enterprise apps publish quote posts. To share a post, put its URL in the text."),
     xPollOptions: z
       .union([z.string(), z.array(z.string())])
       .optional()
@@ -826,7 +830,7 @@ const HOSTED_PATH_STUDIO_PHOTOS =
   "The MCP server cannot read mounted paths such as /mnt/data, so pass images of this conversation in `photoFiles`. If that does not work, call open_upload_studio with mediaType \"photos\" so the user can select the image(s) in the browser (several for a carousel). The Studio stages them through Upload-Post and publishes them, or returns the staged media URLs in order; pass those URLs to upload_photos.";
 
 // ChatGPT only: files of the conversation (see chatgpt_files.ts).
-const VIDEO_FILE_FIELDS = ["videoFile", "youtubeThumbnailFile", "youtubeSubtitleFiles"];
+const VIDEO_FILE_FIELDS = ["videoFile", "coverFile", "subtitleFile", "youtubeThumbnailFile", "youtubeSubtitleFiles"];
 const PHOTO_FILE_FIELDS = ["photoFiles"];
 const DOCUMENT_FILE_FIELDS = ["documentFile"];
 
@@ -836,6 +840,17 @@ function uploadVideoShapeChatGpt() {
     videoFile: chatGptFileSchema()
       .optional()
       .describe("The video, when it is a file of this conversation (attached or generated here). Provide this OR videoPathOrUrl."),
+    coverFile: chatGptFileSchema()
+      .optional()
+      .describe(
+        "Cover of the video on every selected platform that takes one (Instagram, TikTok, YouTube, X, LinkedIn, Facebook Page videos), when it is an image of this conversation (JPEG, PNG or WebP). A different one for YouTube goes in youtubeThumbnailFile."
+      ),
+    subtitleFile: chatGptFileSchema()
+      .optional()
+      .describe(
+        "Subtitles of the video, when they are a file of this conversation (.srt or .vtt): used on YouTube, X, Bluesky and LinkedIn (LinkedIn takes English only). Needs subtitleLanguage. For several YouTube languages use youtubeSubtitleFiles."
+      ),
+    subtitleLanguage: z.string().optional().describe("Language of subtitleFile, e.g. 'en' or 'es'."),
     youtubeThumbnailFile: chatGptFileSchema()
       .optional()
       .describe(
@@ -854,6 +869,52 @@ function uploadVideoShapeChatGpt() {
       .optional()
       .describe("BCP-47 language of each file of youtubeSubtitleFiles, in the same order, e.g. ['en', 'es']."),
   };
+}
+
+/** The same cover under the name each platform gives it. */
+function coverOptions(url: string, platforms: string[]): Record<string, unknown> {
+  return {
+    ...(platforms.includes("instagram") ? { instagramCoverUrl: url } : {}),
+    ...(platforms.includes("tiktok") ? { tiktokCoverImageUrl: url } : {}),
+    // One generic field, read by YouTube, X, LinkedIn and Facebook Page videos.
+    ...(platforms.some((p) => ["youtube", "x", "linkedin", "facebook"].includes(p)) ? { thumbnailUrl: url } : {}),
+  };
+}
+
+/** One subtitle file for every selected platform that takes subtitles, in the format each one reads. */
+async function subtitleOptions(
+  client: UploadPostMcpClient,
+  file: ChatGptFile,
+  language: string,
+  platforms: string[],
+  given: Record<string, unknown> | undefined,
+  notes: string[]
+): Promise<Record<string, unknown>> {
+  const text = (await readChatGptFile(file, "subtitleFile")).toString("utf8");
+  if (!isSrtOrVtt(text)) throw new Error("`subtitleFile` must be an .srt or .vtt file.");
+  const options: Record<string, unknown> = {};
+  if (platforms.includes("youtube") && !given?.youtubeSubtitles) {
+    options.youtubeSubtitles = [{ language, url: await stageChatGptFile(client, file, "subtitle", "subtitleFile") }];
+  }
+  if (platforms.includes("x")) {
+    options.xSubtitles = toSrt(text);
+    options.xSubtitlesLanguage = language.slice(0, 2).toUpperCase();
+  }
+  if (platforms.includes("bluesky")) options.blueskyCaptions = [{ lang: language, vtt: toVtt(text) }];
+  if (platforms.includes("linkedin")) {
+    if (/^en\b/i.test(language)) options.linkedinSubtitlesText = toSrt(text);
+    else notes.push("LinkedIn only takes English subtitles, so the LinkedIn post goes without them.");
+  }
+  const without = platforms.filter((p) => !["youtube", "x", "bluesky", "linkedin"].includes(p));
+  if (without.length) {
+    notes.push(`${without.join(", ")}: no subtitle file is supported there, so the video goes without it. Burn the subtitles into the video if they are needed.`);
+  }
+  return options;
+}
+
+function withNotes(result: unknown, notes: string[]): unknown {
+  if (!notes.length || !result || typeof result !== "object") return result;
+  return { ...(result as Record<string, unknown>), subtitles_note: `${notes.join(" ")} Tell the user.` };
 }
 
 function uploadPhotosShape() {
@@ -962,10 +1023,13 @@ export function registerUploadTools(
       },
     },
     safeUpload(client, async (args) => {
-      const { videoPathOrUrl: videoUrlArg, videoFile, youtubeThumbnailFile, youtubeSubtitleFiles, youtubeSubtitleLanguages, videoBase64, videoFilename, platformOptions: optionsArg, ...rest } =
+      const { videoPathOrUrl: videoUrlArg, videoFile, coverFile, subtitleFile, subtitleLanguage, youtubeThumbnailFile, youtubeSubtitleFiles, youtubeSubtitleLanguages, videoBase64, videoFilename, platformOptions: optionsArg, ...rest } =
         args as {
           videoPathOrUrl?: string;
           videoFile?: ChatGptFile;
+          coverFile?: ChatGptFile;
+          subtitleFile?: ChatGptFile;
+          subtitleLanguage?: string;
           youtubeThumbnailFile?: ChatGptFile;
           youtubeSubtitleFiles?: ChatGptFile[];
           youtubeSubtitleLanguages?: string[];
@@ -1005,6 +1069,9 @@ export function registerUploadTools(
       if ((youtubeSubtitleFiles?.length ?? 0) !== (youtubeSubtitleLanguages?.length ?? 0)) {
         throw new Error("Provide one language in youtubeSubtitleLanguages for each file of youtubeSubtitleFiles.");
       }
+      if (subtitleFile && !/^[a-z]{2,3}(-[a-z0-9]+)*$/i.test(subtitleLanguage ?? "")) {
+        throw new Error("Provide the language of subtitleFile in subtitleLanguage, e.g. 'en' or 'es'.");
+      }
       // Sent as a file: a link would be dead if the upload waits (YouTube's
       // daily limit, a retry, a scheduled date), and the API keeps files.
       const youtubeThumbnail = youtubeThumbnailFile
@@ -1020,6 +1087,15 @@ export function registerUploadTools(
           });
         }
         platformOptions = { ...optionsArg, youtubeSubtitles: tracks };
+      }
+      const platforms = (rest.platforms as string[]) ?? [];
+      const notes: string[] = [];
+      if (coverFile) {
+        platformOptions = { ...coverOptions(await stageChatGptImage(client, coverFile, "coverFile"), platforms), ...platformOptions };
+      }
+      if (subtitleFile) {
+        const subtitles = await subtitleOptions(client, subtitleFile, subtitleLanguage as string, platforms, platformOptions, notes);
+        platformOptions = { ...subtitles, ...platformOptions };
       }
 
       const options = {
@@ -1043,13 +1119,13 @@ export function registerUploadTools(
       if (videoBase64) {
         const tmpPath = await writeInlineVideo(videoBase64, videoFilename);
         try {
-          return withIgnoredOptionsWarning(await client.sdk.upload(tmpPath, options), ignored);
+          return withNotes(withIgnoredOptionsWarning(await client.sdk.upload(tmpPath, options), ignored), notes);
         } finally {
           releaseOwnFile(tmpPath);
           await unlink(tmpPath).catch(() => {});
         }
       }
-      return withIgnoredOptionsWarning(await client.sdk.upload(videoPathOrUrl as string, options), ignored);
+      return withNotes(withIgnoredOptionsWarning(await client.sdk.upload(videoPathOrUrl as string, options), ignored), notes);
     })
   );
 

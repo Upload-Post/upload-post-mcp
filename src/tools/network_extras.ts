@@ -437,7 +437,14 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
       }
       const fields: Record<string, unknown> = { profile: user };
       for (const key of INSTAGRAM_READ_FIELDS[action] ?? []) fields[key] = rest[key];
-      return callRoute(client, INSTAGRAM_READS[action], fields);
+      try {
+        return await callRoute(client, INSTAGRAM_READS[action], fields);
+      } catch (err) {
+        if (action === "business_discovery" && err instanceof Error && /invalid user id/i.test(err.message)) {
+          err.message += ` Instagram only returns Business and Creator accounts: "${String(rest.username)}" is a personal or private account, or the username is misspelled. Do not retry with the same username.`;
+        }
+        throw err;
+      }
     })
   );
 

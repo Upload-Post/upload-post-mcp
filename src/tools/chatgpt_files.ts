@@ -114,6 +114,27 @@ export async function stageChatGptFile(
   return stage(client, downloaded.buffer, { filename, contentType }, field, mediaType);
 }
 
+const IMAGE_TYPES: Array<{ extension: string; contentType: string; matches: (b: Buffer) => boolean }> = [
+  { extension: "png", contentType: "image/png", matches: (b) => b.subarray(1, 4).toString("latin1") === "PNG" },
+  { extension: "jpg", contentType: "image/jpeg", matches: (b) => b[0] === 0xff && b[1] === 0xd8 },
+  {
+    extension: "webp",
+    contentType: "image/webp",
+    matches: (b) => b.subarray(0, 4).toString("latin1") === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP",
+  },
+];
+
+/**
+ * Copy an image of the conversation into Upload-Post's staging storage. Its
+ * type is read from the bytes: ChatGPT's links and names do not always say it.
+ */
+export async function stageChatGptImage(client: UploadPostMcpClient, file: ChatGptFile, field: string): Promise<string> {
+  const bytes = await readChatGptFile(file, field);
+  const type = IMAGE_TYPES.find(({ matches }) => matches(bytes));
+  if (!type) throw new Error(`\`${field}\` must be a JPEG, PNG or WebP image.`);
+  return stage(client, bytes, { filename: `chatgpt-image.${type.extension}`, contentType: type.contentType }, field, "image");
+}
+
 function subtitleName(file: ChatGptFile): { filename: string; contentType: string } {
   const extension = extensionOf(file.file_name);
   if (SUBTITLE_TYPES[extension]) return { filename: file.file_name as string, contentType: SUBTITLE_TYPES[extension] };
@@ -127,7 +148,7 @@ async function stage(
   bytes: Buffer,
   { filename, contentType }: { filename: string; contentType: string },
   field: string,
-  mediaType: "document" | "subtitle"
+  mediaType: "document" | "subtitle" | "image"
 ): Promise<string> {
   const created = await client.request<{ upload_id?: string; upload_url?: string; headers?: Record<string, string> }>(
     "POST",

@@ -3,16 +3,20 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
-import type { SessionContext } from "../client_profile.js";
+import { isChatGpt, type SessionContext } from "../client_profile.js";
+import { CONNECT_LINK_TEST, accountArm } from "../experiments.js";
 import { NETWORKS_TOOL } from "./networks.js";
 import {
   DEFAULT_PROFILE,
   connectInstruction,
+  connectLinkInTest,
   listUsersGuidance,
   resolveConnectLink,
 } from "../connect.js";
 
 export function registerUserTools(server: McpServer, client: UploadPostMcpClient, ctx: SessionContext = {}): void {
+  const connectLinkArm = () => accountArm(client, CONNECT_LINK_TEST);
+
   server.registerTool(
     "get_account_info",
     {
@@ -55,10 +59,14 @@ export function registerUserTools(server: McpServer, client: UploadPostMcpClient
     },
     safe(async (args) => {
       const result = await client.sdk.listUsers();
-      const guidance = listUsersGuidance(result, (args as { platforms?: string[] }).platforms, {
-        connectView: ctx.profile?.mcpApps === true ? NETWORKS_TOOL : undefined,
-      });
+      const { platforms } = args as { platforms?: string[] };
+      const connectView = ctx.profile?.mcpApps === true ? NETWORKS_TOOL : undefined;
+      let guidance = listUsersGuidance(result, platforms, { connectView });
       if (!guidance || !result || typeof result !== "object") return result;
+      if (guidance.connect_url && isChatGpt(ctx)) {
+        const link = await connectLinkInTest(client, result, platforms, connectLinkArm);
+        if (link !== undefined) guidance = listUsersGuidance(result, platforms, { connectView, link });
+      }
       return { ...(result as Record<string, unknown>), ...guidance };
     })
   );
@@ -91,7 +99,7 @@ export function registerUserTools(server: McpServer, client: UploadPostMcpClient
     },
     safe(async (args) => {
       const { platforms, profile } = args as { platforms?: string[]; profile?: string };
-      const link = await resolveConnectLink(client, { platforms, profile });
+      const link = await resolveConnectLink(client, { platforms, profile, arm: isChatGpt(ctx) ? connectLinkArm : undefined });
       return { ...link, next_step: connectInstruction(link, platforms) };
     })
   );

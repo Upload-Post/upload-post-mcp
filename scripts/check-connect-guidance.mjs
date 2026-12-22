@@ -15,6 +15,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { buildServer } from "../dist/server.js";
 import { UploadPostMcpClient } from "../dist/client.js";
+import { CONNECT_LINK_TEST, armOf, forgetLiveTests } from "../dist/experiments.js";
 
 const MANAGE = "https://app.upload-post.com/manage-users";
 const SIGNED = "https://app.upload-post.com/connect?token=FAKE.JWT.TOKEN";
@@ -56,14 +57,16 @@ function fakeAccount({ profiles = [], createError, uploadError, uploadResult } =
   return { sdk, calls, state };
 }
 
-async function connect(account, clientName = "claude-ai") {
+async function connect(account, clientName = "claude-ai", request) {
   const upClient = new UploadPostMcpClient({ apiKey: "test", baseUrl: "https://example.invalid" });
   Object.assign(upClient.sdk, account.sdk);
   // Nothing here goes to the network: the preserve_settings call fails, and the
   // answer falls back to the dashboard link these checks expect.
-  upClient.request = async () => {
-    throw new Error("Upload-Post API error: no network in checks");
-  };
+  upClient.request =
+    request ??
+    (async () => {
+      throw new Error("Upload-Post API error: no network in checks");
+    });
   const server = buildServer(upClient);
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
@@ -400,6 +403,65 @@ const called = (account, method) => account.calls.filter((c) => c[0] === method)
   assert.doesNotMatch(o.text, /open_upload_studio/, "hosts without the Studio get staging guidance");
   assert.match(o.text, /create_media_upload/);
   await other.close();
+}
+
+// --- connection link test (ChatGPT): dashboard (a) or one-click page (b) -------
+{
+  const emails = { a: "", b: "" };
+  for (let i = 0; !emails.a || !emails.b; i++) emails[armOf(CONNECT_LINK_TEST, `user${i}@example.com`)] ||= `user${i}@example.com`;
+  const arms = Array.from({ length: 2000 }, (_, i) => armOf(CONNECT_LINK_TEST, `user${i}@example.com`));
+  const share = arms.filter((arm) => arm === "b").length / arms.length;
+  assert.ok(share > 0.45 && share < 0.55, `half and half, got ${share}`);
+  assert.equal(armOf(CONNECT_LINK_TEST, " User1@Example.com "), armOf(CONNECT_LINK_TEST, "user1@example.com"));
+
+  const api = (email, { live = [CONNECT_LINK_TEST], jwt = true } = {}) => async (method, path, { body } = {}) => {
+    if (path === "/uploadposts/experiments/active") return { success: true, live };
+    if (path === "/uploadposts/me") return { success: true, email };
+    if (path === "/uploadposts/users/generate-jwt" && jwt) {
+      assert.equal(body.preserve_settings, true, "list_users never touches the profile's settings");
+      return { access_url: SIGNED, duration: "48h", settings_preserved: true };
+    }
+    throw new Error("Upload-Post API error: no network in checks");
+  };
+  const one = () => fakeAccount({ profiles: [{ username: "marca", social_accounts: { youtube: { handle: "m" } } }] });
+  const ask = async (account, request, tool = "list_users", args = { platforms: ["instagram"] }, clientName = "openai-mcp") => {
+    forgetLiveTests();
+    const s = await connect(account, clientName, request);
+    const { result } = await s.call(tool, args);
+    await s.close();
+    return result;
+  };
+
+  let r = await ask(one(), api(emails.a));
+  assert.equal(r.connect_url, `${MANAGE}?ab_link=a`);
+  assert.ok(r.next_step.includes(`${MANAGE}?ab_link=a`));
+  r = await ask(one(), api(emails.b));
+  assert.equal(r.connect_url, `${SIGNED}&ab_link=b`);
+  assert.match(r.next_step, /one-click link for profile "marca"/);
+  assert.doesNotMatch(r.next_step, /manage-users/, "the model gets a single link");
+  r = await ask(one(), api(emails.b, { jwt: false }));
+  assert.equal(r.connect_url, `${MANAGE}?ab_link=b`, "no signed link: the dashboard, still in its arm");
+
+  const empty = fakeAccount();
+  r = await ask(empty, api(emails.b));
+  assert.equal(r.connect_url, undefined);
+  assert.match(r.next_step, /get_connect_link/);
+  assert.doesNotMatch(r.next_step, /manage-users|give the user connect_url/);
+  assert.equal(called(empty, "createUser").length, 0, "list_users must never create anything");
+  r = await ask(fakeAccount(), api(emails.a));
+  assert.equal(r.connect_url, `${MANAGE}?ab_link=a`);
+  for (const arm of ["a", "b"]) {
+    r = await ask(fakeAccount(), api(emails[arm]), "get_connect_link");
+    assert.equal(r.connect_url, `${SIGNED}&ab_link=${arm}`, "get_connect_link gives the same link to both");
+  }
+
+  // Outside the test: nothing changes and nothing is marked.
+  const two = fakeAccount({ profiles: [{ username: "uno", social_accounts: {} }, { username: "dos", social_accounts: {} }] });
+  assert.equal((await ask(two, api(emails.b))).connect_url, MANAGE, "several profiles");
+  assert.equal((await ask(one(), api(emails.b, { live: [] }))).connect_url, MANAGE, "test not live");
+  assert.equal((await ask(one(), api(undefined))).connect_url, MANAGE, "unknown account");
+  assert.equal((await ask(one(), api(emails.b), "list_users", { platforms: ["instagram"] }, "claude-ai")).connect_url, MANAGE, "other clients");
+  forgetLiveTests();
 }
 
 // --- open_upload_studio: photos mode & default profile prefill ---------------

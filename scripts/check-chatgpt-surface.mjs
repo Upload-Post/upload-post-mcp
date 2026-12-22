@@ -96,7 +96,7 @@ const PINTEREST_PATH_IDS = ["board_id", "section_id", "pin_id", "media_id", "use
 
 // ChatGPT hands over files of the conversation in these (_meta["openai/fileParams"]).
 const FILE_PARAMS = {
-  upload_video: ["videoFile", "youtubeThumbnailFile", "youtubeSubtitleFiles"],
+  upload_video: ["videoFile", "coverFile", "subtitleFile", "youtubeThumbnailFile", "youtubeSubtitleFiles"],
   upload_photos: ["photoFiles"],
   upload_document: ["documentFile"],
 };
@@ -172,7 +172,7 @@ for (const caps of [undefined, MCP_APPS_CAPS]) {
     }
     if (TEXT_MAY_DIFFER.has(tool.name)) {
       const files = FILE_PARAMS[tool.name] ?? [];
-      const chatgptOnly = tool.name === "upload_video" ? [...files, "youtubeSubtitleLanguages"] : files;
+      const chatgptOnly = tool.name === "upload_video" ? [...files, "subtitleLanguage", "youtubeSubtitleLanguages"] : files;
       assert.deepEqual(mine._meta?.["openai/fileParams"] ?? [], files, `ChatGPT's ${tool.name} declares its file parameters (${label})`);
       assert.equal(tool._meta?.["openai/fileParams"], undefined, `other clients' ${tool.name} declares none (${label})`);
       for (const f of chatgptOnly) assert.ok(!(f in tool.inputSchema.properties), `other clients' ${tool.name} has no ${f} (${label})`);

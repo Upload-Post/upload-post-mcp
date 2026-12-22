@@ -48,7 +48,14 @@ export function registerAccountExtraTools(server: McpServer, client: UploadPostM
     safe(async (args) => {
       const { job_id, view } = args as { job_id: string; view?: string };
       const base = `/uploadposts/schedule/${encodeURIComponent(job_id)}`;
-      return client.request("GET", view === "preview" || view === "thumbnail" ? `${base}/${view}` : base);
+      try {
+        return await client.request("GET", view === "preview" || view === "thumbnail" ? `${base}/${view}` : base);
+      } catch (err) {
+        if (err instanceof Error && (err as { status?: number }).status === 404) {
+          err.message += " It is no longer scheduled: it was published, cancelled, or never existed. get_history tells whether it went out; list_scheduled lists what is still waiting.";
+        }
+        throw err;
+      }
     })
   );
 

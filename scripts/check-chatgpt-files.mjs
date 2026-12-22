@@ -36,10 +36,11 @@ upClient.request = async (method, path, { body } = {}) => {
 };
 const http = [];
 let putFails = false;
+let content = "bytes";
 axios.defaults.adapter = async (config) => {
   http.push({ method: config.method, url: config.url, bytes: config.data?.length });
   if (config.method === "put" && putFails) throw new Error(`failed ${config.url}`);
-  return { status: 200, statusText: "OK", headers: { "content-type": "application/octet-stream" }, data: Buffer.from("bytes"), config };
+  return { status: 200, statusText: "OK", headers: { "content-type": "application/octet-stream" }, data: Buffer.from(content, "latin1"), config };
 };
 
 const server = buildServer(upClient, { name: "openai-mcp", version: "1.0.0" });
@@ -61,12 +62,12 @@ for (const tool of tools) {
     assert.ok(!(tool.inputSchema.required ?? []).includes(name), `${tool.name}.${name} is optional`);
   }
 }
-assert.equal(fields, 5);
+assert.equal(fields, 7);
 
 const file = (id, extra = {}) => ({ download_url: `https://files.example/${id}?sig=1`, file_id: id, ...extra });
 async function call(name, args) {
   const res = await client.callTool({ name, arguments: { user: "demo", title: "t", ...args } });
-  return { error: res.isError ? res.content[0].text : undefined, sent: sdkCalls.at(-1) };
+  return { error: res.isError ? res.content[0].text : undefined, sent: sdkCalls.at(-1), result: res.structuredContent?.result };
 }
 const video = { platforms: ["youtube"], videoFile: file("v") };
 const later = { scheduledDate: "2030-01-01T10:00:00Z" };
@@ -124,6 +125,54 @@ assert.deepEqual(staged.slice(-2).map((s) => [s.filename, s.content_type, s.medi
 ]);
 assert.ok(!("youtubeSubtitleFiles" in r.sent.options) && !("youtubeSubtitleLanguages" in r.sent.options));
 
+// One cover for every platform that takes one, under each platform's own field.
+content = "\x89PNG....";
+r = await call("upload_video", { platforms: ["instagram", "tiktok", "youtube", "threads"], videoFile: file("v"), coverFile: file("c") });
+assert.equal(r.error, undefined);
+assert.equal(r.sent.options.instagramCoverUrl, "https://r2.example/staged");
+assert.equal(r.sent.options.tiktokCoverImageUrl, "https://r2.example/staged");
+assert.equal(r.sent.options.thumbnailUrl, "https://r2.example/staged");
+assert.deepEqual([staged.at(-1).filename, staged.at(-1).content_type, staged.at(-1).media_type], ["chatgpt-image.png", "image/png", "image"]);
+assert.ok(!("coverFile" in r.sent.options));
+r = await call("upload_video", {
+  platforms: ["instagram"],
+  videoFile: file("v"),
+  coverFile: file("c"),
+  platformOptions: { instagramCoverUrl: "https://example.com/mine.jpg" },
+});
+assert.equal(r.sent.options.instagramCoverUrl, "https://example.com/mine.jpg", "an explicit cover wins");
+assert.equal(r.sent.options.thumbnailUrl, undefined, "no generic cover when no platform reads it");
+
+// One subtitle file for every platform that takes one, in the format each reads.
+content = "\r\n1\r\n00:00:00,000 --> 00:00:01,500\r\nHi, all\r\n\r\n2\r\n00:00:02,000 --> 00:00:03,000\r\nBye\r\n";
+r = await call("upload_video", {
+  platforms: ["youtube", "x", "bluesky", "linkedin", "instagram"],
+  videoFile: file("v"),
+  subtitleFile: file("s", { file_name: "en.srt" }),
+  subtitleLanguage: "en",
+});
+assert.equal(r.error, undefined);
+const srt = "1\n00:00:00,000 --> 00:00:01,500\nHi, all\n\n2\n00:00:02,000 --> 00:00:03,000\nBye";
+const vtt = "WEBVTT\n\n00:00:00.000 --> 00:00:01.500\nHi, all\n\n00:00:02.000 --> 00:00:03.000\nBye";
+assert.deepEqual(r.sent.options.youtubeSubtitles, [{ language: "en", url: "https://r2.example/staged" }]);
+assert.equal(r.sent.options.xSubtitles, srt);
+assert.equal(r.sent.options.xSubtitlesLanguage, "EN");
+assert.equal(r.sent.options.linkedinSubtitlesText, srt);
+assert.deepEqual(r.sent.options.blueskyCaptions, [{ lang: "en", vtt }]);
+assert.ok(!("subtitleFile" in r.sent.options) && !("subtitleLanguage" in r.sent.options));
+assert.match(r.result.subtitles_note, /^instagram: no subtitle file/);
+content = "WEBVTT\n\nNOTE made by hand\n\nintro\n00:00.000 --> 00:01.500 align:start\nHola\n\n01:00:02.000 --> 01:00:03.000\nAdiós".normalize();
+r = await call("upload_video", {
+  platforms: ["x", "linkedin"],
+  videoFile: file("v"),
+  subtitleFile: file("s", { mime_type: "text/vtt" }),
+  subtitleLanguage: "es",
+});
+assert.match(r.sent.options.xSubtitles, /^1\n00:00:00,000 --> 00:00:01,500\nHola\n\n2\n01:00:02,000 --> 01:00:03,000\n/);
+assert.equal(r.sent.options.linkedinSubtitlesText, undefined, "LinkedIn only takes English");
+assert.match(r.result.subtitles_note, /LinkedIn only takes English/);
+content = "bytes";
+
 // URLs still work as before.
 r = await call("upload_video", { platforms: ["youtube"], videoPathOrUrl: "https://example.com/v.mp4" });
 assert.equal(r.sent.media, "https://example.com/v.mp4");
@@ -135,6 +184,9 @@ for (const [name, args, expected] of [
   ["upload_video", { platforms: ["youtube"], videoFile: { download_url: "/mnt/data/v.mp4", file_id: "v" } }, /open_upload_studio/],
   ["upload_video", { ...video, youtubeThumbnailFile: file("t"), platformOptions: { youtubeThumbnailUrl: "https://example.com/t.png" } }, /only one of/],
   ["upload_video", { ...video, youtubeSubtitleFiles: [file("s")] }, /one language/],
+  ["upload_video", { ...video, coverFile: file("c") }, /JPEG, PNG or WebP/],
+  ["upload_video", { ...video, subtitleFile: file("s") }, /subtitleLanguage/],
+  ["upload_video", { ...video, subtitleFile: file("s"), subtitleLanguage: "en" }, /\.srt or \.vtt/],
   ["upload_photos", { platforms: ["instagram"] }, /Provide photoFiles/],
   ["upload_photos", { platforms: ["instagram"], photoFiles: [file("a")], photosPathsOrUrls: ["https://example.com/b.jpg"] }, /only one of/],
   ["upload_document", {}, /Provide documentFile/],

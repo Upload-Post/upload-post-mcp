@@ -102,6 +102,12 @@ export class UploadPostMcpClient {
     this.allowLocalFiles = opts.allowLocalFiles ?? true;
     const actAsUser = opts.actAsUser?.trim() || undefined;
     const sdk = new UploadPost(opts.apiKey, actAsUser ? { actAsUser } : {});
+    // The SDK announces itself as "npm": say which client is really behind the call.
+    const source = { "X-Upload-Post-Source": `mcp/${PACKAGE_VERSION}` };
+    const raw = sdk as unknown as { _request: (...args: unknown[]) => Promise<unknown> };
+    const send = raw._request.bind(sdk);
+    raw._request = (endpoint, method, data, isForm, headers, config) =>
+      send(endpoint, method, data, isForm, { ...source, ...((headers as object | undefined) ?? {}) }, config);
     // Hosted server: the SDK opens as a local file any "file" argument that is
     // not a URL, and that file would be the server's. guardSdk refuses those
     // before the SDK sees them, whatever the field is called.
@@ -114,7 +120,7 @@ export class UploadPostMcpClient {
       baseURL: this.baseUrl,
       headers: {
         Authorization: `Apikey ${opts.apiKey}`,
-        "X-Upload-Post-Source": `mcp/${PACKAGE_VERSION}`,
+        ...source,
         ...(actAsUser ? { "X-Act-As-User": actAsUser } : {}),
       },
       timeout: 120_000,

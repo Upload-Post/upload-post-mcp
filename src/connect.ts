@@ -1,4 +1,5 @@
 import type { UploadPostMcpClient } from "./client.js";
+import type { Arm } from "./experiments.js";
 import { fail, ok, type ToolResult } from "./schemas.js";
 import { TIKTOK_FREE_PLAN_NOTICE, isFreePlan, planErrorGuidance, tiktokPlanFields } from "./plan.js";
 import { accountHint } from "./error_details.js";
@@ -104,16 +105,16 @@ export function connectInstruction(link: ConnectLink, platforms?: string[]): str
 export function listUsersGuidance(
   listUsersResult: unknown,
   requested?: string[],
-  opts: { connectView?: string } = {}
+  opts: { connectView?: string; link?: ConnectLink | null } = {}
 ): Record<string, unknown> | undefined {
-  const base = baseListUsersGuidance(listUsersResult, requested);
+  const base = baseListUsersGuidance(listUsersResult, requested, opts.link);
   // Nothing asked: only worth saying while nothing is connected (the user is
   // about to choose) or when TikTok already is (they will try to publish to it).
   const relevant =
     wantsTiktok(requested) &&
     (requested?.length || base || summarizeProfiles(listUsersResult).some((s) => s.connected.includes("tiktok")));
   const guidance = isFreePlan(listUsersResult) && relevant ? withTiktokNotice(base) : base;
-  if (!guidance?.connect_url || !opts.connectView) return guidance;
+  if (!guidance?.next_step || !base || !opts.connectView) return guidance;
   // Hosts that render MCP Apps views get the one-click cards first; the link
   // stays as the fallback for when the view cannot be shown.
   return {
@@ -137,9 +138,13 @@ function withTiktokNotice(guidance: Record<string, unknown> | undefined): Record
   };
 }
 
+const DASHBOARD_LINK: ConnectLink = { connect_url: MANAGE_USERS_URL, signed: false };
+
+/** `link`: the one to offer. null when there is none to give yet and get_connect_link has to be called. */
 function baseListUsersGuidance(
   listUsersResult: unknown,
-  requested?: string[]
+  requested?: string[],
+  link: ConnectLink | null = DASHBOARD_LINK
 ): Record<string, unknown> | undefined {
   const summary = summarizeProfiles(listUsersResult);
   const wanted = (requested ?? []).map(normalizePlatform).filter(Boolean);
@@ -149,10 +154,9 @@ function baseListUsersGuidance(
       next_step:
         "This account has no profile and no connected social account yet, so nothing can be published. " +
         `Do not invent a profile name. Call get_connect_link to get a one-click connection link (it creates the profile "${DEFAULT_PROFILE}" for the user); ` +
-        `if that tool is not available, call create_user with username "${DEFAULT_PROFILE}" and then generate_jwt with username "${DEFAULT_PROFILE}" and give the user its access_url. ` +
-        `If neither is possible, give the user connect_url. ` +
-        connectInstruction({ connect_url: MANAGE_USERS_URL, signed: false }, wanted),
-      connect_url: MANAGE_USERS_URL,
+        `if that tool is not available, call create_user with username "${DEFAULT_PROFILE}" and then generate_jwt with username "${DEFAULT_PROFILE}" and give the user its access_url.` +
+        (link ? ` If neither is possible, give the user connect_url. ${connectInstruction(link, wanted)}` : ""),
+      ...(link ? { connect_url: link.connect_url } : {}),
     };
   }
 
@@ -185,9 +189,13 @@ function baseListUsersGuidance(
     });
     parts.push(`The ${humanList(where)} connection expired and must be reconnected before publishing.`);
   }
-  parts.push("Call get_connect_link for a connection link (pass the profile and platforms), or give the user connect_url.");
-  parts.push(connectInstruction({ connect_url: MANAGE_USERS_URL, signed: false }, missing.length ? missing : undefined));
-  return { next_step: parts.join(" "), connect_url: MANAGE_USERS_URL };
+  const offered = link ?? DASHBOARD_LINK;
+  // A signed link is already what get_connect_link would answer.
+  if (!offered.signed) {
+    parts.push("Call get_connect_link for a connection link (pass the profile and platforms), or give the user connect_url.");
+  }
+  parts.push(connectInstruction(offered, missing.length ? missing : undefined));
+  return { next_step: parts.join(" "), connect_url: offered.connect_url };
 }
 
 /**
@@ -263,13 +271,48 @@ async function preservedLink(
  */
 export async function resolveConnectLink(
   client: UploadPostMcpClient,
-  opts: { profile?: string; platforms?: string[] } = {}
+  opts: { profile?: string; platforms?: string[]; arm?: () => Promise<Arm | undefined> } = {}
 ): Promise<ConnectLink> {
   let notice: Partial<ConnectLink> = {};
+  let inTest = false;
   const link = await mintConnectLink(client, opts, (account) => {
     if (isFreePlan(account) && wantsTiktok(opts.platforms)) notice = tiktokPlanFields();
+    inTest = profilesOf(account).length <= 1;
   });
-  return { ...link, ...notice };
+  const arm = inTest ? await opts.arm?.() : undefined;
+  return { ...link, ...notice, ...(arm ? { connect_url: markLink(link.connect_url, arm) } : {}) };
+}
+
+/** Tells the page which version of the link was opened. */
+function markLink(url: string, arm: Arm): string {
+  const marked = new URL(url);
+  marked.searchParams.set("ab_link", arm);
+  return marked.toString();
+}
+
+/**
+ * Link list_users offers to an account in the connection link test. Version b
+ * is the one-click page of the only profile; with no profile there is nothing
+ * to link to and the model is sent to get_connect_link (list_users never
+ * creates anything). Accounts with several profiles are left out: both versions
+ * would give them the dashboard. undefined = not in the test.
+ */
+export async function connectLinkInTest(
+  client: UploadPostMcpClient,
+  listUsersResult: unknown,
+  platforms: string[] | undefined,
+  getArm: () => Promise<Arm | undefined>
+): Promise<ConnectLink | null | undefined> {
+  const profiles = profilesOf(listUsersResult).map((p) => String(p.username ?? ""));
+  if (profiles.length > 1) return undefined;
+  const arm = await getArm();
+  if (!arm) return undefined;
+  const dashboard = { ...DASHBOARD_LINK, connect_url: markLink(MANAGE_USERS_URL, arm) };
+  if (arm === "a") return dashboard;
+  if (profiles.length === 0) return null;
+  const wanted = (platforms ?? []).map(normalizePlatform).filter(Boolean);
+  const link = await preservedLink(client, profiles[0], wanted).catch(() => undefined);
+  return link ? { ...link, connect_url: markLink(link.connect_url, arm) } : dashboard;
 }
 
 async function mintConnectLink(
