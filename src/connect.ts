@@ -1,6 +1,6 @@
 import type { UploadPostMcpClient } from "./client.js";
 import { fail, ok, type ToolResult } from "./schemas.js";
-import { planErrorGuidance } from "./plan.js";
+import { TIKTOK_FREE_PLAN_NOTICE, isFreePlan, planErrorGuidance, tiktokPlanFields } from "./plan.js";
 import { accountHint } from "./error_details.js";
 import { withApprovalNote } from "./tools/approvals.js";
 
@@ -35,6 +35,9 @@ export interface ConnectLink {
   /** True when this call created `profile`. */
   created_profile?: boolean;
   expires_in?: string;
+  /** Present when the link is for TikTok and the account is on the Free plan. */
+  plan_notice?: string;
+  upgrade_url?: string;
 }
 
 const PLATFORM_ALIASES: Record<string, string> = { twitter: "x" };
@@ -86,6 +89,7 @@ export function connectInstruction(link: ConnectLink, platforms?: string[]): str
     ? `${link.connect_url} (a one-click link for profile "${link.profile}", valid for 48 hours)`
     : link.connect_url;
   return (
+    (link.plan_notice ? `First: ${link.plan_notice} Then: ` : "") +
     `Tell the user, in their language: "Open this link to connect ${what} to Upload-Post: ${where} — let me know when it's done." ` +
     "Then stop and wait for the user to confirm. Do not invent a profile name and do not retry the upload until they confirm; " +
     "after they do, call list_users again to check the connection and use the profile name it returns."
@@ -102,8 +106,14 @@ export function listUsersGuidance(
   requested?: string[],
   opts: { connectView?: string } = {}
 ): Record<string, unknown> | undefined {
-  const guidance = baseListUsersGuidance(listUsersResult, requested);
-  if (!guidance || !opts.connectView) return guidance;
+  const base = baseListUsersGuidance(listUsersResult, requested);
+  // Nothing asked: only worth saying while nothing is connected (the user is
+  // about to choose) or when TikTok already is (they will try to publish to it).
+  const relevant =
+    wantsTiktok(requested) &&
+    (requested?.length || base || summarizeProfiles(listUsersResult).some((s) => s.connected.includes("tiktok")));
+  const guidance = isFreePlan(listUsersResult) && relevant ? withTiktokNotice(base) : base;
+  if (!guidance?.connect_url || !opts.connectView) return guidance;
   // Hosts that render MCP Apps views get the one-click cards first; the link
   // stays as the fallback for when the view cannot be shown.
   return {
@@ -111,6 +121,19 @@ export function listUsersGuidance(
     next_step:
       `This client can show interactive cards: call ${opts.connectView} (pass the platforms the user wants) so the user connects each network with one click without leaving the chat. ` +
       guidance.next_step,
+  };
+}
+
+/** Whether TikTok is among the platforms asked for, or could be because none was named. */
+function wantsTiktok(platforms?: string[]): boolean {
+  return !platforms?.length || platforms.some((p) => normalizePlatform(p) === "tiktok");
+}
+
+function withTiktokNotice(guidance: Record<string, unknown> | undefined): Record<string, unknown> {
+  return {
+    ...guidance,
+    ...tiktokPlanFields(),
+    next_step: guidance ? `${TIKTOK_FREE_PLAN_NOTICE} ${guidance.next_step}` : TIKTOK_FREE_PLAN_NOTICE,
   };
 }
 
@@ -242,9 +265,23 @@ export async function resolveConnectLink(
   client: UploadPostMcpClient,
   opts: { profile?: string; platforms?: string[] } = {}
 ): Promise<ConnectLink> {
+  let notice: Partial<ConnectLink> = {};
+  const link = await mintConnectLink(client, opts, (account) => {
+    if (isFreePlan(account) && wantsTiktok(opts.platforms)) notice = tiktokPlanFields();
+  });
+  return { ...link, ...notice };
+}
+
+async function mintConnectLink(
+  client: UploadPostMcpClient,
+  opts: { profile?: string; platforms?: string[] },
+  onAccount: (listUsersResult: unknown) => void
+): Promise<ConnectLink> {
   const fallback: ConnectLink = { connect_url: MANAGE_USERS_URL, signed: false };
   try {
-    const profiles = profilesOf(await client.sdk.listUsers()).map((p) => String(p.username ?? ""));
+    const listed = await client.sdk.listUsers();
+    onAccount(listed);
+    const profiles = profilesOf(listed).map((p) => String(p.username ?? ""));
     let created = false;
     const target = signedLinkTarget(profiles, opts.profile);
 

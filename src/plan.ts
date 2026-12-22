@@ -3,7 +3,8 @@
  *
  * The API refuses an upload when the monthly allowance is used up (429,
  * `error_code: monthly_limit_reached`) or when a Free-plan account publishes
- * to TikTok (403, `error_code: plan_required`). Both bodies carry an
+ * to TikTok (403, `error_code: plan_required`) or passes its YouTube allowance
+ * (403, `error_code: youtube_free_plan_limit`). The bodies carry an
  * `upgrade_url`, and their message embeds it. The SDK only surfaces the
  * message, so this works from the message text and falls back to the error
  * codes when the raw body comes through.
@@ -51,10 +52,35 @@ export const UPGRADE_URL = tagUpgradeUrl("https://app.upload-post.com/pricing?pl
 /** `plan` value that `get_account_info` reports for the Free plan. */
 export const FREE_PLAN = "Default";
 
-export type PlanErrorKind = "monthly_limit" | "tiktok_plan";
+/**
+ * True when a list_users or get_account_info answer says the account is on the
+ * Free plan. list_users sends the plan in lower case, get_account_info does not.
+ */
+export function isFreePlan(answer: unknown): boolean {
+  const plan = (answer as { plan?: unknown } | null | undefined)?.plan;
+  return typeof plan === "string" && plan.toLowerCase() === FREE_PLAN.toLowerCase();
+}
+
+/**
+ * What the model must say about TikTok on the Free plan before the user
+ * connects it or prepares a post. It travels in the answers of the tools that
+ * run first, so it does not depend on the client reading the instructions.
+ */
+export const TIKTOK_FREE_PLAN_NOTICE =
+  "This account is on the Free plan, which cannot publish to TikTok: that needs the Basic plan or higher. " +
+  `If the user wants TikTok, tell them so now, in their language, before they connect it or prepare the post, and give them this link to upgrade: ${UPGRADE_URL} ` +
+  "Do not say the video can be published to TikTok until they have upgraded. TikTok can be connected before or after upgrading.";
+
+/** Fields that carry the notice, for an answer about an account on the Free plan. */
+export function tiktokPlanFields(): { plan_notice: string; upgrade_url: string } {
+  return { plan_notice: TIKTOK_FREE_PLAN_NOTICE, upgrade_url: UPGRADE_URL };
+}
+
+export type PlanErrorKind = "monthly_limit" | "tiktok_plan" | "youtube_plan";
 
 export function classifyPlanError(message: string): PlanErrorKind | undefined {
   if (/monthly_limit_reached|would exceed your monthly limit/i.test(message)) return "monthly_limit";
+  if (/youtube_free_plan_limit|YouTube uploads (on the Free plan are limited|are paused on the Free plan)/i.test(message)) return "youtube_plan";
   if (/plan_required|TikTok uploads are not available on the Free plan/i.test(message)) return "tiktok_plan";
   return undefined;
 }
@@ -63,6 +89,11 @@ export function classifyPlanError(message: string): PlanErrorKind | undefined {
 export function upgradeUrlFrom(message: string): string {
   const m = message.match(/https:\/\/app\.upload-post\.com\/pricing[^\s"'\\,)]*/);
   return m ? tagUpgradeUrl(m[0].replace(/[.]+$/, "")) : UPGRADE_URL;
+}
+
+/** First sentence of every refusal, so the link is not lost at the end of a long answer. */
+function showUpgradeLink(url: string): string {
+  return `Upgrade link for the user (give it to them in full): ${url}`;
 }
 
 export interface PlanGuidance {
@@ -90,8 +121,9 @@ export function planErrorGuidance(message: string, args: { platforms?: unknown }
         ? ` ${usage.remaining} upload(s) are left this period, and each platform in a post counts as one.`
         : "";
     const text =
+      `${showUpgradeLink(upgrade_url)} ` +
       `This Upload-Post account has used up its monthly uploads, so nothing was published. Do not retry.${left} ` +
-      `Tell the user, in their language, that the allowance is used up and that paid plans have unlimited uploads, and give them this link to upgrade: ${upgrade_url} ` +
+      "Tell the user, in their language, that the allowance is used up and that paid plans have unlimited uploads. " +
       "Publish again once they confirm they have upgraded" +
       (usage.remaining ? ", or now to fewer platforms if they prefer to stay within what is left." : ".");
     return {
@@ -101,11 +133,26 @@ export function planErrorGuidance(message: string, args: { platforms?: unknown }
   }
 
   const requested = Array.isArray(args.platforms) ? (args.platforms as unknown[]).map((p) => String(p).toLowerCase()) : [];
+  if (kind === "youtube_plan") {
+    const others = requested.filter((p) => p !== "youtube");
+    const text =
+      `${showUpgradeLink(upgrade_url)} ` +
+      "The Free plan includes a small number of YouTube videos every 30 days and this account has used them, so the video was not published to YouTube. " +
+      "Do not retry it as is. Tell the user this, in their language: paid plans do not have this restriction. " +
+      (others.length ? `Check in the answer whether ${others.join(", ")} went ahead before publishing there again. ` : "") +
+      "Publish to YouTube once they confirm they have upgraded.";
+    return {
+      text,
+      structured: { error: message, error_code: "youtube_free_plan_limit", next_step: text, upgrade_url, plan_required_for: "youtube" },
+    };
+  }
+
   const others = requested.filter((p) => p !== "tiktok");
   const text =
+    `${showUpgradeLink(upgrade_url)} ` +
     "TikTok needs a paid Upload-Post plan (Basic or higher) and this account is on the Free plan, so the whole request was refused and nothing was published" +
     (others.length ? `, not even to ${others.join(", ")}` : "") +
-    `. Do not retry it as is. Tell the user this, in their language, and give them this link to upgrade: ${upgrade_url} ` +
+    ". Do not retry it as is. Tell the user this, in their language. " +
     (others.length
       ? `Offer to publish now to ${others.join(", ")} without TikTok, and do so only if they agree; TikTok can follow once they have upgraded.`
       : "Publish to TikTok once they confirm they have upgraded.");

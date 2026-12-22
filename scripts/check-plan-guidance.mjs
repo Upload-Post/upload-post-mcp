@@ -16,7 +16,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { buildServer } from "../dist/server.js";
 import { UploadPostMcpClient } from "../dist/client.js";
-import { UPGRADE_URL, X_ALLOWANCE_NOTE, X_ALLOWANCE_NOTE_CHATGPT, X_LIMITS_DOCS_URL, classifyPlanError, upgradeUrlFrom } from "../dist/plan.js";
+import { TIKTOK_FREE_PLAN_NOTICE, UPGRADE_URL, X_ALLOWANCE_NOTE, X_ALLOWANCE_NOTE_CHATGPT, X_LIMITS_DOCS_URL, classifyPlanError, upgradeUrlFrom } from "../dist/plan.js";
 
 const MONTHLY =
   "Upload-Post API error: This upload (3 platforms) would exceed your monthly limit of 10 uploads. " +
@@ -26,12 +26,22 @@ const TIKTOK = `Upload-Post API error: TikTok uploads are not available on the F
 const RAW_BODY =
   'Upload-Post API POST /upload_text failed (429): {"success":false,"message":"Over the limit","error_code":"monthly_limit_reached","upgrade_url":"https://app.upload-post.com/pricing?plan=pro"}';
 
-function fakeAccount(uploadError) {
+const YOUTUBE =
+  "Upload-Post API error: YouTube uploads on the Free plan are limited to 1 video every 30 days for now. YouTube gives Upload-Post a limited number of uploads a day. " +
+  "Paid plans do not have this restriction: https://app.upload-post.com/pricing?plan=basic&interval=monthly&autostart=1 - Details: https://docs.upload-post.com/guides/youtube-upload-limit";
+
+function fakeAccount(uploadError, { plan = "default", profiles } = {}) {
   const calls = [];
   const sdk = {
     async listUsers() {
       calls.push(["listUsers"]);
-      return { success: true, plan: "Default", profiles: [{ username: "marca", social_accounts: { tiktok: { handle: "m" } } }] };
+      return { success: true, plan, profiles: profiles ?? [{ username: "marca", social_accounts: { tiktok: { handle: "m" } } }] };
+    },
+    async createUser() {
+      return { success: true };
+    },
+    async generateJwt() {
+      return { access_url: "https://app.upload-post.com/connect?token=t", duration: "48h" };
     },
   };
   for (const m of ["upload", "uploadPhotos", "uploadText", "uploadDocument"]) {
@@ -71,6 +81,11 @@ async function connect(account, clientName = "claude-ai") {
 // --- classification ----------------------------------------------------------
 assert.equal(classifyPlanError(MONTHLY), "monthly_limit");
 assert.equal(classifyPlanError(TIKTOK), "tiktok_plan");
+assert.equal(classifyPlanError(YOUTUBE), "youtube_plan");
+assert.equal(classifyPlanError('failed (403): {"error_code":"youtube_free_plan_limit"}'), "youtube_plan");
+assert.equal(classifyPlanError("Upload-Post API error: YouTube daily upload quota reached, try tomorrow"), undefined,
+  "YouTube's own quota is not a plan limit");
+assert.equal(upgradeUrlFrom(YOUTUBE), UPGRADE_URL, "the docs link after it is not swallowed");
 assert.equal(classifyPlanError(RAW_BODY), "monthly_limit", "error_code in a raw body counts too");
 assert.equal(classifyPlanError("Upload-Post API error: Username not associated with any profile"), undefined);
 assert.equal(classifyPlanError("Upload-Post API error: Too many requests. Please try again later."), undefined,
@@ -157,6 +172,53 @@ assert.equal(upgradeUrlFrom("no link here"), UPGRADE_URL, "falls back to the Bas
   const r = await s.call("upload_photos", { confirmed: true, user: "marca", title: "Hola", photosPathsOrUrls: ["https://example.invalid/a.jpg"], platforms: ["tiktok"] });
   assert.doesNotMatch(r.result.next_step, /Offer to publish now/);
   assert.match(r.result.next_step, /Publish to TikTok once they confirm they have upgraded\./);
+  await s.close();
+}
+
+// --- the upgrade link opens every refusal --------------------------------------------
+for (const [error, code] of [[MONTHLY, "monthly_limit_reached"], [TIKTOK, "plan_required"], [YOUTUBE, "youtube_free_plan_limit"]]) {
+  const s = await connect(fakeAccount(error), "openai-mcp");
+  const r = await s.call("upload_text", { confirmed: true, user: "marca", title: "Hola", platforms: ["x"] });
+  assert.equal(r.result.error_code, code);
+  assert.equal(r.result.upgrade_url, UPGRADE_URL);
+  assert.ok(r.result.next_step.startsWith(`Upgrade link for the user (give it to them in full): ${UPGRADE_URL} `), code);
+  assert.equal(r.result.next_step.split(UPGRADE_URL).length, 2, "the link appears once");
+  await s.close();
+}
+
+// --- TikTok on the Free plan is said before connecting or preparing anything ----------
+const NONE = [{ username: "default", social_accounts: { tiktok: "" } }];
+const warns = (r) => r.result.plan_notice === TIKTOK_FREE_PLAN_NOTICE && r.result.upgrade_url === UPGRADE_URL &&
+  r.result.next_step.includes(TIKTOK_FREE_PLAN_NOTICE);
+for (const clientName of ["openai-mcp", "claude-ai"]) {
+  for (const [label, opts, args, expected] of [
+    ["TikTok asked for, not connected", { profiles: NONE }, { platforms: ["tiktok"] }, true],
+    ["TikTok asked for, already connected", {}, { platforms: ["tiktok"] }, true],
+    ["no platform named, TikTok connected", {}, {}, true],
+    ["no platform named, nothing connected", { profiles: NONE }, {}, true],
+    ["account without profiles", { profiles: [] }, { platforms: ["TikTok", "x"] }, true],
+    ["other network asked for", { profiles: NONE }, { platforms: ["instagram"] }, false],
+    ["plan as get_account_info writes it", { plan: "Default", profiles: NONE }, { platforms: ["tiktok"] }, true],
+    ["paid plan", { plan: "basic", profiles: NONE }, { platforms: ["tiktok"] }, false],
+    ["plan unknown", { plan: null, profiles: NONE }, { platforms: ["tiktok"] }, false],
+  ]) {
+    const s = await connect(fakeAccount("unused", opts), clientName);
+    for (const tool of ["list_users", "get_connect_link"]) {
+      const r = await s.call(tool, args);
+      assert.equal(r.isError, false);
+      if (expected) assert.ok(warns(r), `${clientName} ${tool}: ${label}`);
+      else assert.ok(!r.text.includes("Free plan") && !r.result.upgrade_url, `${clientName} ${tool}: ${label}`);
+      if (tool === "get_connect_link") assert.match(r.result.connect_url, /^https:\/\/app\.upload-post\.com\//, "the link still comes");
+    }
+    await s.close();
+  }
+}
+
+{
+  const s = await connect(fakeAccount("unused", { profiles: [{ username: "marca", social_accounts: { instagram: { handle: "m" } } }] }));
+  const r = await s.call("list_users", {});
+  assert.equal(r.result.next_step, undefined, "publishing elsewhere on the Free plan needs no reminder");
+  assert.equal(r.result.plan_notice, undefined);
   await s.close();
 }
 
