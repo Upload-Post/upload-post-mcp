@@ -478,7 +478,7 @@ const TextPlatformOptions = z
     xQuoteTweetId: z
       .string()
       .optional()
-      .describe("Not available: X only lets Enterprise apps publish quote posts. To share a post, put its URL in the text."),
+      .describe("Tweet ID to quote. X only accepts a post of the connected account itself or one that mentions it, and refuses any other: to share somebody else's post, put its URL in the text."),
     xPollOptions: z
       .union([z.string(), z.array(z.string())])
       .optional()
