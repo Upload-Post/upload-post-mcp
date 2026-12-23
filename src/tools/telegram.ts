@@ -30,7 +30,7 @@ const CHAT_ROUTES: Record<string, Route> = {
   unpin_all: { method: "POST", path: `${T}/unpin-all` },
   leave_chat: { method: "POST", path: `${T}/leave` },
   answer_suggested_post: { method: "POST", path: `${T}/suggested-posts` },
-  personal_chat_messages: { method: "GET", path: `${T}/users/{user_id}/personal-chat-messages` },
+  personal_chat_messages: { method: "GET", path: `${T}/users/{user_id}/personal-chat-messages`, othersText: true },
   profile_audios: { method: "GET", path: `${T}/users/{user_id}/profile-audios` },
 };
 
