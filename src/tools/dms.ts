@@ -3,7 +3,7 @@ import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
 import { isChatGpt, type SessionContext } from "../client_profile.js";
-import { genericResultOutputSchema, safe } from "../schemas.js";
+import { genericResultOutputSchema, safe, withOthersTextNote } from "../schemas.js";
 import { chatGptFileSchema, stageChatGptImage, type ChatGptFile } from "./chatgpt_files.js";
 
 /** Defaults of list_dm_conversations when the caller sets none. */
@@ -273,13 +273,14 @@ export function registerDmTools(
       // Small pages by default: a full inbox with 10 messages per thread is
       // slow and floods the context. `cursor` still pages through the rest.
       const oneThread = Boolean(a.participant_id || a.conversation_id);
-      return client.request("GET", "/uploadposts/dms/conversations", {
+      const answer = await client.request("GET", "/uploadposts/dms/conversations", {
         query: compact({
           ...a,
           limit: a.limit ?? (oneThread ? undefined : DM_CONVERSATIONS_DEFAULT_LIMIT),
           messages_limit: a.messages_limit ?? (oneThread ? undefined : DM_MESSAGES_DEFAULT_LIMIT),
         }),
       });
+      return withOthersTextNote(answer);
     })
   );
 
@@ -590,7 +591,7 @@ function registerAutodmOperationTools(server: McpServer, client: UploadPostMcpCl
         destructiveHint: false,
       },
     },
-    safe(async (args) => runAutodm(client, "logs", args as Record<string, unknown>))
+    safe(async (args) => withOthersTextNote(await runAutodm(client, "logs", args as Record<string, unknown>)))
   );
 
   server.registerTool(

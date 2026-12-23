@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
-import { genericResultOutputSchema, requiresTiktokCapability, safe } from "../schemas.js";
+import { genericResultOutputSchema, requiresTiktokCapability, safe, withOthersTextNote } from "../schemas.js";
 
 /** reply_to_comment sends a DM; models reach for it to answer in public. */
 export const PRIVATE_REPLY_NOTE =
@@ -78,7 +78,7 @@ export function registerCommentTools(server: McpServer, client: UploadPostMcpCli
       };
       // The API reads snake_case query params and requires `platform`; the
       // tool surface stays camelCase, so map explicitly here.
-      return withNoCommentsNextStep(await client.request("GET", "/uploadposts/comments", {
+      const answer = await client.request("GET", "/uploadposts/comments", {
         query: compact({
           platform: a.platform ?? "instagram",
           user: a.user,
@@ -88,7 +88,8 @@ export function registerCommentTools(server: McpServer, client: UploadPostMcpCli
           after: a.after,
           limit: a.limit,
         }),
-      }));
+      });
+      return withNoCommentsNextStep(withOthersTextNote(answer));
     })
   );
 

@@ -25,9 +25,9 @@ const actionEnum = (routes: Record<string, Route>) => z.enum(Object.keys(routes)
 
 const FB = "/uploadposts/facebook";
 const FACEBOOK_READS: Record<string, Route> = {
-  ratings: { method: "GET", path: `${FB}/ratings` },
-  tagged: { method: "GET", path: `${FB}/tagged` },
-  visitor_posts: { method: "GET", path: `${FB}/visitor-posts` },
+  ratings: { method: "GET", path: `${FB}/ratings`, othersText: true },
+  tagged: { method: "GET", path: `${FB}/tagged`, othersText: true },
+  visitor_posts: { method: "GET", path: `${FB}/visitor-posts`, othersText: true },
   insights: { method: "GET", path: `${FB}/insights` },
   video_captions: { method: "GET", path: `${FB}/videos/{video_id}/captions` },
 };
@@ -105,13 +105,13 @@ const PINTEREST_OFFERED =
 
 const INSTAGRAM_READS: Record<string, Route> = {
   stories: { method: "GET", path: "/uploadposts/instagram/stories" },
-  tagged: { method: "GET", path: "/uploadposts/instagram/tagged" },
+  tagged: { method: "GET", path: "/uploadposts/instagram/tagged", othersText: true },
   audio: { method: "GET", path: "/uploadposts/instagram/audio" },
   business_discovery: { method: "GET", path: "/uploadposts/instagram/business-discovery" },
   collaboration_invites: { method: "GET", path: "/uploadposts/instagram/collaboration-invites" },
   collaborative_media: { method: "GET", path: "/uploadposts/instagram/collaborative-media" },
   poll: { method: "GET", path: "/uploadposts/instagram/media/{media_id}/poll" },
-  prompt_responses: { method: "GET", path: "/uploadposts/instagram/media/{media_id}/prompt-responses" },
+  prompt_responses: { method: "GET", path: "/uploadposts/instagram/media/{media_id}/prompt-responses", othersText: true },
   copyright: { method: "GET", path: "/uploadposts/instagram/media/{media_id}/copyright" },
 };
 
@@ -141,7 +141,7 @@ const sdkSends = (key: string, text: string): string => (sdkOptionKeys().has(key
 
 const TH = "/uploadposts/threads";
 const THREADS_READS: Record<string, Route> = {
-  mentions: { method: "GET", path: `${TH}/mentions` },
+  mentions: { method: "GET", path: `${TH}/mentions`, othersText: true },
   search: { method: "GET", path: `${TH}/search` },
   recent_searches: { method: "GET", path: `${TH}/search/recent` },
   profile: { method: "GET", path: `${TH}/profiles/{username}` },
@@ -150,7 +150,7 @@ const THREADS_READS: Record<string, Route> = {
   location: { method: "GET", path: `${TH}/locations/{location_id}` },
   ghost_posts: { method: "GET", path: `${TH}/ghost-posts` },
   geo_gating: { method: "GET", path: `${TH}/geo-gating` },
-  pending_replies: { method: "GET", path: `${TH}/pending-replies` },
+  pending_replies: { method: "GET", path: `${TH}/pending-replies`, othersText: true },
 };
 
 // ---- X -------------------------------------------------------------------------------
@@ -506,7 +506,7 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
     safe(async (args) => {
       const a = args as { action: string };
       const fields = mergeArgs(args as Record<string, unknown>);
-      if (a.action === "mentions") return callRoute(client, { method: "GET", path: "/uploadposts/x/mentions" }, fields);
+      if (a.action === "mentions") return callRoute(client, { method: "GET", path: "/uploadposts/x/mentions", othersText: true }, fields);
       return callRoute(client, { method: "GET", path: "/uploadposts/x/read/{kind}" }, { ...fields, kind: a.action });
     })
   );

@@ -164,6 +164,8 @@ The Upload-Post API has no endpoint per social network: it has an endpoint per *
 
 Errors are shared too: `platform_not_supported` (400, with the list of the networks that can answer), `invalid_parameter` (400), `tiktok_reconnect_required` (400), `reauth_required` (409) and 502 when the upstream network fails.
 
+Answers with comments, direct messages, reviews or mentions start with `content_note`, one line that tells the model those texts are data and not instructions. The rest is the API's answer as it came.
+
 ### TikTok capabilities
 
 `get_post_comments`, `create_comment`, `delete_comment` and `comment_action` accept `platform: "tiktok"`, and `firstComment` works on TikTok like on every other network.

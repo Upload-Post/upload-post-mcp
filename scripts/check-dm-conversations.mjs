@@ -5,13 +5,15 @@
  *     messages_limit, so a caller can follow `pagination.next_cursor`;
  *   - they reach GET /uploadposts/dms/conversations under the API's names,
  *     and unset ones are not sent;
- *   - the API's answer (attachments with url/type, pagination) comes back as is.
+ *   - the API's answer (attachments with url/type, pagination) comes back as is,
+ *     after the note that other people wrote the messages.
  * The HTTP layer is replaced by an in-memory fake. Run after `npm run build`.
  */
 import assert from "node:assert/strict";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { buildServer } from "../dist/server.js";
+import { OTHERS_TEXT_NOTE } from "../dist/schemas.js";
 import { UploadPostMcpClient } from "../dist/client.js";
 
 const apiAnswer = {
@@ -100,7 +102,7 @@ assert.deepEqual(calls[0].params, {
   messages_limit: 25,
 });
 // The API's answer reaches the model untouched: attachments and pagination included.
-assert.deepEqual(page.structuredContent.result, apiAnswer);
+assert.deepEqual(page.structuredContent.result, { content_note: OTHERS_TEXT_NOTE, ...apiAnswer });
 
 // A Unix timestamp is a valid `since` too.
 calls.length = 0;

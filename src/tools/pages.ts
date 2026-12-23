@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { UploadPostMcpClient } from "../client.js";
 import { apiError, compact } from "../client.js";
-import { genericResultOutputSchema, REDDIT_UNAVAILABLE, safe } from "../schemas.js";
+import { genericResultOutputSchema, REDDIT_UNAVAILABLE, safe, withOthersTextNote } from "../schemas.js";
 import { accountHint } from "../error_details.js";
 
 /**
@@ -345,9 +345,11 @@ export function registerPagesTools(
       },
     },
     safe(async (args) =>
-      client.request("GET", "/uploadposts/google-business/reviews", {
-        query: compact(args as Record<string, unknown>),
-      })
+      withOthersTextNote(
+        await client.request("GET", "/uploadposts/google-business/reviews", {
+          query: compact(args as Record<string, unknown>),
+        })
+      )
     )
   );
 

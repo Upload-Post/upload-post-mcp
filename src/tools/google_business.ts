@@ -17,8 +17,8 @@ const G = "/uploadposts/google-business";
 const READ_ROUTES: Record<string, Route> = {
   list_posts: { method: "GET", path: `${G}/posts` },
   get_post: { method: "GET", path: `${G}/posts/get` },
-  get_review: { method: "GET", path: `${G}/reviews/get` },
-  batch_reviews: { method: "GET", path: `${G}/reviews/batch` },
+  get_review: { method: "GET", path: `${G}/reviews/get`, othersText: true },
+  batch_reviews: { method: "GET", path: `${G}/reviews/batch`, othersText: true },
   performance: { method: "GET", path: `${G}/performance` },
   search_keywords: { method: "GET", path: `${G}/performance/keywords` },
   location_info: { method: "GET", path: `${G}/location-info` },

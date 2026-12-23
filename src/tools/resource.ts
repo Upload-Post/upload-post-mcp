@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { UploadPostMcpClient } from "../client.js";
+import { withOthersTextNote } from "../schemas.js";
 
 /**
  * Shared plumbing for the per-resource tools (one tool per resource, one
@@ -16,6 +17,8 @@ export interface Route {
   path: string;
   /** Fields always sent for this action (e.g. the API's own `action`). */
   fixed?: Record<string, unknown>;
+  /** The answer carries what other people wrote to or about the account. */
+  othersText?: boolean;
 }
 
 export const paramsField = (what: string) =>
@@ -68,7 +71,8 @@ export async function callRoute(
     return encodeURIComponent(String(value));
   });
   if (route.method === "GET") {
-    return client.request("GET", path, { query: toQuery(fields) });
+    const answer = await client.request("GET", path, { query: toQuery(fields) });
+    return route.othersText ? withOthersTextNote(answer) : answer;
   }
   return client.request(route.method, path, { body: fields });
 }
