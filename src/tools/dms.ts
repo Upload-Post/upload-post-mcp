@@ -478,7 +478,8 @@ async function runAutodm(
 ): Promise<unknown> {
   const path = `/uploadposts/autodms/${action}`;
   if (action === "status" || action === "logs") {
-    return client.request("GET", path, { query: compact(params) });
+    const answer = await client.request("GET", path, { query: compact(params) });
+    return action === "logs" ? withOthersTextNote(answer) : answer;
   }
   return client.request("POST", path, { body: compact(params) });
 }
@@ -591,7 +592,7 @@ function registerAutodmOperationTools(server: McpServer, client: UploadPostMcpCl
         destructiveHint: false,
       },
     },
-    safe(async (args) => withOthersTextNote(await runAutodm(client, "logs", args as Record<string, unknown>)))
+    safe(async (args) => runAutodm(client, "logs", args as Record<string, unknown>))
   );
 
   server.registerTool(

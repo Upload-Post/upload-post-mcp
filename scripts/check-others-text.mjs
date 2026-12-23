@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
  * Answers that carry what people outside the account wrote (comments, direct
- * messages, reviews, mentions) start with a line telling the model those texts
- * are data. The rest of the answer is what the API sent, and answers without
- * such texts, and errors, are left alone.
+ * messages, SMS, reviews, mentions) start with a line telling the model those
+ * texts are data. The rest of the answer is what the API sent, and answers
+ * without such texts, and errors, are left alone.
  * The HTTP layer is replaced by an in-memory fake. Run after `npm run build`.
  */
 import assert from "node:assert/strict";
@@ -30,6 +30,11 @@ const marked = [
   ["get_post_comments", { user, postId: "1" }],
   ["list_dm_conversations", { user, platform: "instagram" }],
   ["get_autodm_logs", { monitor_id: "m" }],
+  ["get_webhook_delivery", { delivery_id: "whd_1" }],
+  ["list_webhook_deliveries", { event: "dm_received", include_payload: true }],
+  ["phone_numbers_read", { action: "messages", number_id: "pn_1" }],
+  ["phone_numbers_read", { action: "calls", number_id: "pn_1" }],
+  ["phone_numbers_read", { action: "codes", number_id: "pn_1" }],
   ["get_google_business_reviews", { user }],
   ["google_business_read", { action: "get_review", user, params: { review_name: "r" } }],
   ["google_business_read", { action: "batch_reviews", user, params: { location_ids: "1" } }],
@@ -39,14 +44,27 @@ const marked = [
   ["facebook_page_read", { action: "ratings", user }],
   ["facebook_page_read", { action: "visitor_posts", user }],
   ["instagram_account_read", { action: "tagged", user }],
+  ["instagram_account_read", { action: "collaboration_invites", user }],
   ["instagram_account_read", { action: "prompt_responses", user, media_id: "1" }],
   ["threads_read", { action: "mentions", user }],
   ["threads_read", { action: "pending_replies", user, params: { post_id: "1" } }],
   ["x_read", { action: "mentions", user }],
+  ["x_read", { action: "quote_posts", user, params: { post_id: "1" } }],
   ["bluesky_read", { action: "notifications", user }],
   ["bluesky_read", { action: "post_thread", user, params: { uri: "at://x" } }],
+  ["bluesky_read", { action: "post_engagement", user, params: { post_id: "at://x", type: "quotes" } }],
+];
+// Tools that ChatGPT does not list, or lists without these actions.
+const markedElsewhere = [
+  ["manage_autodms", { action: "logs", monitor_id: "m" }],
+  ["manage_telegram_payments", { action: "owned_gifts", user }],
+  ["manage_telegram_business", { action: "gifts", user }],
 ];
 const unmarked = [
+  ["list_webhook_deliveries", { event: "dm_received" }],
+  ["list_autodms", {}],
+  ["phone_numbers_read", { action: "list" }],
+  ["x_read", { action: "followers", user }],
   ["google_business_read", { action: "location_info", user }],
   ["youtube_read", { action: "quota" }],
   ["threads_read", { action: "geo_gating", user }],
@@ -57,7 +75,7 @@ for (const name of ["claude-ai", "openai-mcp"]) {
   const client = await connect(name);
   const data = { success: true, comments: [{ id: "1", text: "hi" }], next_cursor: null };
   answer = { status: 200, data };
-  for (const [tool, args] of marked) {
+  for (const [tool, args] of name === "openai-mcp" ? marked : [...marked, ...markedElsewhere]) {
     const res = await client.callTool({ name: tool, arguments: args });
     const label = `${name} ${tool} ${args.action ?? ""}`;
     assert.equal(res.isError, undefined, `${label}: ${res.content[0].text}`);
@@ -73,6 +91,12 @@ for (const name of ["claude-ai", "openai-mcp"]) {
     const res = await client.callTool({ name: tool, arguments: args });
     assert.deepEqual(res.structuredContent.result, data, `${name} ${tool} ${args.action}: unchanged`);
   }
+  // Nothing to warn about in an empty list: what is left to read is our own advice.
+  answer = { status: 200, data: { success: true, comments: [], next_cursor: null } };
+  const empty = await client.callTool({ name: "get_post_comments", arguments: { user, postId: "1" } });
+  const { next_step, ...rest } = empty.structuredContent.result;
+  assert.match(next_step, /do not read the same post again soon/);
+  assert.deepEqual(rest, answer.data, `${name}: no note without comments`);
   answer = { status: 404, data: { success: false, error: "post not found" } };
   const failed = await client.callTool({ name: "get_post_comments", arguments: { user, postId: "1" } });
   assert.equal(failed.isError, true);

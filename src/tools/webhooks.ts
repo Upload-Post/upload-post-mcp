@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
-import { genericResultOutputSchema, safe } from "../schemas.js";
+import { genericResultOutputSchema, safe, withOthersTextNote } from "../schemas.js";
 
 /**
  * Outgoing webhook deliveries: the 7-day log of every event Upload-Post sent
@@ -80,11 +80,13 @@ export function registerWebhookTools(
         destructiveHint: false,
       },
     },
-    safe(async (args) =>
-      client.request("GET", "/uploadposts/webhooks/deliveries", {
+    safe(async (args) => {
+      const answer = await client.request("GET", "/uploadposts/webhooks/deliveries", {
         query: compact(args as Record<string, unknown>),
-      })
-    )
+      });
+      // `payload` is the event as it was sent: the comment, message or SMS included.
+      return (args as { include_payload?: boolean }).include_payload ? withOthersTextNote(answer) : answer;
+    })
   );
 
   const get = server.registerTool(
@@ -104,7 +106,9 @@ export function registerWebhookTools(
     },
     safe(async (args) => {
       const { delivery_id } = args as { delivery_id: string };
-      return client.request("GET", `/uploadposts/webhooks/deliveries/${encodeURIComponent(delivery_id)}`);
+      return withOthersTextNote(
+        await client.request("GET", `/uploadposts/webhooks/deliveries/${encodeURIComponent(delivery_id)}`)
+      );
     })
   );
 

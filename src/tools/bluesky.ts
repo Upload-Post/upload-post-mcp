@@ -23,7 +23,7 @@ const READ_ROUTES: Record<string, Route> = {
   post_thread: { ...xrpc("app.bsky.feed.getPostThread"), othersText: true },
   author_feed: xrpc("app.bsky.feed.getAuthorFeed"),
   feed: xrpc("app.bsky.feed.getFeed"),
-  post_engagement: { method: "GET", path: "/uploadposts/post-engagement", fixed: { platform: "bluesky" } },
+  post_engagement: { method: "GET", path: "/uploadposts/post-engagement", fixed: { platform: "bluesky" }, othersText: true },
   xrpc: { method: "GET", path: `${B}/xrpc/{nsid}` },
   notifications: { method: "GET", path: `${B}/notifications`, othersText: true },
   unread_count: { method: "GET", path: `${B}/notifications/unread-count` },

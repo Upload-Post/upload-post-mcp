@@ -108,7 +108,7 @@ const INSTAGRAM_READS: Record<string, Route> = {
   tagged: { method: "GET", path: "/uploadposts/instagram/tagged", othersText: true },
   audio: { method: "GET", path: "/uploadposts/instagram/audio" },
   business_discovery: { method: "GET", path: "/uploadposts/instagram/business-discovery" },
-  collaboration_invites: { method: "GET", path: "/uploadposts/instagram/collaboration-invites" },
+  collaboration_invites: { method: "GET", path: "/uploadposts/instagram/collaboration-invites", othersText: true },
   collaborative_media: { method: "GET", path: "/uploadposts/instagram/collaborative-media" },
   poll: { method: "GET", path: "/uploadposts/instagram/media/{media_id}/poll" },
   prompt_responses: { method: "GET", path: "/uploadposts/instagram/media/{media_id}/prompt-responses", othersText: true },
@@ -507,7 +507,8 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
       const a = args as { action: string };
       const fields = mergeArgs(args as Record<string, unknown>);
       if (a.action === "mentions") return callRoute(client, { method: "GET", path: "/uploadposts/x/mentions", othersText: true }, fields);
-      return callRoute(client, { method: "GET", path: "/uploadposts/x/read/{kind}" }, { ...fields, kind: a.action });
+      const othersText = a.action === "quote_posts";
+      return callRoute(client, { method: "GET", path: "/uploadposts/x/read/{kind}", othersText }, { ...fields, kind: a.action });
     })
   );
 
