@@ -105,8 +105,8 @@ const MAX_BODY_BYTES = Math.floor(Number(process.env.UPLOAD_POST_MCP_MAX_BODY_MB
 // Most values (list items plus object fields) one request may carry. Tool
 // arguments are validated value by value, so this bounds that work. The longest
 // list a tool documents there has 1000 items. The arguments below are forwarded
-// to the API as they are (audience lists, catalogs, WhatsApp Flows): they only
-// count towards the size in bytes.
+// to the API as they are (audience lists, catalogs, WhatsApp Flows): of those
+// only their own fields count, not what the fields hold.
 const MAX_BODY_VALUES = 10_000;
 const FREE_FORM_ARGUMENTS = new Set(["params", "body", "flow_json"]);
 // Raw API keys are checked against the API once before a session is built
@@ -925,8 +925,13 @@ function hasTooManyValues(body: unknown): boolean {
       continue;
     }
     for (const key of keys) {
-      if (isArguments && FREE_FORM_ARGUMENTS.has(key)) continue;
-      pending.push({ value: (value as Record<string, unknown>)[key], isArguments: key === "arguments" });
+      const child = (value as Record<string, unknown>)[key];
+      if (isArguments && FREE_FORM_ARGUMENTS.has(key)) {
+        if (child && typeof child === "object") left -= Object.keys(child).length;
+        if (left < 0) return true;
+        continue;
+      }
+      pending.push({ value: child, isArguments: key === "arguments" });
     }
   }
   return false;

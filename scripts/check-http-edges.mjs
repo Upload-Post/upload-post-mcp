@@ -8,8 +8,9 @@
  *   - /mcp. and /mcp/ (with or without a query) are the MCP endpoint too;
  *   - a new GET stream of a session replaces the previous one (no 409), and
  *     server messages go to the new one.
- *   - a request with more than 10,000 list items and fields gets a 413, except
- *     inside the free-form arguments that go to the API as they are.
+ *   - a request with more than 10,000 list items and fields gets a 413. The
+ *     free-form arguments that go to the API as they are count their own
+ *     fields, not what those hold.
  * Runs the real server against a fake API on localhost. Run after `npm run build`.
  */
 import assert from "node:assert/strict";
@@ -236,6 +237,23 @@ async function main() {
     r = await send("manage_whatsapp_number", { action: "block_users", user: "u", ...args });
     assert.equal(r.status, 413, r.body);
     assert.match(JSON.parse(r.body).error.message, /Split it/);
+  }
+  // The free-form arguments count their own fields, in every tool alike.
+  for (const [name, args] of [
+    ["manage_tiktok_ads", { action: "create_campaign", params: fields }],
+    ["manage_pinterest_api", { user: "u", method: "POST", endpoint: "/boards", body: fields }],
+    ["manage_whatsapp_flows", { action: "create", user: "u", flow_json: fields }],
+  ]) {
+    r = await send(name, args);
+    assert.equal(r.status, 413, `${name}: ${r.body}`);
+  }
+  // The same amount one level in is content for the API, and wide but real
+  // objects (the API's widest one has under 300 fields) are nowhere near.
+  const wide = Object.fromEntries(list(1000).map((k) => [`k${k}`, true]));
+  for (const params of [{ a: fields }, wide]) {
+    r = await send("manage_tiktok_ads", { action: "create_campaign", params });
+    assert.equal(r.status, 200, r.body);
+    assert.doesNotMatch(r.body, /validation error/);
   }
   r = await call("POST", "/mcp", { ...ACCEPT, ...auth }, JSON.stringify(list(11_000)));
   assert.equal(r.status, 413, r.body);
