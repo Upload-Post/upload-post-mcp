@@ -17,7 +17,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { buildServer } from "../dist/server.js";
 import { UploadPostMcpClient } from "../dist/client.js";
 import { answerForChatGpt } from "../dist/chatgpt_answers.js";
-import { TIKTOK_FREE_PLAN_NOTICE, TIKTOK_FREE_PLAN_NOTICE_CHATGPT, UPGRADE_URL, X_ALLOWANCE_NOTE, X_ALLOWANCE_NOTE_CHATGPT, X_LIMITS_DOCS_URL, classifyPlanError, upgradeUrlFrom, withoutOffers } from "../dist/plan.js";
+import { PLANS_PAGE_URL, TIKTOK_FREE_PLAN_NOTICE, TIKTOK_FREE_PLAN_NOTICE_CHATGPT, UPGRADE_URL, X_ALLOWANCE_NOTE, X_ALLOWANCE_NOTE_CHATGPT, X_LIMITS_DOCS_URL, classifyPlanError, upgradeUrlFrom, withoutOffers } from "../dist/plan.js";
 
 const MONTHLY =
   "Upload-Post API error: This upload (3 platforms) would exceed your monthly limit of 10 uploads. " +
@@ -79,9 +79,12 @@ async function connect(account, clientName = "claude-ai") {
   };
 }
 
-/** OpenAI's plugin guidelines (5.1): no upgrade pitch, no link to a page that starts a payment. */
+/**
+ * OpenAI's plugin guidelines (5.1): no upgrade pitch and no link to a page that
+ * starts a payment. The public page that describes the plans is allowed.
+ */
 function sellsNothing(r, label) {
-  const all = r.text + JSON.stringify(r.result ?? {});
+  const all = (r.text + JSON.stringify(r.result ?? {})).split(PLANS_PAGE_URL).join("");
   assert.doesNotMatch(all, /\/pricing|\/billing|invoice\.stripe|checkout\.stripe|autostart|upgrade/i, `ChatGPT: ${label}`);
 }
 
@@ -106,6 +109,8 @@ assert.match(UPGRADE_URL, /utm_campaign=plan_limit/, "fallback link is tagged");
 assert.equal(upgradeUrlFrom("https://app.upload-post.com/pricing?plan=basic&utm_source=x"),
   "https://app.upload-post.com/pricing?plan=basic&utm_source=x&utm_medium=mcp&utm_campaign=plan_limit",
   "existing utm keys are kept");
+assert.match(PLANS_PAGE_URL, /^https:\/\/www\.upload-post\.com\/pricing\/\?utm_source=upload-post-mcp&/, "the public page");
+assert.doesNotMatch(PLANS_PAGE_URL, /autostart|plan=|interval=|app\./, "with nothing picked or started");
 assert.equal(upgradeUrlFrom("no link here"), UPGRADE_URL, "falls back to the Basic checkout");
 
 // --- server instructions -------------------------------------------------------
@@ -215,6 +220,8 @@ for (const [error, code, args, expected] of [
   assert.match(r.result.next_step, /managed in their Upload-Post account, not in this chat/);
   assert.ok(r.text.endsWith(r.result.next_step), "text and structured answer say the same");
   for (const re of expected) assert.match(r.text, re, `${code}: ${re}`);
+  assert.equal(r.result.plans_url, PLANS_PAGE_URL);
+  assert.equal(r.result.next_step.split(PLANS_PAGE_URL).length, 2, "the page about the plans appears once");
   sellsNothing(r, code);
   assert.equal(account.calls.filter((c) => c[0] === sdkCall).length, 1, "no automatic retry");
   await s.close();
@@ -273,7 +280,8 @@ const NONE = [{ username: "default", social_accounts: { tiktok: "" } }];
 const warns = (r, clientName) => {
   const notice = clientName === "openai-mcp" ? TIKTOK_FREE_PLAN_NOTICE_CHATGPT : TIKTOK_FREE_PLAN_NOTICE;
   return r.result.plan_notice === notice && r.result.next_step.includes(notice) &&
-    r.result.upgrade_url === (clientName === "openai-mcp" ? undefined : UPGRADE_URL);
+    r.result.upgrade_url === (clientName === "openai-mcp" ? undefined : UPGRADE_URL) &&
+    r.result.plans_url === (clientName === "openai-mcp" ? PLANS_PAGE_URL : undefined);
 };
 for (const clientName of ["openai-mcp", "claude-ai"]) {
   for (const [label, opts, args, expected] of [

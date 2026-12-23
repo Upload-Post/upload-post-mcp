@@ -2,21 +2,22 @@
  * What ChatGPT gets instead of an upgrade or payment link.
  *
  * OpenAI's plugin guidelines (5.1, "Commerce and monetization") let a plugin
- * explain that something is not in the user's plan. They forbid promoting an
- * upgrade and linking to a checkout or to a page that starts one, and a plugin
- * that does can be removed. API answers carry those links in many places
+ * explain that something is not in the user's plan and link to a page that
+ * describes the plans (PLANS_PAGE_URL). They forbid promoting an upgrade and
+ * linking to a checkout or to a page that starts one, and a plugin that does can
+ * be removed. API answers carry those links in many places
  * (plan refusals, the DM allowance, unpaid invoices, stored post errors), so
  * they are taken out here, at the one exit every tool answer goes through,
  * rather than in each tool. Other clients keep them.
  */
-import { TIKTOK_FREE_PLAN_NOTICE, TIKTOK_FREE_PLAN_NOTICE_CHATGPT, planErrorForChatGpt, withoutOffers } from "./plan.js";
+import { PLANS_PAGE_URL, TIKTOK_FREE_PLAN_NOTICE, TIKTOK_FREE_PLAN_NOTICE_CHATGPT, planErrorForChatGpt, withoutOffers } from "./plan.js";
 
 type Json = Record<string, unknown>;
 
 /** Cheap test on the serialized answer: most of them have nothing to take out. */
 const SUSPECT = /upgrade|payment_url|next_plan|upload-post\.com\/(?:pricing|billing)/i;
 
-const LINK_KEYS = new Set(["upgrade_url", "payment_url", "next_plan"]);
+const LINK_KEYS = new Set(["payment_url", "next_plan"]);
 
 /**
  * Fields the API writes itself. `message` is left out of a successful answer
@@ -27,7 +28,11 @@ const API_TEXT = /^(?:error|error_message|notice|plan_notice|next_step|warning|h
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 
 function cleanText(text: string): string {
-  return withoutOffers(text.split(TIKTOK_FREE_PLAN_NOTICE).join(TIKTOK_FREE_PLAN_NOTICE_CHATGPT));
+  // The notice brings its own link, so it goes in after the cleaning.
+  const parts = text.split(TIKTOK_FREE_PLAN_NOTICE);
+  return parts
+    .map((part, i) => (i < parts.length - 1 && /\s$/.test(part) ? `${withoutOffers(part)} ` : withoutOffers(part)))
+    .join(TIKTOK_FREE_PLAN_NOTICE_CHATGPT);
 }
 
 function clean(node: unknown, isError: boolean): unknown {
@@ -38,7 +43,9 @@ function clean(node: unknown, isError: boolean): unknown {
   const out: Json = {};
   for (const [key, value] of Object.entries(node)) {
     if (LINK_KEYS.has(key) || (unpaid && key === "offer")) continue;
-    if (typeof value !== "string") out[key] = clean(value, isError);
+    if (key === "upgrade_url") {
+      if (value) out.plans_url = PLANS_PAGE_URL;
+    } else if (typeof value !== "string") out[key] = clean(value, isError);
     else out[key] = API_TEXT.test(key) || (key === "message" && (isError || unpaid)) ? cleanText(value) : value;
   }
   return out;
@@ -55,7 +62,7 @@ function cleanContent(text: string, isError: boolean): string {
   return isError ? cleanText(text) : text;
 }
 
-/** A tools/call result without anything that sells a plan or asks for a payment. */
+/** A tools/call result without anything that starts an upgrade or asks for a payment. */
 export function answerForChatGpt(result: unknown, args: unknown): unknown {
   if (!isObject(result)) return result;
   const isError = result.isError === true;
