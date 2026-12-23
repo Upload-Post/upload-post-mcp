@@ -90,6 +90,12 @@ const FIELD_IDS: Record<string, string[]> = {
   create_post: ["media_key", "card_id"],
 };
 
+/**
+ * upload_media answers once the whole file is at X, which the API allows up to 4 minutes: with the usual 2 the
+ * media_key of a big video would be lost here, after X took it.
+ */
+const UPLOAD_TIMEOUT_MS = 300_000;
+
 /** Here account_id names the account to add or remove, and profile_username the profile to link or unlink. */
 const CONNECTION_ACTIONS = ["connect", "connect_account", "disconnect"];
 
@@ -167,7 +173,8 @@ async function callXAds(
     }
     return client.request(route.method, path, { query, headers });
   }
-  return client.request(route.method, path, { query, headers, body: fields });
+  const timeoutMs = action === "upload_media" ? UPLOAD_TIMEOUT_MS : undefined;
+  return client.request(route.method, path, { query, headers, body: fields, timeoutMs });
 }
 
 const READ_DESCRIPTION = [
@@ -192,7 +199,7 @@ const MANAGE_DESCRIPTION = [
   "create_line_item (campaign_id, objective, product_type PROMOTED_TWEETS|PROMOTED_ACCOUNT|MEDIA, placements like [ALL_ON_TWITTER], daily_budget_amount_local_micro, start_time and end_time, all required; optional name, total_budget_amount_local_micro, bid_strategy AUTO (default)|MAX|TARGET, bid_amount_local_micro (needed by MAX and TARGET), goal, pay_by, audience_expansion, frequency_cap, duration_in_days). Objectives: those of boost, APP_INSTALLS, APP_ENGAGEMENTS, PREROLL_VIEWS. Every line item of a campaign has the same objective; FOLLOWERS needs product_type PROMOTED_ACCOUNT and takes no MAX bid. ",
   "add_targeting (line_item_id; targeting_type and targeting_value, or criteria, a list of up to 500: all are added or none; operator_type NE excludes: it works for LOCATION, PHRASE_KEYWORD and UNORDERED_KEYWORD, not for BROAD_KEYWORD, LANGUAGE, INTEREST or PLATFORM): types LOCATION, LANGUAGE, AGE, GENDER, INTEREST, BROAD_KEYWORD, PHRASE_KEYWORD, SIMILAR_TO_FOLLOWERS_OF_USER, CUSTOM_AUDIENCE, PLATFORM, DEVICE, CONVERSATION, EVENT and more. ",
   "promote_posts (line_item_id, params post_id or post_ids up to 50): X creates them active, so they show at once if the line item and its campaign are active. create_post (text or media_keys; optional as_user_id from x_ads_read promotable_users, name, card_uri, made_with_ai for X's AI label): a post only for ads that never shows on the profile; promoted_only false publishes a normal PUBLIC post. ",
-  "To send people to a website the post needs a website card or a link in its text, not both: X does not take the button of a video as a link. The card, in this order: upload_media (params media_url of an mp4, mov, jpg, png or webp; optional name), x_ads_read media until it is ready, create_card (params media_key, title, url; optional name), create_post with its card_uri, promote_posts. upload_media and create_card neither publish nor spend. ",
+  "To send people to a website the post needs a website card or a link in its text, not both: X does not take a video's button as a link. The card, in order: upload_media (params media_url: mp4 or mov up to 200 MB, jpg, png or webp up to 5 MB; optional name), x_ads_read media until ready, create_card (params media_key, title up to 70 characters, https url; optional name), create_post with its card_uri, promote_posts. upload_media and create_card neither publish nor spend. ",
   "update_campaign (name, total_budget_amount_local_micro, status) / update_line_item (budgets, dates, bid, name, status...; not objective, placements or product_type): only the fields to change, null empties an optional one. pause_* stops spending; resume_* sets ACTIVE and can start spending. ",
   "delete_campaign / delete_line_item / delete_promoted_post (promoted_post_id, not the post id; the post stays on X) / delete_targeting (targeting_id; a line item left without criteria is served worldwide) / delete_audience / delete_card (card_id) cannot be undone and need confirm: true. ",
   "create_audience (name, description), then update_audience_users (audience_id, operation add|remove, users: up to 2500 objects with email, phone_number, handle, x_user_id, device_id or partner_user_id; hashed with SHA-256 before they reach X, except partner_user_id). ",
@@ -214,7 +221,7 @@ export function registerXAdsTools(server: McpServer, client: UploadPostMcpClient
         audience_id: z.string().optional().describe("The custom audience (audience)."),
         lead_form_id: z.string().optional().describe("The lead form (lead_form)."),
         media_key: z.string().optional().describe("The file sent to X (media), from manage_x_ads upload_media."),
-        card_id: z.string().optional().describe("The website card (card)."),
+        card_id: z.string().optional().describe("The website card (card): its id in cards, which can be another number than the one in its card_uri."),
         grant_id: z.string().optional().describe("The sign-in (grant_accounts), from the return of the connection."),
         kind: z.enum(OPTION_KINDS).optional().describe("The catalog to search (targeting_options)."),
         params: paramsField("Paging, filters and report fields, as listed for each action."),
@@ -247,7 +254,7 @@ export function registerXAdsTools(server: McpServer, client: UploadPostMcpClient
         confirm: apiConfirmField,
         // Clients that cut a long description still get the order of a website card here.
         params: paramsField(
-          "See the description for each action's fields. An ad with a website card: upload_media {media_url}, x_ads_read media until ready, create_card {media_key, title, url}, create_post {text, card_uri}, promote_posts {post_id}."
+          "See the description for each action's fields. An ad with a website card: upload_media {media_url}, x_ads_read media until ready, create_card {media_key, title, url}, create_post {text, card_uri, made_with_ai: true when AI made the media}, promote_posts {post_id}."
         ),
       },
       outputSchema: genericResultOutputSchema,

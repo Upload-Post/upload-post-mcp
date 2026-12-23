@@ -139,7 +139,7 @@ export class UploadPostMcpClient {
   async request<T = unknown>(
     method: "GET" | "POST" | "DELETE" | "PATCH" | "PUT",
     path: string,
-    options: { body?: unknown; query?: Record<string, unknown>; headers?: Record<string, string>; mayBeFile?: boolean } = {}
+    options: { body?: unknown; query?: Record<string, unknown>; headers?: Record<string, string>; mayBeFile?: boolean; timeoutMs?: number } = {}
   ): Promise<T> {
     assertApiPath(path);
     const config: AxiosRequestConfig = {
@@ -149,6 +149,7 @@ export class UploadPostMcpClient {
       data: options.body,
       ...(options.headers ? { headers: options.headers } : {}),
       ...(options.mayBeFile ? { responseType: "arraybuffer" } : {}),
+      ...(options.timeoutMs ? { timeout: options.timeoutMs } : {}),
     };
     const res = await this.http.request<T>(config);
     const data = options.mayBeFile ? (decodeAnswer(res.data, res.headers?.["content-type"]) as T) : res.data;

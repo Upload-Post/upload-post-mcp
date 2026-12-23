@@ -184,19 +184,20 @@ for (const [rule, why] of [
   [/FOLLOWERS needs product_type PROMOTED_ACCOUNT/, "FOLLOWERS needs PROMOTED_ACCOUNT"],
   [/Without targeting X serves the ad WORLDWIDE/, "no targeting is worldwide"],
   [/write_outcome_unknown[^.]*NEVER send it again, look first/, "an unknown outcome is never repeated"],
-  [/website card or a link in its text, not both: X does not take the button of a video as a link/, "what a post needs to send people to a website"],
-  [/upload_media \(params media_url.*x_ads_read media until it is ready, create_card \(params media_key, title, url.*create_post with its card_uri, promote_posts/, "the order of a website card"],
+  [/website card or a link in its text, not both: X does not take a video's button as a link/, "what a post needs to send people to a website"],
+  [/upload_media \(params media_url.*x_ads_read media until ready, create_card \(params media_key, title up to 70 characters, https url.*create_post with its card_uri, promote_posts/, "the order of a website card"],
+  [/mp4 or mov up to 200 MB, jpg, png or webp up to 5 MB/, "what file a card takes"],
   [/upload_media and create_card neither publish nor spend/, "a card costs nothing"],
   [/create_post \([^)]*made_with_ai[^)]*AI label/, "how to add X's AI label"],
 ]) assert.match(manageText, rule, `manage_x_ads says: ${why}`);
 // Some clients cut a long description (Claude Code: 4,096 characters when it loads the tool upfront, 2,048 in older
 // versions). What a website ad needs comes before the cut; the order of a card is also in `params`, which nobody cuts.
 assert.match(manageText.slice(0, 2048), /WEBSITE_CLICKS \(post with a website card or a link in its text\)/, "the rule comes early");
-assert.match(manageText.slice(0, 4096), /create_post with its card_uri, promote_posts.*delete_card/, "cards and deletes fit in what those clients read");
+assert.match(manageText.slice(0, 4096), /create_post with its card_uri, promote_posts.*delete_card \(card_id\) cannot be undone and need confirm: true/, "cards and deletes fit in what those clients read");
 for (const session of [s, gpt]) {
   assert.match(
     session.tools.get("manage_x_ads").inputSchema.properties.params.description,
-    /upload_media \{media_url\}, x_ads_read media until ready, create_card \{media_key, title, url\}, create_post \{text, card_uri\}, promote_posts/,
+    /upload_media \{media_url\}, x_ads_read media until ready, create_card \{media_key, title, url\}, create_post \{text, card_uri, made_with_ai: true when AI made the media\}, promote_posts/,
     "`params` has the order of a website card"
   );
 }
@@ -333,6 +334,8 @@ for (const [label, session] of [["claude-ai", s], ["ChatGPT", gpt]]) {
     assert.equal(`${last(session).method} ${last(session).url}`, `POST ${X}${path}`);
     assert.deepEqual(last(session).data, params, `${label}: ${action} sends the user's fields as they are`);
     assert.equal(account(last(session)), "18ce54abc1d");
+    // The API gives a file up to 4 minutes to reach X; everything else keeps the client's usual limit.
+    assert.equal(last(session).timeout, action === "upload_media" ? 300_000 : undefined, `${label}: how long ${action} waits`);
   }
   r = await session.call("x_ads_read", { action: "media", account_id: "18ce54abc1d", media_key: "13_2135" });
   assert.equal(last(session).url, `${X}/media/13_2135`);
@@ -352,7 +355,7 @@ assert.ok(isPreview(r), "a public post with a card needs confirmation");
 assert.equal(s.calls.length, 0);
 
 // The plan's daily X allowance, used up: nothing to wait for in seconds, and an ad can still be paused.
-s.answers.push({ status: 429, headers: { "retry-after": "14400" }, data: { success: false, message: "Daily X budget of your plan reached.", details: { code: "x_daily_budget_reached", retry_after: 14400 } } });
+s.answers.push({ status: 429, headers: {}, data: { success: false, message: "Daily X budget of your plan reached.", code: "x_daily_budget_reached", details: { code: "x_daily_budget_reached", retry_after: 14400 } } });
 r = await s.call("manage_x_ads", { action: "create_post", params: adPost });
 assert.ok(r.isError);
 assert.match(r.content[0].text, /failed \(429\): \{.*"code":"x_daily_budget_reached".*\}$/, "the API's own answer, with its code");
