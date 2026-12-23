@@ -14,6 +14,7 @@ import { createServer } from "node:http";
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import axios from "axios";
 
 const {
   findServerPath,
@@ -23,7 +24,9 @@ const {
   releaseOwnFile,
   enterEmptyWorkDir,
   MAX_TEXT_VALUES,
+  DOWNLOAD_MAX_BYTES,
   FIRST_COMMENT_MEDIA_MAX,
+  FIRST_COMMENT_MEDIA_MAX_BYTES,
   isPublicAddress,
   publicOnlyLookup,
   downloadPublicUrl,
@@ -190,6 +193,35 @@ async function main() {
     );
   } finally {
     inner.close();
+  }
+
+  // And what they add up to is bounded too. The download itself is faked.
+  const realGet = axios.get;
+  let served = 0;
+  const serve = (bytes) => {
+    served = 0;
+    axios.get = async () => {
+      served += 1;
+      return { data: Buffer.alloc(bytes), headers: { "content-type": "image/jpeg" } };
+    };
+  };
+  const urls = (n) => Array.from({ length: n }, (_, i) => `https://cdn.example.com/${i}.jpg`);
+  try {
+    serve(10 * 1024 * 1024);
+    const ten = { firstCommentMedia: urls(FIRST_COMMENT_MEDIA_MAX) };
+    await resolveFirstCommentMedia({ allowLocalFiles: false }, ten);
+    assert.equal(ten.firstCommentMedia.length, FIRST_COMMENT_MEDIA_MAX, "ten images of 10 MB pass");
+    assert.equal(ten.firstCommentMedia[0].filename, "0.jpg");
+    serve(DOWNLOAD_MAX_BYTES);
+    await resolveFirstCommentMedia({ allowLocalFiles: false }, { firstCommentMedia: urls(2) });
+    serve(DOWNLOAD_MAX_BYTES);
+    await assert.rejects(
+      () => resolveFirstCommentMedia({ allowLocalFiles: false }, { firstCommentMedia: urls(FIRST_COMMENT_MEDIA_MAX) }),
+      new RegExp(`more than ${FIRST_COMMENT_MEDIA_MAX_BYTES / (1024 * 1024)} MB`)
+    );
+    assert.equal(served, 3, "stops at the file that goes over");
+  } finally {
+    axios.get = realGet;
   }
 
   // --- 5. Plain text is never taken for a file ------------------------------

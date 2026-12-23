@@ -247,6 +247,8 @@ export interface DownloadedFile {
 
 export const DOWNLOAD_MAX_BYTES = 50 * 1024 * 1024;
 export const FIRST_COMMENT_MEDIA_MAX = 10;
+/** Most bytes the first comment files of one call may add up to. */
+export const FIRST_COMMENT_MEDIA_MAX_BYTES = 2 * DOWNLOAD_MAX_BYTES;
 
 /**
  * Download `rawUrl` for a caller of the hosted server. Refuses anything that is
@@ -307,8 +309,20 @@ export async function resolveFirstCommentMedia(
     throw new Error(`\`firstCommentMedia\` takes at most ${FIRST_COMMENT_MEDIA_MAX} files.`);
   }
   const resolved: unknown[] = [];
+  let left = FIRST_COMMENT_MEDIA_MAX_BYTES;
   for (const item of items) {
-    resolved.push(typeof item === "string" && isHttpUrl(item) ? await downloadPublicUrl(item, "firstCommentMedia") : item);
+    if (typeof item !== "string" || !isHttpUrl(item)) {
+      resolved.push(item);
+      continue;
+    }
+    const file = await downloadPublicUrl(item, "firstCommentMedia");
+    left -= file.buffer.length;
+    if (left < 0) {
+      throw new Error(
+        `The files of \`firstCommentMedia\` add up to more than ${FIRST_COMMENT_MEDIA_MAX_BYTES / (1024 * 1024)} MB: send fewer or smaller ones.`
+      );
+    }
+    resolved.push(file);
   }
   options.firstCommentMedia = resolved;
 }
