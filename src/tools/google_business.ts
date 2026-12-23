@@ -154,6 +154,8 @@ export function registerGoogleBusinessTools(server: McpServer, client: UploadPos
     },
     safe(async (args) => {
       const { fields, ...named } = args as { fields: Record<string, unknown>; [k: string]: unknown };
+      // Legacy mode takes no `confirm`: it would come back as an ignored field.
+      if (named.edit_mode !== "strict") delete named.confirm;
       return callRoute(client, { method: "PATCH", path: `${G}/location-info` }, { ...fields, ...named });
     })
   );

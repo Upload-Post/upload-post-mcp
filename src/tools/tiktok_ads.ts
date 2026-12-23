@@ -3,6 +3,7 @@ import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server
 import type { UploadPostMcpClient } from "../client.js";
 import { isChatGpt, type SessionContext } from "../client_profile.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
+import { isActive } from "./ads.js";
 import { apiConfirmField, mergeArgs, paramsField, type Route } from "./resource.js";
 import { AREA_ROUTES, type AreaRoute } from "./tiktok_ads_routes.js";
 
@@ -149,6 +150,9 @@ export function areaRouteRisk(route: AreaRoute): "money" | "irreversible" | unde
   if (IRREVERSIBLE_ENDPOINTS.includes(endpoint) || /(^|\/)(delete|remove)$/.test(endpoint)) return "irreversible";
   return undefined;
 }
+
+/** Operations that let another person or company into the user's Business Center or ad account. */
+const ACCESS_ENDPOINTS = ["bc/member/invite", "bc/partner/add", "bc/asset/assign"];
 
 /** Body fields of a TikTok write that change what an ad account may spend. */
 const TIKTOK_MONEY_FIELDS = ["budget", "budget_mode", "advertiser_budgets", "bid_price", "conversion_bid_price", "deep_cpa_bid", "roas_bid"];
@@ -577,7 +581,7 @@ export function describeTiktokAdsAction(a: Record<string, unknown>): string | un
       ? ` in TikTok ad account ${String(a.advertiser_id)}`
       : " in the default TikTok ad account";
   const money = "TikTok charges the spend to the user's own ad account.";
-  const active = p.status === "active";
+  const active = isActive(p.status);
   const budget = p.budget !== undefined ? ` with a budget of ${JSON.stringify(p.budget)} (ad account currency)` : "";
   if (action === "api_call") return describeTiktokApiCall(a, account, money);
   if (AREA_ROUTES[action]) return describeAreaAction(action, AREA_ROUTES[action], a, account, money);
@@ -623,6 +627,7 @@ function describeTiktokApiCall(a: Record<string, unknown>, account: string, mone
   if (MONEY_ENDPOINTS.includes(endpoint)) return `Calls ${op}: it moves or commits money. ${money}`;
   if (/(^|\/)(delete|remove)$/.test(endpoint) || /"operation_status"\s*:\s*"DELETE"/.test(text)) return `Deletes through ${op}. It cannot be undone.`;
   if (IRREVERSIBLE_ENDPOINTS.includes(endpoint)) return `Calls ${op}. It cannot be undone.`;
+  if (ACCESS_ENDPOINTS.includes(endpoint)) return `Calls ${op}: it gives other people access to the user's TikTok assets: ${text}.`;
   if (/"(operation_status|status)"\s*:\s*"(ENABLE|ACTIVE)"/i.test(text)) return `Calls ${op} with status ENABLE: it can start spending right away. ${money}`;
   const spends = TIKTOK_MONEY_FIELDS.filter((f) => text.includes(`"${f}"`));
   if (spends.length && !/(^|\/)create$/.test(endpoint)) return `Changes ${spends.join(", ")} through ${op}. ${money}`;
@@ -638,6 +643,7 @@ function describeAreaAction(action: string, route: AreaRoute, a: Record<string, 
   const risk = areaRouteRisk(route);
   if (risk === "money") return `Runs ${op}: it moves or commits money. ${money}`;
   if (risk === "irreversible") return `Runs ${op}. It cannot be undone.`;
+  if (route.e && ACCESS_ENDPOINTS.includes(tiktokEndpoint(route.e))) return `Runs ${op}: it gives other people access to the user's TikTok assets: ${text}.`;
   if (/"(operation_status|status|opt_status)"\s*:\s*"(DELETE|DELETED)"/i.test(text)) return `Deletes through ${op}. It cannot be undone.`;
   if (/_resume_/.test(action)) return `Resumes through ${op}: it can start spending right away. ${money}`;
   if (/"(operation_status|status|opt_status)"\s*:\s*"(ENABLE|ACTIVE)"/i.test(text)) return `Runs ${op} with status ENABLE: it can start spending right away. ${money}`;

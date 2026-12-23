@@ -692,6 +692,14 @@ async function writeInlineVideo(
 }
 
 /**
+ * The tool's own arguments that were given. They win over platformOptions, so
+ * the profile, text and date that go out are the ones the user was shown.
+ */
+function given(args: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(args).filter(([, value]) => value !== undefined));
+}
+
+/**
  * The 4 publish endpoints exposed by the official SDK. We deliberately keep
  * the schema "open" via passthrough so platform-specific overrides documented
  * in the Upload-Post docs (tiktokPrivacyLevel, youtubePrivacyStatus, …) flow
@@ -1100,8 +1108,8 @@ export function registerUploadTools(
 
       const options = {
         ...(await resolvePlatformRouting(client, {
-          ...(rest as Record<string, unknown>),
           ...(platformOptions ?? {}),
+          ...given(rest),
         })),
         ...(youtubeThumbnail ? { youtubeThumbnail } : {}),
         asyncUpload: asyncUploadDefault(rest.asyncUpload),
@@ -1180,8 +1188,8 @@ export function registerUploadTools(
       }
       const options = {
         ...(await resolvePlatformRouting(client, {
-          ...(rest as Record<string, unknown>),
           ...(platformOptions ?? {}),
+          ...given(rest),
         })),
         asyncUpload: asyncUploadDefault(rest.asyncUpload),
         idempotencyKey: uploadIdempotencyKey("upload_photos", args),
@@ -1227,8 +1235,8 @@ export function registerUploadTools(
       };
       const options = {
         ...(await resolvePlatformRouting(client, {
-          ...(rest as Record<string, unknown>),
           ...(platformOptions ?? {}),
+          ...given(rest),
         })),
         asyncUpload: asyncUploadDefault(rest.asyncUpload),
         idempotencyKey: uploadIdempotencyKey("upload_text", args),

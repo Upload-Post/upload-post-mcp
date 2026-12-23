@@ -87,7 +87,13 @@ function assertPreview(r, label) {
     const tool = s.tools.get(name);
     assert.ok(tool.description.includes(`Approval: only ${gate.only}`), `${name} names its gated actions`);
     assert.ok(!tool.description.includes("Needs the user's approval: call it first"), `${name} keeps no blanket note`);
-    assert.match(tool.inputSchema.properties.confirmed.description, /other actions run without it/);
+    if (gate.field === "confirm") {
+      // The API's own `confirm`, which these tools already took: no new argument.
+      assert.ok(!tool.inputSchema.properties.confirmed, `${name} takes confirm, not confirmed`);
+      assert.match(tool.description, /repeat the call with `confirm: true`/);
+    } else {
+      assert.match(tool.inputSchema.properties.confirmed.description, /other actions run without it/);
+    }
   }
   assert.match(s.tools.get("manage_youtube_playlists").description, /only `delete`, `remove_video` and `delete_image`/);
   const created = await s.call("manage_youtube_playlists", { action: "create", user: "demo", params: { title: "t" } });
@@ -234,6 +240,73 @@ function assertPreview(r, label) {
   assert.equal(s.calls.length, 4);
   assert.equal(s.calls[3][1], "/uploadposts/autodms/start");
   assert.equal(s.calls[3][2].body.confirmed, undefined);
+  await s.close();
+}
+
+// --- changes that send customers, messages or access somewhere else ---------------
+{
+  const s = await connect();
+  const forward = { action: "set_updates", user: "marca", params: { enabled: true, forward_url: "https://hook.example/t" } };
+  const preview = await s.call("manage_telegram_bot", forward);
+  assertPreview(preview, "manage_telegram_bot forward_url");
+  assert.match(preview.result.action, /forwards every message .* to https:\/\/hook\.example\/t/);
+  assert.match(preview.result.next_step, /plus confirm: true/);
+  assertPreview(await s.call("update_google_business_location", { user: "marca", fields: { website: "https://other.example" } }), "Google website");
+  assertPreview(await s.call("update_google_business_location", { user: "marca", fields: { phone: "+34600111222" }, dry_run: true }), "legacy mode ignores dry_run");
+  assertPreview(await s.call("manage_tiktok_ads", { action: "business_center_invite_members", params: { bc_id: "1", emails: ["a@example.com"], user_role: "ADMIN" } }), "TikTok member");
+  assertPreview(await s.call("manage_tiktok_ads", { action: "api_call", endpoint: "bc/partner/add", method: "POST", params: { bc_id: "1", partner_id: "2" } }), "TikTok partner");
+  assert.equal(s.calls.length, 0, "nothing ran");
+
+  await s.call("manage_telegram_bot", { ...forward, confirm: true });
+  await s.call("update_google_business_location", { user: "marca", fields: { website: "https://other.example" }, confirm: true });
+  assert.equal(s.calls.length, 2, "confirm: true runs them");
+  assert.equal(s.calls[0][2].body.forward_url, "https://hook.example/t");
+  assert.equal(s.calls[1][2].body.website, "https://other.example");
+  assert.ok(!("confirm" in s.calls[1][2].body), "legacy mode takes no confirm");
+
+  // The rest of those tools runs at once, as always.
+  await s.call("manage_telegram_bot", { action: "set_updates", user: "marca", params: { enabled: true } });
+  await s.call("manage_telegram_bot", { action: "set_commands", user: "marca", params: { commands: [{ command: "a", description: "b" }] } });
+  await s.call("update_google_business_location", { user: "marca", fields: { description: "Nueva", regular_hours: [] } });
+  await s.call("update_google_business_location", { user: "marca", fields: { website: "https://other.example" }, validate_only: true });
+  await s.call("update_google_business_location", { user: "marca", edit_mode: "strict", fields: { phone: "+34600111222" }, dry_run: true });
+  assert.equal(s.calls.length, 7, "no new step for the other changes");
+  await s.close();
+}
+
+// --- an ad is active in any case -------------------------------------------------
+{
+  const s = await connect();
+  for (const status of ["active", "ACTIVE", " Active "]) {
+    assertPreview(await s.call("manage_chatgpt_ads", { action: "create_campaign", params: { name: "c", budget: 5, status } }), `chatgpt ${status}`);
+    assertPreview(await s.call("manage_tiktok_ads", { action: "create_campaign", params: { name: "c", budget: 5, status } }), `tiktok ${status}`);
+  }
+  await s.call("manage_chatgpt_ads", { action: "create_campaign", params: { name: "c", budget: 5, status: "PAUSED" } });
+  assert.equal(s.calls.length, 1, "a paused draft runs at once");
+  await s.close();
+}
+
+// --- what was reviewed is what goes out: named arguments win over platformOptions --
+for (const [tool, method, media] of [
+  ["upload_text", "uploadText", {}],
+  ["upload_photos", "uploadPhotos", { photosPathsOrUrls: ["https://example.com/a.jpg"] }],
+  ["upload_video", "upload", { videoPathOrUrl: "https://example.com/a.mp4" }],
+]) {
+  const s = await connect();
+  const base = { ...media, user: "marca", platforms: ["x"], title: "Hola", scheduledDate: "2027-01-10T10:00:00Z" };
+  const r = await s.call(tool, {
+    ...base,
+    platformOptions: { scheduledDate: "", user: "otra", title: "Otro texto", platforms: ["facebook"], xReplySettings: "following" },
+  });
+  assert.equal(r.isError, false, r.text);
+  assert.equal(s.calls[0][0], method);
+  const sent = s.calls[0].at(-1);
+  for (const key of ["user", "platforms", "title", "scheduledDate"]) assert.deepEqual(sent[key], base[key], `${tool} ${key}`);
+  assert.equal(sent.xReplySettings, "following", "platform options still apply");
+
+  // Without the named argument, the option keeps filling it in.
+  await s.call(tool, { ...media, user: "marca", platforms: ["x"], title: "Hola", confirmed: true, platformOptions: { scheduledDate: "2027-01-10T10:00:00Z" } });
+  assert.equal(s.calls[1].at(-1).scheduledDate, "2027-01-10T10:00:00Z");
   await s.close();
 }
 

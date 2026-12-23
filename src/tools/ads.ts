@@ -197,6 +197,9 @@ export function registerAdsTools(server: McpServer, client: UploadPostMcpClient)
   return [read, manage];
 }
 
+/** The API reads the status in any case ("active", "ACTIVE"). */
+export const isActive = (status: unknown): boolean => String(status ?? "").trim().toLowerCase() === "active";
+
 /** What a manage_chatgpt_ads call would do, when it spends money or cannot be undone. */
 export function describeAdsAction(a: Record<string, unknown>): string | undefined {
   const action = String(a.action ?? "");
@@ -207,7 +210,7 @@ export function describeAdsAction(a: Record<string, unknown>): string | undefine
       ? ` in ad account ${String(a.ad_account_id)}`
       : " in the default ad account";
   const money = "Spend runs on the user's own OpenAI billing.";
-  const active = p.status === "active";
+  const active = isActive(p.status);
   const budget =
     p.budget !== undefined ? ` with a lifetime budget of ${String(p.budget)}` : p.budget_micros !== undefined ? ` with a lifetime budget of ${String(p.budget_micros)} micros` : "";
   const bid = p.max_bid !== undefined ? `, max bid ${String(p.max_bid)}` : p.max_bid_micros !== undefined ? `, max bid ${String(p.max_bid_micros)} micros` : "";

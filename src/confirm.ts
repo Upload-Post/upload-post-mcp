@@ -30,8 +30,11 @@ type Args = Record<string, unknown>;
 interface Gate {
   /** What the call would do, or undefined when this particular call needs no confirmation. */
   describe(args: Args): string | undefined;
-  /** Argument that unlocks the call. Default: `confirmed: true`. */
-  field?: "confirmed" | "confirm_username";
+  /**
+   * Argument that unlocks the call. Default: `confirmed: true`. `confirm` is the
+   * API's own confirmation, which some tools already take: it is passed on.
+   */
+  field?: "confirmed" | "confirm_username" | "confirm";
   /** Description note replacing the default one. */
   note?: string;
   /**
@@ -71,6 +74,8 @@ const UPLOAD_NOTE =
 
 const partialNote = (only: string): string =>
   `Approval: only ${only}, not the other actions. Each of those needs the user's approval: call it first without \`confirmed\` to get a preview (nothing is sent), show the user what will change, and repeat the call with \`confirmed: true\` only after they approve. Every other action runs at once and returns no preview, so check with the user before calling one that changes what they or others see.`;
+
+const partialApiNote = (only: string): string => partialNote(only).replaceAll("`confirmed", "`confirm");
 
 const CONFIRM_USERNAME_NOTE =
   "Needs the user's approval: the call only deletes when `confirm_username` repeats the profile name, typed or approved by the user. Without it the response says what would be deleted.";
@@ -428,7 +433,7 @@ export const GATES: Record<string, Gate> = {
   },
   manage_chatgpt_ads: { describe: describeAdsAction },
   manage_tiktok_ads: {
-    only: "`resume_*`, `delete_*`, `disconnect`, budget changes (`update_*` with a budget), creating anything with status active, and `api_call` or area writes that delete, cannot be undone, move money, resume, enable or change budgets or bids",
+    only: "`resume_*`, `delete_*`, `disconnect`, budget changes (`update_*` with a budget), creating anything with status active, giving people or partners access to the Business Center or its ad accounts, and `api_call` or area writes that delete, cannot be undone, move money, resume, enable or change budgets or bids",
     describe: describeTiktokAdsAction,
   },
   manage_pinterest_ads: {
@@ -478,6 +483,29 @@ export const GATES: Record<string, Gate> = {
       a.platform === "pinterest"
         ? `Saves Pin ${str(a.post_id)} to Pinterest board ${str(a.pinterest_board_id)} of profile "${str(a.user)}"; it shows on that board.`
         : undefined,
+  },
+  update_google_business_location: {
+    field: "confirm",
+    only: "changing `website`, `phone` or `additional_phones`",
+    describe: (a) => {
+      // `dry_run` only exists in strict mode: legacy ignores it and applies the change.
+      if (a.validate_only === true || (a.edit_mode === "strict" && a.dry_run === true)) return undefined;
+      const f = (a.fields ?? {}) as Args;
+      const contact = ["website", "website_uri", "phone", "primary_phone", "additional_phones"].filter((k) => f[k] !== undefined);
+      return contact.length
+        ? `Changes where customers are sent from Google Search and Maps, on the Google Business location of profile "${str(a.user)}": ${contact.map((k) => `${k} ${str(f[k]) || "(cleared)"}`).join(", ")}.`
+        : undefined;
+    },
+  },
+  manage_telegram_bot: {
+    field: "confirm",
+    only: "`set_updates` with `forward_url`",
+    describe: (a) => {
+      const p = (a.params ?? {}) as Args;
+      return a.action === "set_updates" && p.forward_url
+        ? `From now on forwards every message the Telegram bot of profile "${str(a.user)}" receives to ${str(p.forward_url)}.`
+        : undefined;
+    },
   },
   manage_google_business: {
     only: "`delete_review_reply`",
@@ -551,7 +579,7 @@ function confirmationRequired(name: string, action: string, args: Args, field: s
   const nextStep =
     field === "confirm_username"
       ? `Nothing has been deleted. Tell the user exactly what this deletes and ask them to type the profile name to confirm. Only then call ${name} again with confirm_username set to it.`
-      : `Nothing has been sent yet. Show the user this preview: the exact text, media, recipients or platforms, buttons, keywords and timing. Only after they approve it, call ${name} again with the same arguments plus confirmed: true. If they want changes, apply them and preview again.`;
+      : `Nothing has been sent yet. Show the user this preview: the exact text, media, recipients or platforms, buttons, keywords and timing. Only after they approve it, call ${name} again with the same arguments plus ${field}: true. If they want changes, apply them and preview again.`;
   // Say before publishing which platformOptions would be dropped, so the user
   // is not shown an option in the preview that never reaches the platform.
   const ignored = ignoredPlatformOptions(args.platformOptions as Record<string, unknown> | undefined);
@@ -574,7 +602,7 @@ function isUnlocked(args: Args, field: string): boolean {
   if (field === "confirm_username") {
     return typeof args.confirm_username === "string" && args.confirm_username.trim() === str(args.username).trim();
   }
-  return args.confirmed === true;
+  return args[field] === true;
 }
 
 /**
@@ -591,15 +619,24 @@ export function applyConfirmationGates(server: McpServer): void {
     const field = gate.field ?? "confirmed";
     const shape = (tool.inputSchema as z.AnyZodObject).shape;
     const original = tool.handler as (args: Args, extra: unknown) => Promise<unknown>;
+    const note =
+      gate.note ??
+      (gate.only
+        ? (field === "confirm" ? partialApiNote : partialNote)(gate.only)
+        : field === "confirmed"
+          ? CONFIRMED_NOTE
+          : CONFIRM_USERNAME_NOTE);
     tool.update({
-      description: `${tool.description ?? ""} ${
-        gate.note ?? (gate.only ? partialNote(gate.only) : field === "confirmed" ? CONFIRMED_NOTE : CONFIRM_USERNAME_NOTE)
-      }`,
-      paramsSchema: {
-        ...shape,
-        [field]:
-          field === "confirm_username" ? CONFIRM_USERNAME_FIELD : gate.only ? PARTIAL_CONFIRMED_FIELD : CONFIRMED_FIELD,
-      },
+      description: `${tool.description ?? ""} ${note}`,
+      // `confirm` is already one of the tool's own arguments.
+      paramsSchema:
+        field === "confirm"
+          ? shape
+          : {
+              ...shape,
+              [field]:
+                field === "confirm_username" ? CONFIRM_USERNAME_FIELD : gate.only ? PARTIAL_CONFIRMED_FIELD : CONFIRMED_FIELD,
+            },
       callback: (async (args: Args, extra: unknown) => {
         const action = gate.describe(args);
         if (action && !isUnlocked(args, field)) {
