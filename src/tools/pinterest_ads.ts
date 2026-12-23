@@ -65,6 +65,9 @@ const MONEY_FIELDS = [
   "bid_strategy_type",
 ];
 
+/** Pinterest's member, partner, invite and shared audience operations: they decide who has access. */
+const ACCESS_ENDPOINT = /^(businesses|business_access)\/|\/shared\/?$/;
+
 const actionEnum = (routes: Record<string, Route>) => z.enum(Object.keys(routes) as [string, ...string[]]);
 
 const accountFields = {
@@ -315,9 +318,11 @@ export function describePinterestAdsAction(a: Record<string, unknown>): string |
       : `Disconnects Pinterest ad account ${String(a.ad_account_id ?? "")} from Upload-Post and unlinks every profile. Its campaigns keep running in Pinterest Ads Manager.`;
   }
   if (action.startsWith("api_")) {
-    const endpoint = String(a.endpoint ?? "");
+    // Read as the call reads it: the endpoint may come in params.
+    const endpoint = String(mergeArgs(a).endpoint ?? "").replace(/^\/+/, "");
     if (action === "api_delete") return `Deletes through Pinterest's ${endpoint}${account}. It cannot be undone.`;
     const text = JSON.stringify(p);
+    if (ACCESS_ENDPOINT.test(endpoint)) return `Calls Pinterest's ${endpoint}: it changes who has access to the user's Pinterest business, ad accounts or audiences: ${text}.`;
     const activates = /"status"\s*:\s*"ACTIVE"/i.test(text);
     const archives = /"status"\s*:\s*"ARCHIVED"/i.test(text);
     const spends = MONEY_FIELDS.some((f) => text.includes(`"${f}"`));

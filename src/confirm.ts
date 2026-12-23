@@ -7,6 +7,7 @@ import { describeTiktokAdsAction } from "./tools/tiktok_ads.js";
 import { describePinterestAdsAction } from "./tools/pinterest_ads.js";
 import { describeXAdsAction } from "./tools/x_ads.js";
 import { needsImmediateStartConsent } from "./tools/phone_numbers.js";
+import { customerLinks, isStrictEdit } from "./tools/google_business.js";
 
 /**
  * Confirmation step for actions that reach other people or publish as the user.
@@ -433,11 +434,11 @@ export const GATES: Record<string, Gate> = {
   },
   manage_chatgpt_ads: { describe: describeAdsAction },
   manage_tiktok_ads: {
-    only: "`resume_*`, `delete_*`, `disconnect`, budget changes (`update_*` with a budget), creating anything with status active, giving people or partners access to the Business Center or its ad accounts, and `api_call` or area writes that delete, cannot be undone, move money, resume, enable or change budgets or bids",
+    only: "`resume_*`, `delete_*`, `disconnect`, budget changes (`update_*` with a budget), creating anything with status active, giving people, partners or other ad accounts access to the Business Center, its ad accounts, audiences or creatives, and `api_call` or area writes that delete, cannot be undone, move money, resume, enable or change budgets or bids",
     describe: describeTiktokAdsAction,
   },
   manage_pinterest_ads: {
-    only: "`resume_*`, `archive_*`, `disconnect`, `api_delete`, budget or bid changes, and creating or setting anything ACTIVE",
+    only: "`resume_*`, `archive_*`, `disconnect`, `api_delete`, budget or bid changes, creating or setting anything ACTIVE, and `api_post` or `api_patch` to `businesses/...`, `business_access/...` or a shared audience (who has access)",
     describe: describePinterestAdsAction,
   },
   manage_x_ads: {
@@ -486,12 +487,14 @@ export const GATES: Record<string, Gate> = {
   },
   update_google_business_location: {
     field: "confirm",
-    only: "changing `website`, `phone` or `additional_phones`",
+    only: "changing `website`, `phone`, `additional_phones` or `ad_phone`",
     describe: (a) => {
-      // `dry_run` only exists in strict mode: legacy ignores it and applies the change.
-      if (a.validate_only === true || (a.edit_mode === "strict" && a.dry_run === true)) return undefined;
-      const f = (a.fields ?? {}) as Args;
-      const contact = ["website", "website_uri", "phone", "primary_phone", "additional_phones"].filter((k) => f[k] !== undefined);
+      // The arguments win over the same names in `fields`, as in the request.
+      const f: Args = { ...((a.fields ?? {}) as Args), ...a };
+      const strict = isStrictEdit(a);
+      // `dry_run` and `ad_phone` only exist in strict mode: legacy ignores them.
+      if (f.validate_only === true || (strict && f.dry_run === true)) return undefined;
+      const contact = ["website", "website_uri", "phone", "primary_phone", "additional_phones", ...(strict ? ["ad_phone"] : [])].filter((k) => f[k] !== undefined);
       return contact.length
         ? `Changes where customers are sent from Google Search and Maps, on the Google Business location of profile "${str(a.user)}": ${contact.map((k) => `${k} ${str(f[k]) || "(cleared)"}`).join(", ")}.`
         : undefined;
@@ -508,9 +511,11 @@ export const GATES: Record<string, Gate> = {
     },
   },
   manage_google_business: {
-    only: "`delete_review_reply`",
+    only: "`delete_review_reply`, and setting a link customers follow (`uri` of a place action; `whatsapp_url`, `text_messaging_url` or `uri_values` in `update_attributes`)",
     describe: (a) => {
       const p = (a.params ?? {}) as Args;
+      const links = customerLinks(a);
+      if (links.length) return `Changes where customers are sent from Google Search and Maps, on the Google Business location of profile "${str(a.user)}": ${links.join(", ")}.`;
       if (a.action === "delete_review_reply") return `Deletes the PUBLIC owner reply to Google review ${str(p.review_name ?? p.review_id)} of profile "${str(a.user)}".`;
       return undefined;
     },

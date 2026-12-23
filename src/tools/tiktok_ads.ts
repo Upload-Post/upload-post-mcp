@@ -151,8 +151,17 @@ export function areaRouteRisk(route: AreaRoute): "money" | "irreversible" | unde
   return undefined;
 }
 
-/** Operations that let another person or company into the user's Business Center or ad account. */
-const ACCESS_ENDPOINTS = ["bc/member/invite", "bc/partner/add", "bc/asset/assign"];
+/** Operations that give another person, company or ad account access to the user's Business Center, ad accounts, audiences or creatives. */
+const ACCESS_ENDPOINTS = [
+  "bc/member/invite",
+  "bc/member/update",
+  "bc/partner/add",
+  "bc/asset/assign",
+  "bc/asset_group/create",
+  "bc/asset_group/update",
+  "dmp/custom_audience/share",
+  "creative/asset/share",
+];
 
 /** Body fields of a TikTok write that change what an ad account may spend. */
 const TIKTOK_MONEY_FIELDS = ["budget", "budget_mode", "advertiser_budgets", "bid_price", "conversion_bid_price", "deep_cpa_bid", "roas_bid"];
@@ -614,10 +623,12 @@ export function describeTiktokAdsAction(a: Record<string, unknown>): string | un
 
 /** What an api_call would do, when it can spend money or cannot be undone (reads run at once). */
 function describeTiktokApiCall(a: Record<string, unknown>, account: string, money: string): string | undefined {
-  if (String(a.method ?? "POST").toUpperCase() === "GET") return undefined;
+  // Read as the call reads them: endpoint and method may come in params.
+  const call = mergeArgs(a);
+  if (call.method === "GET") return undefined;
   let endpoint: string;
   try {
-    endpoint = tiktokEndpoint(a.endpoint);
+    endpoint = tiktokEndpoint(call.endpoint);
   } catch {
     return undefined; // the call itself reports the missing endpoint
   }
@@ -627,7 +638,7 @@ function describeTiktokApiCall(a: Record<string, unknown>, account: string, mone
   if (MONEY_ENDPOINTS.includes(endpoint)) return `Calls ${op}: it moves or commits money. ${money}`;
   if (/(^|\/)(delete|remove)$/.test(endpoint) || /"operation_status"\s*:\s*"DELETE"/.test(text)) return `Deletes through ${op}. It cannot be undone.`;
   if (IRREVERSIBLE_ENDPOINTS.includes(endpoint)) return `Calls ${op}. It cannot be undone.`;
-  if (ACCESS_ENDPOINTS.includes(endpoint)) return `Calls ${op}: it gives other people access to the user's TikTok assets: ${text}.`;
+  if (ACCESS_ENDPOINTS.includes(endpoint)) return `Calls ${op}: it changes who has access to the user's TikTok assets: ${text}.`;
   if (/"(operation_status|status)"\s*:\s*"(ENABLE|ACTIVE)"/i.test(text)) return `Calls ${op} with status ENABLE: it can start spending right away. ${money}`;
   const spends = TIKTOK_MONEY_FIELDS.filter((f) => text.includes(`"${f}"`));
   if (spends.length && !/(^|\/)create$/.test(endpoint)) return `Changes ${spends.join(", ")} through ${op}. ${money}`;
@@ -643,7 +654,7 @@ function describeAreaAction(action: string, route: AreaRoute, a: Record<string, 
   const risk = areaRouteRisk(route);
   if (risk === "money") return `Runs ${op}: it moves or commits money. ${money}`;
   if (risk === "irreversible") return `Runs ${op}. It cannot be undone.`;
-  if (route.e && ACCESS_ENDPOINTS.includes(tiktokEndpoint(route.e))) return `Runs ${op}: it gives other people access to the user's TikTok assets: ${text}.`;
+  if (route.e && ACCESS_ENDPOINTS.includes(tiktokEndpoint(route.e))) return `Runs ${op}: it changes who has access to the user's TikTok assets: ${text}.`;
   if (/"(operation_status|status|opt_status)"\s*:\s*"(DELETE|DELETED)"/i.test(text)) return `Deletes through ${op}. It cannot be undone.`;
   if (/_resume_/.test(action)) return `Resumes through ${op}: it can start spending right away. ${money}`;
   if (/"(operation_status|status|opt_status)"\s*:\s*"(ENABLE|ACTIVE)"/i.test(text)) return `Runs ${op} with status ENABLE: it can start spending right away. ${money}`;

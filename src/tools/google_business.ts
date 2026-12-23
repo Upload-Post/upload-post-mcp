@@ -81,6 +81,28 @@ const locationField = z
   .optional()
   .describe("Location: locations/123, 123 or accounts/456/locations/123 (see get_google_business_locations). Needed when the profile has several.");
 
+/** Whether an update_google_business_location call is in strict mode. The API reads edit_mode in `fields` too. */
+export function isStrictEdit(args: Record<string, unknown>): boolean {
+  const fields = (args.fields ?? {}) as Record<string, unknown>;
+  return String(args.edit_mode ?? fields.edit_mode ?? "").trim().toLowerCase() === "strict";
+}
+
+/** The links a manage_google_business call puts on Google for customers to follow, as `name value`. */
+export function customerLinks(args: Record<string, unknown>): string[] {
+  const p = (args.params ?? {}) as Record<string, unknown>;
+  if (p.dry_run === true || p.validate_only === true) return [];
+  if (args.action === "create_place_action" || args.action === "update_place_action") return p.uri ? [`uri ${String(p.uri)}`] : [];
+  if (args.action !== "update_attributes") return [];
+  const attributes = (Array.isArray(p.attributes) ? p.attributes : []) as Array<Record<string, unknown> | null>;
+  return [
+    ...["whatsapp_url", "text_messaging_url"].filter((k) => p[k]).map((k) => `${k} ${String(p[k])}`),
+    ...attributes.flatMap((a) => {
+      const uris = a?.uri_values ?? a?.uriValues;
+      return uris ? [`${String(a?.name)} ${JSON.stringify(uris)}`] : [];
+    }),
+  ];
+}
+
 export function registerGoogleBusinessTools(server: McpServer, client: UploadPostMcpClient): RegisteredTool[] {
   const read = server.registerTool(
     "google_business_read",
@@ -155,7 +177,7 @@ export function registerGoogleBusinessTools(server: McpServer, client: UploadPos
     safe(async (args) => {
       const { fields, ...named } = args as { fields: Record<string, unknown>; [k: string]: unknown };
       // Legacy mode takes no `confirm`: it would come back as an ignored field.
-      if (named.edit_mode !== "strict") delete named.confirm;
+      if (!isStrictEdit(args as Record<string, unknown>)) delete named.confirm;
       return callRoute(client, { method: "PATCH", path: `${G}/location-info` }, { ...fields, ...named });
     })
   );

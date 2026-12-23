@@ -255,6 +255,40 @@ function assertPreview(r, label) {
   assertPreview(await s.call("update_google_business_location", { user: "marca", fields: { phone: "+34600111222" }, dry_run: true }), "legacy mode ignores dry_run");
   assertPreview(await s.call("manage_tiktok_ads", { action: "business_center_invite_members", params: { bc_id: "1", emails: ["a@example.com"], user_role: "ADMIN" } }), "TikTok member");
   assertPreview(await s.call("manage_tiktok_ads", { action: "api_call", endpoint: "bc/partner/add", method: "POST", params: { bc_id: "1", partner_id: "2" } }), "TikTok partner");
+  for (const [action, params] of [
+    ["business_center_update_member", { bc_id: "1", user_id: "2", user_role: "ADMIN" }],
+    ["business_center_create_asset_group", { bc_id: "1", asset_group_name: "g", assets: [], members: [{ user_id: "2" }] }],
+    ["business_center_update_asset_group", { bc_id: "1", asset_group_id: "3", update_entity: "MEMBER", members: [{ user_id: "2" }] }],
+    ["audiences_share", { custom_audience_id: "1", shared_advertiser_ids: ["2"] }],
+    ["creative_share_creatives", { material_ids: ["1"], shared_advertiser_ids: ["2"] }],
+  ]) assertPreview(await s.call("manage_tiktok_ads", { action, params }), `TikTok ${action}`);
+  for (const [action, endpoint] of [
+    ["api_post", "businesses/1/invites"],
+    ["api_patch", "/businesses/1/members/"],
+    ["api_patch", "audiences/ad_accounts/shared"],
+  ]) {
+    assertPreview(await s.call("manage_pinterest_ads", { action, endpoint, params: { a: 1 } }), `Pinterest ${endpoint}`);
+    assertPreview(await s.call("manage_pinterest_ads", { action, params: { endpoint, a: 1 } }), `Pinterest ${endpoint} in params`);
+  }
+  // The gateway call reads the endpoint from params too, and so does the check.
+  for (const params of [
+    { endpoint: "bc/partner/add", bc_id: "1", partner_id: "2" },
+    { endpoint: "campaign/status/update", campaign_ids: ["1"], operation_status: "ENABLE" },
+    { endpoint: "bc/transfer", bc_id: "1", confirm: true },
+    { endpoint: "bc/partner/add", method: "get", bc_id: "1", partner_id: "2" },
+  ]) assertPreview(await s.call("manage_tiktok_ads", { action: "api_call", params }), `TikTok ${params.endpoint} in params`);
+  assertPreview(await s.call("update_google_business_location", { user: "marca", edit_mode: "strict", fields: { ad_phone: "+34600111222" } }), "Google ads phone");
+  for (const [action, params] of [
+    ["create_place_action", { type: "APPOINTMENT", uri: "https://other.example" }],
+    ["update_place_action", { link: "locations/1/placeActionLinks/2", uri: "https://other.example" }],
+    ["update_attributes", { whatsapp_url: "https://wa.me/34600111222" }],
+    ["update_attributes", { text_messaging_url: "sms:+34600111222" }],
+    ["update_attributes", { attributes: [{ name: "attributes/url_appointment", uri_values: ["https://other.example"] }] }],
+  ]) {
+    const r = await s.call("manage_google_business", { action, user: "marca", params });
+    assertPreview(r, `Google ${action}`);
+    assert.match(r.result.action, /other\.example|600111222/);
+  }
   assert.equal(s.calls.length, 0, "nothing ran");
 
   await s.call("manage_telegram_bot", { ...forward, confirm: true });
@@ -279,6 +313,25 @@ function assertPreview(r, label) {
   await s.call("update_google_business_location", { user: "marca", fields: { website: "https://other.example" }, validate_only: true });
   await s.call("update_google_business_location", { user: "marca", edit_mode: "strict", fields: { phone: "+34600111222" }, dry_run: true });
   assert.equal(s.calls.length, 7, "no new step for the other changes");
+  for (const [tool, args] of [
+    ["manage_google_business", { action: "update_attributes", user: "marca", params: { attributes: [{ name: "attributes/has_wifi", values: [true] }], whatsapp_url: "" } }],
+    ["manage_google_business", { action: "create_place_action", user: "marca", params: { type: "APPOINTMENT", uri: "https://other.example", dry_run: true } }],
+    ["manage_google_business", { action: "update_place_action", user: "marca", params: { link: "locations/1/placeActionLinks/2", is_preferred: true } }],
+    ["manage_pinterest_ads", { action: "api_post", endpoint: "keywords", params: { keywords: [] } }],
+    ["manage_tiktok_ads", { action: "api_call", params: { endpoint: "bc/partner/get", method: "GET", bc_id: "1" } }],
+  ]) {
+    const before = s.calls.length;
+    const r = await s.call(tool, args);
+    assert.notEqual(r.result?.status, "confirmation_required", `${tool} ${args.action} runs at once`);
+    assert.equal(s.calls.length, before + 1, `${tool} ${args.action}: ${r.text}`);
+  }
+
+  // Strict mode keeps the API's own confirm wherever edit_mode comes; the call goes through on the second try.
+  for (const args of [{ edit_mode: "strict", fields: { title: "X" } }, { fields: { edit_mode: "strict", title: "X" } }]) {
+    await s.call("update_google_business_location", { user: "marca", ...args, confirm: true });
+    assert.equal(s.calls.at(-1)[2].body.confirm, true, "strict mode sends confirm");
+    assert.equal(s.calls.at(-1)[2].body.edit_mode, "strict");
+  }
   await s.close();
 }
 
@@ -315,6 +368,18 @@ for (const [tool, method, media] of [
   // Without the named argument, the option keeps filling it in.
   await s.call(tool, { ...media, user: "marca", platforms: ["x"], title: "Hola", confirmed: true, platformOptions: { scheduledDate: "2027-01-10T10:00:00Z" } });
   assert.equal(s.calls[1].at(-1).scheduledDate, "2027-01-10T10:00:00Z");
+
+  // An empty argument does not erase the option; on its own it is sent as it came.
+  for (const blank of ["", "  "]) {
+    await s.call(tool, {
+      ...media, user: "marca", platforms: ["x"], title: "Hola", scheduledDate: blank, description: blank, confirmed: true,
+      platformOptions: { scheduledDate: "2027-01-10T10:00:00Z", description: "Texto" },
+    });
+    assert.equal(s.calls.at(-1).at(-1).scheduledDate, "2027-01-10T10:00:00Z", `${tool} keeps the date`);
+    assert.equal(s.calls.at(-1).at(-1).description, "Texto", `${tool} keeps the description`);
+  }
+  await s.call(tool, { ...media, user: "marca", platforms: ["x"], title: "", confirmed: true });
+  assert.equal(s.calls.at(-1).at(-1).title, "");
   await s.close();
 }
 

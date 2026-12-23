@@ -692,11 +692,13 @@ async function writeInlineVideo(
 }
 
 /**
- * The tool's own arguments that were given. They win over platformOptions, so
- * the profile, text and date that go out are the ones the user was shown.
+ * platformOptions plus the tool's own arguments. The arguments win, so the
+ * profile, text and date that go out are the ones the user was shown; an empty
+ * one says nothing, so it does not erase the same field of platformOptions.
  */
-function given(args: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(args).filter(([, value]) => value !== undefined));
+function withOwnArguments(options: Record<string, unknown> | undefined, args: Record<string, unknown>): Record<string, unknown> {
+  const isGiven = (value: unknown) => value !== undefined && !(typeof value === "string" && value.trim() === "");
+  return { ...args, ...options, ...Object.fromEntries(Object.entries(args).filter(([, value]) => isGiven(value))) };
 }
 
 /**
@@ -1107,10 +1109,7 @@ export function registerUploadTools(
       }
 
       const options = {
-        ...(await resolvePlatformRouting(client, {
-          ...(platformOptions ?? {}),
-          ...given(rest),
-        })),
+        ...(await resolvePlatformRouting(client, withOwnArguments(platformOptions, rest))),
         ...(youtubeThumbnail ? { youtubeThumbnail } : {}),
         asyncUpload: asyncUploadDefault(rest.asyncUpload),
         idempotencyKey: uploadIdempotencyKey("upload_video", args),
@@ -1187,10 +1186,7 @@ export function registerUploadTools(
         );
       }
       const options = {
-        ...(await resolvePlatformRouting(client, {
-          ...(platformOptions ?? {}),
-          ...given(rest),
-        })),
+        ...(await resolvePlatformRouting(client, withOwnArguments(platformOptions, rest))),
         asyncUpload: asyncUploadDefault(rest.asyncUpload),
         idempotencyKey: uploadIdempotencyKey("upload_photos", args),
       } as never;
@@ -1234,10 +1230,7 @@ export function registerUploadTools(
         [k: string]: unknown;
       };
       const options = {
-        ...(await resolvePlatformRouting(client, {
-          ...(platformOptions ?? {}),
-          ...given(rest),
-        })),
+        ...(await resolvePlatformRouting(client, withOwnArguments(platformOptions, rest))),
         asyncUpload: asyncUploadDefault(rest.asyncUpload),
         idempotencyKey: uploadIdempotencyKey("upload_text", args),
       } as never;
