@@ -5,6 +5,7 @@ import { ok } from "./schemas.js";
 import { describeAdsAction } from "./tools/ads.js";
 import { describeTiktokAdsAction } from "./tools/tiktok_ads.js";
 import { describePinterestAdsAction } from "./tools/pinterest_ads.js";
+import { describeXAdsAction } from "./tools/x_ads.js";
 import { needsImmediateStartConsent } from "./tools/phone_numbers.js";
 
 /**
@@ -433,6 +434,10 @@ export const GATES: Record<string, Gate> = {
   manage_pinterest_ads: {
     only: "`resume_*`, `archive_*`, `disconnect`, `api_delete`, budget or bid changes, and creating or setting anything ACTIVE",
     describe: describePinterestAdsAction,
+  },
+  manage_x_ads: {
+    only: "`resume_*`, `delete_*`, `disconnect`, `promote_posts`, `create_post` with `promoted_only` false, budget or bid changes, and creating, boosting or setting anything ACTIVE",
+    describe: describeXAdsAction,
   },
   create_webhook_subscription: {
     describe: (a) =>
