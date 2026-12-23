@@ -102,6 +102,13 @@ const MAX_SESSIONS_PER_KEY = Number(process.env.UPLOAD_POST_MCP_MAX_SESSIONS_PER
 // Largest JSON-RPC request accepted on /mcp. Media belongs in a URL; inline
 // bytes over this size are refused with a 413 instead of being buffered.
 const MAX_BODY_BYTES = Math.floor(Number(process.env.UPLOAD_POST_MCP_MAX_BODY_MB ?? 10) * 1024 * 1024);
+// Most values (list items plus object fields) one request may carry. Tool
+// arguments are validated value by value, so this bounds that work. The longest
+// list a tool documents there has 1000 items. The arguments below are forwarded
+// to the API as they are (audience lists, catalogs, WhatsApp Flows): they only
+// count towards the size in bytes.
+const MAX_BODY_VALUES = 10_000;
+const FREE_FORM_ARGUMENTS = new Set(["params", "body", "flow_json"]);
 // Raw API keys are checked against the API once before a session is built
 // for them (cached). Set to "false" to skip the check (e.g. offline testing).
 const VALIDATE_API_KEYS = (process.env.UPLOAD_POST_MCP_VALIDATE_API_KEYS ?? "true").toLowerCase() !== "false";
@@ -514,12 +521,16 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
       if (!raw.length) return true;
       try {
         body = JSON.parse(raw);
-        return true;
       } catch {
         res.statusCode = 400;
         res.end("Invalid JSON");
         return false;
       }
+      if (hasTooManyValues(body)) {
+        sendTooManyValues(res);
+        return false;
+      }
+      return true;
     };
 
     // A session runs as the credential that opened it, and every request has
@@ -705,6 +716,8 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
         });
         const transport = stripSchemaDialect(
           new StreamableHTTPServerTransport({
+            // No SSE comment lines: streams carry JSON-RPC messages only.
+            keepAliveMs: 0,
             sessionIdGenerator: () =>
               seed && sessionId
                 ? sessionId
@@ -783,6 +796,7 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
     if (method === "GET" && sessionId && String(req.headers["accept"] ?? "").includes("text/event-stream")) {
       session.transport.closeStandaloneSSEStream();
     }
+    if (body !== undefined) singleJsonContentType(req);
     await session.transport.handleRequest(req, res, body);
    } catch (err) {
     // Any throw/rejection from the request path lands here instead of becoming
@@ -879,6 +893,58 @@ function sendBodyTooLarge(req: IncomingMessage, res: ServerResponse): void {
   );
   // Discard whatever of the body is still unread; the connection closes.
   req.resume();
+}
+
+/**
+ * Some clients send Content-Type twice ("application/json, application/json"),
+ * which the SDK transport refuses. The body is already parsed as JSON here, so
+ * the transport (it reads `rawHeaders`) is handed the plain header.
+ */
+function singleJsonContentType(req: IncomingMessage): void {
+  if (!String(req.headers["content-type"] ?? "").includes("application/json")) return;
+  const headers = ["content-type", "application/json"];
+  for (let i = 0; i < req.rawHeaders.length; i += 2) {
+    if (req.rawHeaders[i].toLowerCase() !== "content-type") headers.push(req.rawHeaders[i], req.rawHeaders[i + 1]);
+  }
+  req.rawHeaders = headers;
+}
+
+/** Whether a parsed request carries more than MAX_BODY_VALUES values. */
+function hasTooManyValues(body: unknown): boolean {
+  let left = MAX_BODY_VALUES;
+  const pending: Array<{ value: unknown; isArguments: boolean }> = [{ value: body, isArguments: false }];
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    const { value, isArguments } = next;
+    if (!value || typeof value !== "object") continue;
+    const isList = Array.isArray(value);
+    const keys = isList ? [] : Object.keys(value);
+    left -= isList ? value.length : keys.length;
+    if (left < 0) return true;
+    if (isList) {
+      for (const item of value) pending.push({ value: item, isArguments: false });
+      continue;
+    }
+    for (const key of keys) {
+      if (isArguments && FREE_FORM_ARGUMENTS.has(key)) continue;
+      pending.push({ value: (value as Record<string, unknown>)[key], isArguments: key === "arguments" });
+    }
+  }
+  return false;
+}
+
+function sendTooManyValues(res: ServerResponse): void {
+  res.statusCode = 413;
+  res.setHeader("content-type", "application/json");
+  res.end(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      error: {
+        code: -32600,
+        message: `Request has more than ${MAX_BODY_VALUES} list items and fields. Split it into several calls.`,
+      },
+      id: null,
+    })
+  );
 }
 
 /**

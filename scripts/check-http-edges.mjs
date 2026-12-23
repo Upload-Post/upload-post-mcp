@@ -8,6 +8,8 @@
  *   - /mcp. and /mcp/ (with or without a query) are the MCP endpoint too;
  *   - a new GET stream of a session replaces the previous one (no 409), and
  *     server messages go to the new one.
+ *   - a request with more than 10,000 list items and fields gets a 413, except
+ *     inside the free-form arguments that go to the API as they are.
  * Runs the real server against a fake API on localhost. Run after `npm run build`.
  */
 import assert from "node:assert/strict";
@@ -188,6 +190,55 @@ async function main() {
   );
   assert.equal(r.status, 200, r.body);
   second.res.destroy();
+
+  // A repeated Content-Type is still JSON; any other type is not.
+  const typed = (type) =>
+    call("POST", "/mcp", { ...ACCEPT, ...auth, "content-type": type }, initialize).then((res) => res.status);
+  assert.equal(await typed("application/json; charset=utf-8"), 200);
+  assert.equal(await typed("application/json, application/json"), 200);
+  assert.equal(await typed("text/plain"), 415);
+
+  // How much one request may carry. The arguments that are exempt have to be
+  // free-form in every tool that takes them.
+  for (const tool of JSON.parse(/^data: (.*)$/m.exec(r.body)[1]).result.tools) {
+    for (const name of ["params", "body", "flow_json"]) {
+      const field = tool.inputSchema.properties?.[name];
+      if (!field) continue;
+      const kinds = (field.anyOf ?? [field]).map((k) => k.type === "string" || JSON.stringify(k.additionalProperties));
+      assert.ok(kinds.every((k) => k === true || k === "{}"), `${tool.name}.${name} is not free-form`);
+    }
+  }
+  const send = (name, args) =>
+    call(
+      "POST",
+      "/mcp",
+      { ...ACCEPT, ...auth, "mcp-session-id": sid, "mcp-protocol-version": "2025-03-26" },
+      JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name, arguments: args } })
+    );
+  const list = (n) => Array.from({ length: n }, (_, i) => String(i));
+  // Inline media is one long string: only its size in bytes counts.
+  r = await send("list_users", { pad: "x".repeat(9 * 1024 * 1024) });
+  assert.equal(r.status, 200, r.body);
+  // The longest lists the tools and the API document are served.
+  r = await send("manage_whatsapp_number", { action: "block_users", user: "u", users: list(1000) });
+  assert.equal(r.status, 200, r.body);
+  assert.doesNotMatch(r.body, /validation error/);
+  r = await send("manage_tiktok_ads", {
+    action: "create_customer_file_audience",
+    params: { name: "a", identifier_type: "email", identifiers: list(100_000) },
+  });
+  assert.equal(r.status, 200, r.body);
+  assert.doesNotMatch(r.body, /validation error/);
+  // Everything else has a bound, flat, nested, as fields or as a batch.
+  const pairs = Array.from({ length: 200 }, () => list(60));
+  const fields = Object.fromEntries(list(11_000).map((k) => [k, true]));
+  for (const args of [{ users: list(11_000) }, { users: pairs }, { users: fields }]) {
+    r = await send("manage_whatsapp_number", { action: "block_users", user: "u", ...args });
+    assert.equal(r.status, 413, r.body);
+    assert.match(JSON.parse(r.body).error.message, /Split it/);
+  }
+  r = await call("POST", "/mcp", { ...ACCEPT, ...auth }, JSON.stringify(list(11_000)));
+  assert.equal(r.status, 413, r.body);
 }
 
 function openStream(headers) {
