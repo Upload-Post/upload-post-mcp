@@ -264,6 +264,14 @@ function assertPreview(r, label) {
   assert.equal(s.calls[1][2].body.website, "https://other.example");
   assert.ok(!("confirm" in s.calls[1][2].body), "legacy mode takes no confirm");
 
+  // Call forwarding: the description asks to confirm it, the arguments stay the same.
+  const phone = s.tools.get("manage_phone_number");
+  assert.match(phone.description, /Before setting it, show the user the exact number and set it only once they confirm it/);
+  assert.ok(!("confirmed" in phone.inputSchema.properties), "manage_phone_number takes no new argument");
+  const gpt = await connect("openai-mcp");
+  assert.ok(!gpt.tools.get("manage_phone_number").description.includes("Confirmation:"), "ChatGPT asks by itself");
+  await gpt.close();
+
   // The rest of those tools runs at once, as always.
   await s.call("manage_telegram_bot", { action: "set_updates", user: "marca", params: { enabled: true } });
   await s.call("manage_telegram_bot", { action: "set_commands", user: "marca", params: { commands: [{ command: "a", description: "b" }] } });
