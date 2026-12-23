@@ -85,7 +85,7 @@ A hosted session does not live only in the memory of the process that opened it.
 - there is no limit on how many sessions exist. `UPLOAD_POST_MCP_MAX_SESSIONS` and the idle TTL only bound how many are kept in memory at once;
 - nothing is stored anywhere: no database, no file.
 
-The id is not a credential. It holds no key, every request still has to present its own `Authorization`, and an id only opens again for the key it was issued to. Ids issued by versions before this (plain UUIDs) are not rebuilt: they say nothing about the client, so they get the 404 they always got, the client re-initializes once and holds a signed id from then on. A session the client ends with `DELETE` answers 404 afterwards. Without `UPLOAD_POST_MCP_SESSION_SECRET` the server signs with a key made up at start: after a restart those ids are unknown, the client gets a 404 and re-initializes (as before this change). `GET /health` shows `durableSessions`.
+The id is not a credential. It holds no key, every request still has to present its own `Authorization`, and an id only opens again for the key it was issued to. Ids issued by versions before this (plain UUIDs) are not rebuilt: they say nothing about the client, so they get the 404 they always got, the client re-initializes once and holds a signed id from then on. A session the client ends with `DELETE` answers 404 afterwards. Without `UPLOAD_POST_MCP_SESSION_SECRET` the server signs with a key made up at start: after a restart those ids are unknown, the client gets a 404 and re-initializes (as before this change). `GET /health`, asked on the machine itself, shows `durableSessions`.
 
 ## What can the agent do?
 
@@ -365,6 +365,7 @@ HTTP endpoints:
 
 - `POST /mcp` — JSON-RPC over MCP streamable HTTP. **Requires `Authorization: ApiKey <key>` (or `Bearer <key>`)** on every request. The key is the user's own Upload-Post API key; the server uses it only for that session and stores nothing.
 - `GET /healthz` — liveness probe, always open. Returns `{"ok":true}`.
+- `GET /health` — the same, plus session figures when the request is made on the machine itself (inside the container) and not through a proxy.
 
 Auth model in `--http` mode is the same pattern Resend, Tavily, Brave Search and other API-key-native services use for their hosted MCPs: the upstream key *is* the auth.
 

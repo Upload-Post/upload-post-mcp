@@ -163,7 +163,7 @@ process.env.OAUTH_INTERNAL_SECRET = "s-check";
 process.env.UPLOAD_POST_MCP_USAGE_FLUSH_MS = "150";
 process.env.UPLOAD_POST_MCP_VALIDATE_API_KEYS = "false";
 
-const { runHttp } = await import("../dist/transport/http.js");
+const { isLocalRequest, runHttp } = await import("../dist/transport/http.js");
 const probe = createServer();
 await new Promise((r) => probe.listen(0, "127.0.0.1", r));
 const mcpPort = probe.address().port;
@@ -220,6 +220,25 @@ const health = JSON.parse(healthRes.text);
 assert.equal(health.sessions, 3);
 assert.equal(health.uniqueKeys, 2);
 assert.deepEqual(health.clients, { codex: 2, "claude-code": 1 });
+
+// Those figures are only for the machine itself: whoever asks through a proxy,
+// or from another address, gets that the server is up and nothing else.
+for (const [path, headers] of [
+  ["/health", { "x-forwarded-for": "203.0.113.7" }],
+  ["/health", { forwarded: "for=203.0.113.7" }],
+  ["/healthz", { "x-forwarded-for": "203.0.113.7" }],
+  ["/healthz", {}],
+]) {
+  const r = await httpReq("GET", path, headers);
+  assert.equal(r.status, 200);
+  assert.equal(r.headers["content-type"], "application/json");
+  assert.deepEqual(JSON.parse(r.text), { ok: true }, `${path} ${JSON.stringify(headers)}`);
+}
+const from = (remoteAddress, headers = {}) => isLocalRequest({ socket: { remoteAddress }, headers });
+for (const ip of ["127.0.0.1", "::1", "::ffff:127.0.0.1"]) assert.equal(from(ip), true, ip);
+for (const ip of ["10.0.1.5", "172.18.0.2", "::ffff:10.0.1.5", "203.0.113.7", "fd00::1", undefined]) {
+  assert.equal(from(ip), false, String(ip));
+}
 
 // Call a tool on sidCodex (triggers telemetry hook even if upstream returns 404/error).
 await httpReq(

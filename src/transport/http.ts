@@ -346,13 +346,19 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
     }
 
     // ----- Liveness ------------------------------------------------------
+    // Anyone may ask whether the server is up. How much it is used is only
+    // shown on /health to a request made on the machine itself.
     if (method === "GET" && (url === "/healthz" || url === "/health")) {
+      res.statusCode = 200;
+      res.setHeader("content-type", "application/json");
+      if (url === "/healthz" || !isLocalRequest(req)) {
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
       const clients: Record<string, number> = {};
       for (const s of sessions.values()) {
         clients[s.clientFamily] = (clients[s.clientFamily] ?? 0) + 1;
       }
-      res.statusCode = 200;
-      res.setHeader("content-type", "application/json");
       res.end(
         JSON.stringify({
           ok: true,
@@ -1155,6 +1161,15 @@ function logAccess(req: IncomingMessage, res: ServerResponse): void {
         `${Date.now() - startedAt}ms auth=${auth} ua="${agent}"\n`
     );
   });
+}
+
+/**
+ * True for a request made on this machine (or inside this container) that did
+ * not come through a reverse proxy.
+ */
+export function isLocalRequest(req: Pick<IncomingMessage, "headers" | "socket">): boolean {
+  if (req.headers["x-forwarded-for"] !== undefined || req.headers["forwarded"] !== undefined) return false;
+  return /^(127\.|::1$|::ffff:127\.)/i.test(req.socket.remoteAddress ?? "");
 }
 
 function isOpenAiAppsChallengePath(url: string): boolean {
