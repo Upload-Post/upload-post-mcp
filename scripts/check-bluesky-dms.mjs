@@ -141,7 +141,7 @@ r = await s.call("send_dm", {
 assert.ok(r.isError, "Bluesky has no buttons");
 assert.equal(s.calls.length, 0);
 
-// Instagram is unchanged: recipient_id + message (+ buttons) go out as before.
+// Instagram text: recipient_id + message (+ buttons) go out as before (media: check-instagram-dms).
 r = await s.call("send_dm", {
   user: "brand", platform: "instagram", recipient_id: "123", message: "hi",
   buttons: [{ title: "Go", url: "https://example.com" }], confirmed: true,
@@ -153,7 +153,7 @@ assert.deepEqual(s.calls[0].data, {
 });
 s.calls.length = 0;
 r = await s.call("send_dm", { user: "brand", platform: "instagram", recipient_id: "123", confirmed: true });
-assert.ok(r.isError, "Instagram still needs a message");
+assert.ok(r.isError, "Instagram needs a message or media");
 r = await s.call("send_dm", { user: "brand", platform: "instagram", recipient_id: "123", message: "hi", reply_to: "m1", confirmed: true });
 assert.ok(r.isError, "Bluesky-only fields are refused on Instagram");
 assert.equal(s.calls.length, 0);

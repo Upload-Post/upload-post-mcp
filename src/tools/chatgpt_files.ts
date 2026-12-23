@@ -124,14 +124,29 @@ const IMAGE_TYPES: Array<{ extension: string; contentType: string; matches: (b: 
   },
 ];
 
+const IMAGE_NAMES: Record<string, string> = { jpg: "JPEG", png: "PNG", webp: "WebP" };
+
 /**
  * Copy an image of the conversation into Upload-Post's staging storage. Its
  * type is read from the bytes: ChatGPT's links and names do not always say it.
+ * `limits` is what the destination takes, when it is less than we can store.
  */
-export async function stageChatGptImage(client: UploadPostMcpClient, file: ChatGptFile, field: string): Promise<string> {
+export async function stageChatGptImage(
+  client: UploadPostMcpClient,
+  file: ChatGptFile,
+  field: string,
+  limits: { extensions?: string[]; maxBytes?: number } = {}
+): Promise<string> {
   const bytes = await readChatGptFile(file, field);
-  const type = IMAGE_TYPES.find(({ matches }) => matches(bytes));
-  if (!type) throw new Error(`\`${field}\` must be a JPEG, PNG or WebP image.`);
+  const extensions = limits.extensions ?? ["jpg", "png", "webp"];
+  const type = IMAGE_TYPES.find(({ extension, matches }) => extensions.includes(extension) && matches(bytes));
+  if (!type) {
+    const names = extensions.map((extension) => IMAGE_NAMES[extension]);
+    throw new Error(`\`${field}\` must be a ${names.slice(0, -1).join(", ")} or ${names.at(-1)} image.`);
+  }
+  if (limits.maxBytes && bytes.length > limits.maxBytes) {
+    throw new Error(`\`${field}\`: each image can be up to ${limits.maxBytes / (1024 * 1024)} MB.`);
+  }
   return stage(client, bytes, { filename: `chatgpt-image.${type.extension}`, contentType: type.contentType }, field, "image");
 }
 

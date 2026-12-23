@@ -245,6 +245,7 @@ function buildTemplate(profile: ClientProfile | undefined, allowLocalFiles: bool
     uploadTools.applyClientProfile(templateCtx);
     statusTools.applyClientProfile(templateCtx);
     mediaTools.applyClientProfile(templateCtx);
+    dmTools.applyClientProfile(templateCtx);
     applySecondWaveParameters(server);
     // ChatGPT reviews each model-callable operation on its own: these tools drop
     // their generic passthrough actions (any path or method) for it, keeping

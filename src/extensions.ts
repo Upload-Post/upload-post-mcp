@@ -4,6 +4,7 @@ import { X_ALLOWANCE_NOTE } from "./plan.js";
 import { AnalyticsPlatform } from "./schemas.js";
 import { sdkOptionKeys } from "./sdk-options.js";
 import { FACEBOOK_TARGETING, LINKEDIN_TARGETING } from "./targeting.js";
+import { INSTAGRAM_ATTACHMENTS_HELP } from "./tools/dms.js";
 
 /**
  * Parameters added to EXISTING tools after their first registration. Every
@@ -478,7 +479,8 @@ export function applySecondWaveParameters(server: McpServer): void {
           .union([(s.attachments as z.ZodOptional<z.ZodTypeAny>).unwrap(), z.array(z.record(z.unknown())).max(10)])
           .optional()
           .describe(
-            "Bluesky: one post to share, { type: 'post', url }. Telegram: up to 10 files [{ type: photo|video|document|audio|voice|animation|sticker|video_note, url or media_id (a Telegram file_id), caption }]; several go as one album (photos and videos together, or only documents, or only audios)."
+            INSTAGRAM_ATTACHMENTS_HELP +
+              " Bluesky: one post to share, { type: 'post', url }. Telegram: up to 10 files [{ type: photo|video|document|audio|voice|animation|sticker|video_note, url or media_id (a Telegram file_id), caption }]; several go as one album (photos and videos together, or only documents, or only audios)."
           )
       );
       // Assigned, not retyped: retype() would keep the old description.
@@ -534,7 +536,7 @@ export function applySecondWaveParameters(server: McpServer): void {
           .min(1)
           .optional()
           .describe(
-            "DM text. Required on Instagram. Optional on Bluesky with a shared post or a sender_action, on Telegram with attachments, and on WhatsApp with attachments, template, location, contacts or a reaction. WhatsApp: up to 4096 characters; with buttons, list or cta_url it is the body of the interactive message (up to 1024); with a single image, video or document it becomes its caption."
+            "DM text. Optional on Instagram with media, on Bluesky with a shared post or a sender_action, on Telegram with attachments, and on WhatsApp with attachments, template, location, contacts or a reaction. WhatsApp: up to 4096 characters; with buttons, list or cta_url it is the body of the interactive message (up to 1024); with a single image, video or document it becomes its caption."
           )
       );
       retype(
@@ -558,7 +560,8 @@ export function applySecondWaveParameters(server: McpServer): void {
           ])
           .optional()
           .describe(
-            "Bluesky: one post to share, { type: 'post', url }. Telegram: up to 10 files [{ type: photo|video|document|audio|voice|animation|sticker|video_note, url or media_id (a Telegram file_id), caption }]; several go as one album (photos and videos together, or only documents, or only audios). WhatsApp: up to 10 files [{ type: image|video|audio|document|sticker, url (public https) or media_id, caption (image, video, document), filename (document) }], each sent as its own message. WhatsApp limits: image 5 MB (JPEG/PNG), video 16 MB (MP4/3GPP), audio 16 MB, document 100 MB, sticker 500 KB (WebP)."
+            INSTAGRAM_ATTACHMENTS_HELP +
+              " Bluesky: one post to share, { type: 'post', url }. Telegram: up to 10 files [{ type: photo|video|document|audio|voice|animation|sticker|video_note, url or media_id (a Telegram file_id), caption }]; several go as one album (photos and videos together, or only documents, or only audios). WhatsApp: up to 10 files [{ type: image|video|audio|document|sticker, url (public https) or media_id, caption (image, video, document), filename (document) }], each sent as its own message. WhatsApp limits: image 5 MB (JPEG/PNG), video 16 MB (MP4/3GPP), audio 16 MB, document 100 MB, sticker 500 KB (WebP)."
           )
       );
       s.reply_to = platformId()
@@ -875,6 +878,10 @@ const THREADS_RECONNECT =
   "A Threads account connected before this was available answers 403 threads_reconnect_required (with `required_permission`): ask the user to reconnect Threads once (get_connect_link), then try again.";
 
 const THREADS_UPLOAD_COMMON: Shape = {
+  threadsIsMadeWithAi: z
+    .boolean()
+    .optional()
+    .describe("Threads: true = add the \"AI info\" label to the post, for AI-generated content (text, image, video and carousel posts). It wins over instagramIsAiGenerated, which labels the Threads post too when Instagram is in the same upload."),
   threadsTextSpoilers: z
     .array(z.object({ offset: z.number().int().min(0), length: z.number().int().min(1) }))
     .max(10)

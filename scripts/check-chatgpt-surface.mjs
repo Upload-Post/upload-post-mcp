@@ -6,7 +6,7 @@
  *   - ChatGPT gets the Studio widget (open_upload_studio, delete_media_upload)
  *     instead of the MCP Apps composer (open_composer, create_composer_session);
  *   - upload/staging tool texts point ChatGPT at the Studio;
- *   - the upload tools take files of the conversation from ChatGPT
+ *   - the upload tools and send_dm take files of the conversation from ChatGPT
  *     (`openai/fileParams`), so there the URL fields are optional;
  *   - ChatGPT gets no confirmation gates (it confirms every write itself);
  *   - OpenAI's scanner refuses a tool with an operation that is not exposed on
@@ -99,6 +99,7 @@ const FILE_PARAMS = {
   upload_video: ["videoFile", "coverFile", "subtitleFile", "youtubeThumbnailFile", "youtubeSubtitleFiles"],
   upload_photos: ["photoFiles"],
   upload_document: ["documentFile"],
+  send_dm: ["image_files"],
 };
 
 const names = (list) => list.map((t) => t.name).sort();
@@ -179,7 +180,15 @@ for (const caps of [undefined, MCP_APPS_CAPS]) {
       assert.deepEqual(Object.keys(strip(mine).inputSchema.properties ?? {}).filter((k) => !chatgptOnly.includes(k)).sort(), Object.keys(strip(tool).inputSchema.properties ?? {}).sort(), `ChatGPT's ${tool.name} takes the same parameters (${label})`);
       continue;
     }
-    assert.deepEqual(strip(mine), strip(tool), `ChatGPT's ${tool.name} has the same schema (${label})`);
+    const ours = strip(mine);
+    const files = FILE_PARAMS[tool.name] ?? [];
+    assert.deepEqual(mine._meta?.["openai/fileParams"] ?? [], files, `ChatGPT's ${tool.name} declares its file parameters (${label})`);
+    assert.equal(tool._meta?.["openai/fileParams"], undefined, `other clients' ${tool.name} declares none (${label})`);
+    for (const f of files) {
+      assert.ok(f in ours.inputSchema.properties, `ChatGPT's ${tool.name} has ${f} (${label})`);
+      delete ours.inputSchema.properties[f];
+    }
+    assert.deepEqual(ours, strip(tool), `ChatGPT's ${tool.name} has the same schema otherwise (${label})`);
     if (!tool.description?.includes("confirm")) {
       // ChatGPT's X note drops the upgrade suggestion and the docs URL (held by OpenAI's scanner).
       const X_NOTE_TAIL = /, suggest upgrading the plan and point them to https:\/\/docs\.upload-post\.com\/guides\/x-usage-limits\./g;

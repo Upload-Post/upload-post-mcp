@@ -5,7 +5,9 @@
  *   - the temporary link reaches the SDK as the media URL;
  *   - the thumbnail is sent as a file, and a scheduled document goes through staging;
  *   - a new link for the same file keeps the idempotency key;
- *   - links that are not https, and two sources at once, are refused.
+ *   - links that are not https, and two sources at once, are refused;
+ *   - the images of an Instagram DM go through staging, and all of them are
+ *     stored before anything is sent.
  * No network: the SDK, the API client and axios are fakes. Run after `npm run build`.
  */
 import assert from "node:assert/strict";
@@ -26,7 +28,12 @@ for (const method of ["upload", "uploadPhotos", "uploadDocument"]) {
   };
 }
 const staged = [];
+const dms = [];
 upClient.request = async (method, path, { body } = {}) => {
+  if (path === "/uploadposts/dms/send") {
+    dms.push(body);
+    return { success: true, message_id: "m1" };
+  }
   if (path === "/uploadposts/media-uploads") {
     staged.push(body);
     return { success: true, upload_id: "u1", upload_url: "https://r2.example/put?sig=secret", headers: {} };
@@ -62,7 +69,7 @@ for (const tool of tools) {
     assert.ok(!(tool.inputSchema.required ?? []).includes(name), `${tool.name}.${name} is optional`);
   }
 }
-assert.equal(fields, 7);
+assert.equal(fields, 8);
 
 const file = (id, extra = {}) => ({ download_url: `https://files.example/${id}?sig=1`, file_id: id, ...extra });
 async function call(name, args) {
@@ -171,6 +178,46 @@ r = await call("upload_video", {
 assert.match(r.sent.options.xSubtitles, /^1\n00:00:00,000 --> 00:00:01,500\nHola\n\n2\n01:00:02,000 --> 01:00:03,000\n/);
 assert.equal(r.sent.options.linkedinSubtitlesText, undefined, "LinkedIn only takes English");
 assert.match(r.result.subtitles_note, /LinkedIn only takes English/);
+content = "bytes";
+
+// Images of the conversation in an Instagram DM: Meta downloads them itself, so
+// it gets our staged copy with the type read from the bytes.
+const dm = { platform: "instagram", recipient_id: "17841400000000000" };
+const sendDm = async (args) => {
+  const res = await client.callTool({ name: "send_dm", arguments: { user: "demo", ...dm, ...args } });
+  return res.isError ? res.content[0].text : undefined;
+};
+content = "\x89PNG....";
+let stagedBefore = staged.length;
+assert.equal(await sendDm({ image_files: [file("p", { mime_type: "application/octet-stream" })] }), undefined);
+assert.deepEqual(dms.at(-1), { user: "demo", ...dm, attachments: [{ type: "image", url: "https://r2.example/staged" }] }, "no text needed");
+assert.deepEqual([staged.at(-1).filename, staged.at(-1).content_type, staged.at(-1).media_type], ["chatgpt-image.png", "image/png", "image"]);
+content = "\xff\xd8....";
+assert.equal(await sendDm({ message: "Here you go", image_files: [file("p1"), file("p2")] }), undefined);
+assert.equal(dms.at(-1).message, "Here you go");
+assert.equal(dms.at(-1).attachments.length, 2);
+assert.ok(!("image_files" in dms.at(-1)));
+assert.equal(staged.length, stagedBefore + 3);
+
+const sentBefore = dms.length;
+stagedBefore = staged.length;
+const url = { type: "image", url: "https://example.com/a.jpg" };
+for (const [args, expected] of [
+  [{ image_files: [file("p")], attachments: url }, /only one of/],
+  [{ platform: "bluesky", recipient_id: "alice.bsky.social", message: "hi", image_files: [file("p")] }, /Instagram only/],
+  [{ platform: "whatsapp", recipient_id: "+34600111222", message: "hi", image_files: [file("p")] }, /Instagram only/],
+  [{ image_files: [{ download_url: "/mnt/data/p.png", file_id: "p" }] }, /did not provide a download link/],
+  [{ recipient_id: undefined, image_files: [file("p")] }, /recipient_id/],
+  [{ image_files: [file("p")], buttons: [{ title: "Go", url: "https://example.com" }] }, /buttons need `message`/],
+]) {
+  assert.match((await sendDm(args)) ?? "", expected, String(expected));
+}
+assert.equal(staged.length, stagedBefore, "a refused DM stores nothing");
+content = "RIFF....WEBP";
+assert.match(await sendDm({ message: "hi", image_files: [file("p")] }), /must be a JPEG or PNG image/, "Instagram DMs take no WebP");
+content = "\xff\xd8" + "x".repeat(8 * 1024 * 1024);
+assert.match(await sendDm({ message: "hi", image_files: [file("p")] }), /up to 8 MB/);
+assert.equal(dms.length, sentBefore, "a refused DM sends nothing, not even its text");
 content = "bytes";
 
 // URLs still work as before.

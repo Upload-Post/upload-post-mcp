@@ -2,23 +2,48 @@ import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
+import { isChatGpt, type SessionContext } from "../client_profile.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
+import { chatGptFileSchema, stageChatGptImage, type ChatGptFile } from "./chatgpt_files.js";
 
 /** Defaults of list_dm_conversations when the caller sets none. */
 export const DM_CONVERSATIONS_DEFAULT_LIMIT = 10;
 export const DM_MESSAGES_DEFAULT_LIMIT = 5;
 
+/** What an Instagram DM can carry by URL (Meta's messaging API). */
+const INSTAGRAM_ATTACHMENT_TYPES = ["image", "video", "audio", "file"] as const;
+const INSTAGRAM_MAX_ATTACHMENTS = 10;
+/** Meta takes only these images in a DM; anything else fails after the text was already sent. */
+const INSTAGRAM_IMAGE_LIMITS = { extensions: ["jpg", "png"], maxBytes: 8 * 1024 * 1024 };
+
+/** Shared with extensions.ts, which rewrites the description of `attachments`. */
+export const INSTAGRAM_ATTACHMENTS_HELP =
+  "Instagram: one file or up to 10, { type: image|video|audio|file, url (public https) }: image JPEG/PNG up to 8 MB, video MP4/MOV/WebM/AVI/OGG, audio AAC/M4A/WAV/MP4 and file (PDF only) up to 25 MB; several images arrive as one message, any other mix as one message per file.";
+
+// passthrough: other networks put more keys in the same objects (caption, filename...).
+const mediaAttachment = z
+  .object({
+    type: z.enum(INSTAGRAM_ATTACHMENT_TYPES),
+    url: z.string().describe("Public https URL of the file."),
+  })
+  .passthrough();
+
 export function registerDmTools(
   server: McpServer,
   client: UploadPostMcpClient
-): { manageAutodms: RegisteredTool; autodmRuleTools: RegisteredTool[] } {
-  server.registerTool(
+): {
+  manageAutodms: RegisteredTool;
+  autodmRuleTools: RegisteredTool[];
+  /** Conversation files are a ChatGPT feature: every other client loses the field. */
+  applyClientProfile(ctx: SessionContext): void;
+} {
+  const sendDmTool = server.registerTool(
     "send_dm",
     {
       title: "Send a direct message",
       description:
         "Send a DM as a connected Upload-Post profile, on Instagram or Bluesky. " +
-        "Instagram: `recipient_id` (from Instagram comments or the DM conversation tools) and `message`, optionally up to 3 link `buttons`. " +
+        "Instagram: `recipient_id` (from Instagram comments or the DM conversation tools) plus `message`, media in `attachments`, or both; `message` can carry up to 3 link `buttons`. With both, Instagram delivers the text first and the media as a separate message: if the call fails, the text may already be there, so check list_dm_conversations before sending it again. People can only be answered within 24 h of their last message. " +
         "Bluesky: `recipient_id` is the person's handle (e.g. 'alice.bsky.social'), DID or profile link, or pass `conversation_id` (also for group chats) instead. The text may carry links, @mentions (up to 10) and #hashtags, which become clickable; at most 1000 characters. Optional `reply_to` (a message id) and one shared Bluesky post in `attachments`; Bluesky chat takes no images, files or buttons. " +
         "With `sender_action` (Bluesky only) nothing is written: mark_seen/mark_read, react/unreact (`message_id` + one emoji in `reaction`), delete (`message_id`; removes it only for this account), accept (a message request), mute, unmute, leave. Sender actions do not count toward the daily DM allowance. " +
         "Bluesky DMs need the account connected with an app password created with 'Allow access to your direct messages'; otherwise the call returns 403 `bluesky_dm_scope_missing` and the user has to create such an app password and reconnect Bluesky. Other Bluesky errors: 403 `bluesky_recipient_unavailable` (the person does not accept DMs from this account, with `reason`), 404 `bluesky_recipient_not_found`, 400 `bluesky_message_too_long`, 504 `bluesky_send_unconfirmed` (the DM may have gone out: list the conversation before retrying).",
@@ -37,7 +62,7 @@ export function registerDmTools(
           .string()
           .min(1)
           .optional()
-          .describe("DM text. Required on Instagram. On Bluesky optional when sharing a post in `attachments` or using `sender_action`."),
+          .describe("DM text. On Instagram optional when sending media. On Bluesky optional when sharing a post in `attachments` or using `sender_action`."),
         buttons: z
           .array(z.object({ title: z.string(), url: z.string().url() }))
           .max(3)
@@ -48,12 +73,25 @@ export function registerDmTools(
           .optional()
           .describe("Bluesky only: send to (or act on) this conversation, from list_dm_conversations. Works for group chats."),
         attachments: z
-          .object({
-            type: z.literal("post").optional().describe("Always 'post'."),
-            url: z.string().describe("bsky.app post link or at:// URI of the post to share."),
-          })
+          .union([
+            z.object({
+              type: z.literal("post").optional().describe("Always 'post'."),
+              url: z.string().describe("bsky.app post link or at:// URI of the post to share."),
+            }),
+            mediaAttachment,
+            // Not mediaAttachment again: a shared schema is sent as a `$ref`.
+            z.array(z.record(z.unknown())).max(INSTAGRAM_MAX_ATTACHMENTS),
+          ])
           .optional()
-          .describe("Bluesky only: one Bluesky post to share in the DM, { type: 'post', url }."),
+          .describe(`${INSTAGRAM_ATTACHMENTS_HELP} Bluesky: one Bluesky post to share in the DM, { type: 'post', url }.`),
+        image_files: z
+          .array(chatGptFileSchema())
+          .min(1)
+          .max(INSTAGRAM_MAX_ATTACHMENTS)
+          .optional()
+          .describe(
+            "Instagram only: the images to send, when they are files of this conversation (attached or generated here). Up to 10, JPEG or PNG, 8 MB each. Use this OR `attachments`."
+          ),
         reply_to: z
           .string()
           .optional()
@@ -80,9 +118,14 @@ export function registerDmTools(
         openWorldHint: true,
         destructiveHint: true,
       },
+      _meta: { "openai/fileParams": ["image_files"] },
     },
     safe(async (args) => {
-      const a = compact(args as Record<string, unknown>);
+      const { image_files: imageFiles, ...rest } = args as { image_files?: ChatGptFile[]; [k: string]: unknown };
+      const a = compact(rest as Record<string, unknown>);
+      if (imageFiles && a.platform !== "instagram") {
+        throw new Error("image_files: Instagram only in this tool. On other networks send media in `attachments`, by public URL.");
+      }
       const telegramOnly =
         a.platform === "telegram"
           ? []
@@ -128,10 +171,18 @@ export function registerDmTools(
       } else {
         const blueskyOnly = BLUESKY_ONLY_DM_FIELDS.filter((k) => a[k] !== undefined);
         if (blueskyOnly.length) {
-          throw new Error(`${blueskyOnly.join(", ")}: Bluesky only in this tool. On Instagram send recipient_id, message and optional buttons.`);
+          throw new Error(`${blueskyOnly.join(", ")}: Bluesky only in this tool. On Instagram send recipient_id with message, attachments or both, and optional buttons.`);
         }
-        if (!a.recipient_id || !a.message) {
-          throw new Error("Instagram DMs need `recipient_id` and `message`.");
+        validateInstagramDm(a, imageFiles);
+        if (imageFiles) {
+          // Meta downloads the image itself, so it gets our copy, with the real
+          // image type, instead of ChatGPT's temporary link. One by one: each
+          // plan limits the uploads in progress. Nothing is sent if one fails.
+          const images = [];
+          for (const file of imageFiles) {
+            images.push({ type: "image", url: await stageChatGptImage(client, file, "image_files", INSTAGRAM_IMAGE_LIMITS) });
+          }
+          a.attachments = images;
         }
       }
       return client.request("POST", "/uploadposts/dms/send", { body: a });
@@ -300,15 +351,51 @@ export function registerDmTools(
 
   registerAutodmOperationTools(server, client);
   const autodmRuleTools = registerAutodmRuleTools(server, client);
-  return { manageAutodms, autodmRuleTools };
+  return {
+    manageAutodms,
+    autodmRuleTools,
+    applyClientProfile(ctx) {
+      if (isChatGpt(ctx)) return;
+      const { image_files: _imageFiles, ...shape } = (sendDmTool.inputSchema as z.AnyZodObject).shape;
+      const { "openai/fileParams": _fileParams, ...meta } = sendDmTool._meta ?? {};
+      sendDmTool.update({ paramsSchema: shape, _meta: meta });
+    },
+  };
 }
 
-const BLUESKY_ONLY_DM_FIELDS = ["conversation_id", "attachments", "reply_to", "sender_action", "message_id", "reaction"];
+/** Fields only Bluesky takes among Instagram's options (`attachments` is on both, with other types). */
+const BLUESKY_ONLY_DM_FIELDS = ["conversation_id", "reply_to", "sender_action", "message_id", "reaction"];
 const TELEGRAM_ONLY_DM_FIELDS = ["business_connection_id", "parse_mode", "location", "contact", "checklist", "message_ids"];
 const WHATSAPP_ONLY_DM_FIELDS = ["template", "contacts", "list", "cta_url", "header", "footer", "typing", "flow", "carousel", "location_request", "call_button"];
 const WHATSAPP_SENDER_ACTIONS = ["mark_read", "typing_on"];
 const MESSENGER_ONLY_DM_FIELDS = ["quick_replies", "page_id"];
 const MESSENGER_SENDER_ACTIONS = ["typing_on", "typing_off", "mark_seen"];
+
+/** The API drops an attachment it cannot use without a word: say why here instead. */
+function validateInstagramDm(a: Record<string, unknown>, imageFiles: ChatGptFile[] | undefined): void {
+  if (imageFiles && a.attachments !== undefined) {
+    throw new Error("Provide only one of image_files or attachments, with every file in it.");
+  }
+  const attachments = a.attachments === undefined ? [] : Array.isArray(a.attachments) ? a.attachments : [a.attachments];
+  if (attachments.length > INSTAGRAM_MAX_ATTACHMENTS) {
+    throw new Error(`Instagram DMs take up to ${INSTAGRAM_MAX_ATTACHMENTS} attachments.`);
+  }
+  for (const item of attachments as Array<{ type?: unknown; url?: unknown }>) {
+    const type = item.type ?? "image";
+    if (!INSTAGRAM_ATTACHMENT_TYPES.includes(type as never)) {
+      throw new Error(`attachments type '${String(type)}' is not available on Instagram: use image, video, audio or file.`);
+    }
+    if (typeof item.url !== "string" || !/^https?:\/\/\S+$/i.test(item.url.trim())) {
+      throw new Error("Instagram attachments need `url`: a public https link to the file itself. A local or chat file path does not work.");
+    }
+  }
+  if (!a.recipient_id || (!a.message && !attachments.length && !imageFiles)) {
+    throw new Error("Instagram DMs need `recipient_id` and `message`, `attachments` or both.");
+  }
+  if (a.buttons && !a.message) {
+    throw new Error("Instagram buttons need `message`: the text shown above them.");
+  }
+}
 
 /** What the API would refuse on Messenger (platform 'facebook'), refused before the call with the reason. */
 function validateMessengerDm(a: Record<string, unknown>): void {

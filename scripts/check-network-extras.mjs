@@ -335,9 +335,9 @@ assert.ok(!s.tools.has("get_threads_ghost_posts"), "ghost posts are a threads_re
 const sdkKeys = sdkOptionKeys();
 const platformOptionKeys = (tool) => Object.keys(props(s, tool).platformOptions?.properties ?? {});
 for (const [tool, keys] of [
-  ["upload_text", ["threadsGifId", "threadsGhostPost", "threadsTextSpoilers", "threadsEnableReplyApprovals", "threadsAllowlistedCountryCodes", "threadsLocationId", "threadsShareToInstagram", "threadsShareToInstagramDarkMode"]],
-  ["upload_photos", ["threadsSpoilerMedia", "threadsTextSpoilers", "threadsEnableReplyApprovals", "threadsAllowlistedCountryCodes", "threadsLocationId", "threadsShareToInstagram", "threadsShareToInstagramDarkMode"]],
-  ["upload_video", ["threadsSpoilerMedia", "threadsTextSpoilers", "threadsEnableReplyApprovals", "threadsAllowlistedCountryCodes", "threadsLocationId", "threadsShareToInstagram", "threadsShareToInstagramDarkMode"]],
+  ["upload_text", ["threadsIsMadeWithAi", "threadsGifId", "threadsGhostPost", "threadsTextSpoilers", "threadsEnableReplyApprovals", "threadsAllowlistedCountryCodes", "threadsLocationId", "threadsShareToInstagram", "threadsShareToInstagramDarkMode"]],
+  ["upload_photos", ["threadsIsMadeWithAi", "threadsSpoilerMedia", "threadsTextSpoilers", "threadsEnableReplyApprovals", "threadsAllowlistedCountryCodes", "threadsLocationId", "threadsShareToInstagram", "threadsShareToInstagramDarkMode"]],
+  ["upload_video", ["threadsIsMadeWithAi", "threadsSpoilerMedia", "threadsTextSpoilers", "threadsEnableReplyApprovals", "threadsAllowlistedCountryCodes", "threadsLocationId", "threadsShareToInstagram", "threadsShareToInstagramDarkMode"]],
 ]) {
   const offered = platformOptionKeys(tool);
   for (const key of keys) {
