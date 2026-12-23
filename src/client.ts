@@ -3,7 +3,9 @@ import UploadPost from "upload-post";
 
 import { createHash } from "node:crypto";
 import { createRequire } from "module";
+import { assertApiPath, redactSecrets } from "./api_guard.js";
 import { guardSdk } from "./hosted_guard.js";
+import { assertLocalFilesInForm } from "./local_files.js";
 
 // Read from package.json so the version reported to the MCP host and sent in
 // X-Upload-Post-Source cannot drift from what was actually published.
@@ -106,8 +108,13 @@ export class UploadPostMcpClient {
     const source = { "X-Upload-Post-Source": `mcp/${PACKAGE_VERSION}` };
     const raw = sdk as unknown as { _request: (...args: unknown[]) => Promise<unknown> };
     const send = raw._request.bind(sdk);
-    raw._request = (endpoint, method, data, isForm, headers, config) =>
-      send(endpoint, method, data, isForm, { ...source, ...((headers as object | undefined) ?? {}) }, config);
+    raw._request = async (endpoint, method, data, isForm, headers, config) => {
+      assertApiPath(String(endpoint));
+      if (isForm) assertLocalFilesInForm(data);
+      return redactSecrets(
+        await send(endpoint, method, data, isForm, { ...source, ...((headers as object | undefined) ?? {}) }, config)
+      );
+    };
     // Hosted server: the SDK opens as a local file any "file" argument that is
     // not a URL, and that file would be the server's. guardSdk refuses those
     // before the SDK sees them, whatever the field is called.
@@ -134,6 +141,7 @@ export class UploadPostMcpClient {
     path: string,
     options: { body?: unknown; query?: Record<string, unknown>; headers?: Record<string, string>; mayBeFile?: boolean } = {}
   ): Promise<T> {
+    assertApiPath(path);
     const config: AxiosRequestConfig = {
       method,
       url: path,
@@ -147,7 +155,7 @@ export class UploadPostMcpClient {
     if (res.status < 200 || res.status >= 300) {
       throw apiError(method, path, res.status, data, res.headers?.["retry-after"]);
     }
-    return data;
+    return redactSecrets(data) as T;
   }
 
   /**
@@ -179,13 +187,14 @@ export class UploadPostMcpClient {
     path: string,
     options: { body?: unknown; query?: Record<string, unknown> } = {}
   ): Promise<{ status: number; data: unknown }> {
+    assertApiPath(path);
     const res = await this.http.request({
       method,
       url: path,
       params: options.query,
       data: options.body,
     });
-    return { status: res.status, data: res.data };
+    return { status: res.status, data: redactSecrets(res.data) };
   }
 }
 

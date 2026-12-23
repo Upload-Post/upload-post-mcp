@@ -39,6 +39,10 @@ export function releaseOwnFile(path: string): void {
   ownFiles.delete(path);
 }
 
+export function isOwnFile(path: string): boolean {
+  return ownFiles.has(path);
+}
+
 const MAX_PATH_CHARS = 4096;
 const MAX_DEPTH = 8;
 // Every text value of a call costs one stat (about 2 µs). A request body may

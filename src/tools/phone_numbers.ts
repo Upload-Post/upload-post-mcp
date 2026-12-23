@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { UploadPostMcpClient } from "../client.js";
 import { isChatGpt, type SessionContext } from "../client_profile.js";
+import { assertLocalFileType, IDENTITY_DOCUMENTS } from "../local_files.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
 import { callRoute, mergeArgs, type Route } from "./resource.js";
 
@@ -198,6 +199,7 @@ async function resolveFile(client: UploadPostMcpClient, label: string, doc: File
       `${label}: this hosted server cannot read file paths. Send the file as content_base64 (the whole call must stay under 10 MB).`
     );
   }
+  assertLocalFileType(doc.path, IDENTITY_DOCUMENTS);
   const bytes = await readFile(doc.path);
   return { filename: doc.filename ?? basename(doc.path), content_base64: bytes.toString("base64") };
 }

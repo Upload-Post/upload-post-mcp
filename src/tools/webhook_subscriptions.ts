@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { redactSecrets } from "../api_guard.js";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
@@ -43,24 +44,6 @@ const subscriptionIdField = z
   .string()
   .min(1)
   .describe("Subscription id (`whsub_...`) from list_webhook_subscriptions or create_webhook_subscription.");
-
-/**
- * The account's webhook signing secret (and a Slack webhook URL, which embeds
- * its own token) are credentials: say whether they are set, never what they are.
- */
-export function redactSecrets(node: unknown, depth = 0): unknown {
-  if (depth > 6 || node === null || typeof node !== "object") return node;
-  if (Array.isArray(node)) return node.map((v) => redactSecrets(v, depth + 1));
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-    if (k === "webhook_secret" || k === "slack_webhook_url") {
-      out[`${k}_set`] = typeof v === "string" ? v.length > 0 : Boolean(v);
-      continue;
-    }
-    out[k] = redactSecrets(v, depth + 1);
-  }
-  return out;
-}
 
 export function registerWebhookSubscriptionTools(
   server: McpServer,
