@@ -49,6 +49,9 @@ export const X_ALLOWANCE_NOTE_CHATGPT =
 /** Checkout for the Basic plan, the cheapest one that lifts both limits. */
 export const UPGRADE_URL = tagUpgradeUrl("https://app.upload-post.com/pricing?plan=basic&interval=monthly&autostart=1");
 
+/** What tool descriptions say about `upgrade_url`; ChatGPT's drop it, its answers carry none. */
+export const UPGRADE_URL_NOTES = [" with an `upgrade_url` to relay", " (relay `upgrade_url`)", ", relay `upgrade_url`"];
+
 /** `plan` value that `get_account_info` reports for the Free plan. */
 export const FREE_PLAN = "Default";
 
@@ -70,6 +73,17 @@ export const TIKTOK_FREE_PLAN_NOTICE =
   "This account is on the Free plan, which cannot publish to TikTok: that needs the Basic plan or higher. " +
   `If the user wants TikTok, tell them so now, in their language, before they connect it or prepare the post, and give them this link to upgrade: ${UPGRADE_URL} ` +
   "Do not say the video can be published to TikTok until they have upgraded. TikTok can be connected before or after upgrading.";
+
+/**
+ * The same notice for ChatGPT. OpenAI's plugin guidelines (5.1) let a plugin
+ * say that something is not in the user's plan, but not promote an upgrade or
+ * link to a page that starts one.
+ */
+export const TIKTOK_FREE_PLAN_NOTICE_CHATGPT =
+  "This account is on the Free plan, which does not include publishing to TikTok: that is part of the Basic plan and higher ones. " +
+  "If the user wants TikTok, tell them so now, in their language, before they connect it or prepare the post. " +
+  "Do not say the video can be published to TikTok while the account is on the Free plan. TikTok can be connected in the meantime. " +
+  "The plan is managed in their Upload-Post account, not in this chat.";
 
 /** Fields that carry the notice, for an answer about an account on the Free plan. */
 export function tiktokPlanFields(): { plan_notice: string; upgrade_url: string } {
@@ -96,9 +110,64 @@ function showUpgradeLink(url: string): string {
   return `Upgrade link for the user (give it to them in full): ${url}`;
 }
 
+const PRICING_LINK = String.raw`https:\/\/(?:app\.|www\.)?upload-post\.com\/(?:pricing|billing)[^\s"'\\)]*`;
+
+/**
+ * An API message without its offer to upgrade or its payment link: what is left
+ * says what happened. "TikTok uploads are not available on the Free plan.
+ * Please upgrade to a paid plan: <link>" keeps the first sentence.
+ */
+export function withoutOffers(text: string): string {
+  return text
+    .replace(/"(?:upgrade_url|payment_url)"\s*:\s*(?:"[^"]*"|null)\s*,?\s*/g, "")
+    .replace(/,\s*}/g, "}")
+    .replace(/ here: https?:\/\/[^\s"']+/g, " from their Upload-Post account")
+    .replace(new RegExp(String.raw`[^.!?\n"]*${PRICING_LINK}`, "g"), "")
+    // "Upgrade your plan for more, ask for fewer results, or try again tomorrow" keeps what the user can do now.
+    .replace(/(^|[.!?)"]\s*)(?:please )?upgrade your plan\b[^.!?,\n"]*?(?:,\s*(?:or\s+)?|\s+or\s+)(\w)/gi, (_m, before: string, next: string) => before + next.toUpperCase())
+    .replace(/(^|[.!?)"]\s*)(?:please )?upgrade (?:your plan|to|from)\b[^.!?\n"]*[.!]?/gi, "$1")
+    .replace(/([.!?])\s+-\s+/g, "$1 ")
+    .replace(/[ \t]+(?=\n|$)/g, "");
+}
+
 export interface PlanGuidance {
   text: string;
   structured: Record<string, unknown>;
+}
+
+/**
+ * The refusal as ChatGPT gets it: what happened and what can still be done,
+ * with no upgrade link and no pitch (see TIKTOK_FREE_PLAN_NOTICE_CHATGPT).
+ */
+export function planErrorForChatGpt(message: string, args: { platforms?: unknown }): PlanGuidance | undefined {
+  const base = planErrorGuidance(message, args);
+  if (!base) return undefined;
+  const { upgrade_url: _link, ...fields } = base.structured;
+  const requested = Array.isArray(args.platforms) ? (args.platforms as unknown[]).map((p) => String(p).toLowerCase()) : [];
+  const where = "The plan is managed in their Upload-Post account, not in this chat.";
+  let text: string;
+  if (fields.error_code === "monthly_limit_reached") {
+    const remaining = fields.remaining as number | undefined;
+    text =
+      "This Upload-Post account has used the uploads its plan includes this month, so nothing was published. Do not retry." +
+      (remaining !== undefined ? ` ${remaining} upload(s) are left this period, and each platform in a post counts as one.` : "") +
+      ` Tell the user this, in their language. ${where} Publish again when the allowance renews or the plan changes` +
+      (remaining ? ", or now to fewer platforms if they prefer to stay within what is left." : ".");
+  } else if (fields.plan_required_for === "youtube") {
+    const others = requested.filter((p) => p !== "youtube");
+    text =
+      "The Free plan includes a small number of YouTube videos every 30 days and this account has used them, so the video was not published to YouTube. " +
+      `Do not retry it as is. Tell the user this, in their language: the limit is only on the Free plan. ${where}` +
+      (others.length ? ` Check in the answer whether ${others.join(", ")} went ahead before publishing there again.` : "");
+  } else {
+    const others = requested.filter((p) => p !== "tiktok");
+    text =
+      "Publishing to TikTok is part of the Basic plan and higher ones, and this account is on the Free plan, so the whole request was refused and nothing was published" +
+      (others.length ? `, not even to ${others.join(", ")}` : "") +
+      `. Do not retry it as is. Tell the user this, in their language. ${where}` +
+      (others.length ? ` Offer to publish now to ${others.join(", ")} without TikTok, and do so only if they agree.` : "");
+  }
+  return { text, structured: { ...fields, error: withoutOffers(message), next_step: text } };
 }
 
 /**

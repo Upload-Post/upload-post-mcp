@@ -244,7 +244,8 @@ async function connect(upClient, name = "claude-ai") {
   r = await s.call("get_status", { requestId: "r" });
   assert.equal(r.result.retry_after_seconds, 7);
 
-  // A plan refusal (429 monthly allowance) keeps upgrade_url and is not held back.
+  // A plan refusal (429 monthly allowance) keeps its own answer and is not held back
+  // (this client is ChatGPT, so it carries no upgrade link: check-plan-guidance.mjs).
   state.sdkAnswer = () => {
     throw new Error(
       'Upload-Post API POST /upload_text failed (429): {"success":false,"message":"Over the limit","error_code":"monthly_limit_reached","upgrade_url":"https://app.upload-post.com/pricing?plan=pro"}'
@@ -254,7 +255,7 @@ async function connect(upClient, name = "claude-ai") {
     r = await s.call("upload_text", { title: "t", user: "solo", platforms: ["linkedin"] });
     assert.ok(r.isError);
     assert.equal(r.result.error_code, "monthly_limit_reached", "plan refusal keeps its answer");
-    assert.match(r.result.upgrade_url, /pricing/);
+    assert.equal(r.result.upgrade_url, undefined);
     assert.ok(r.result.next_step);
   }
   await s.close();

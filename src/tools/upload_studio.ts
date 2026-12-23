@@ -446,12 +446,10 @@ const uploadStudioHtml = `<!doctype html>
         cursor: not-allowed;
         opacity: .58;
       }
-      #connectButton,
-      #upgradeButton {
+      #connectButton {
         margin-top: 12px;
       }
-      #connectButton[hidden],
-      #upgradeButton[hidden] {
+      #connectButton[hidden] {
         display: none;
       }
       .fileMeta {
@@ -700,7 +698,6 @@ const uploadStudioHtml = `<!doctype html>
           <pre id="result"></pre>
           <button id="copyButton" type="button" hidden>Copy message for ChatGPT</button>
           <button id="connectButton" class="primary" type="button" hidden>Connect accounts</button>
-          <button id="upgradeButton" class="primary" type="button" hidden>Upgrade plan</button>
         </section>
       </main>
     </div>
@@ -778,11 +775,9 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
           publishButton: document.getElementById("publishButton"),
           result: document.getElementById("result"),
           copyButton: document.getElementById("copyButton"),
-          connectButton: document.getElementById("connectButton"),
-          upgradeButton: document.getElementById("upgradeButton")
+          connectButton: document.getElementById("connectButton")
         };
         var connectUrl = "";
-        var upgradeUrl = "";
         // Kind the platform list and Instagram formats were last drawn for.
         var renderedKind = "";
 
@@ -1555,31 +1550,22 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
           els.connectButton.hidden = !connectUrl;
         }
 
-        // A plan refusal (monthly allowance used up, TikTok on the Free plan)
-        // carries upgrade_url and next_step in the structured answer.
-        function findUpgrade(result) {
+        // A plan refusal (monthly allowance used up, TikTok on the Free plan):
+        // what happened, in the API's words. The Studio never offers an upgrade.
+        function planRefusal(result) {
           var structured = result && result.structuredContent && result.structuredContent.result;
-          if (!structured || typeof structured.upgrade_url !== "string" || !structured.upgrade_url) return null;
-          return {
-            url: structured.upgrade_url,
-            text: typeof structured.next_step === "string" ? structured.next_step : ""
-          };
+          var code = structured && structured.error_code;
+          if (code !== "plan_required" && code !== "monthly_limit_reached" && code !== "youtube_free_plan_limit") return "";
+          var text = typeof structured.error === "string" ? structured.error.replace(/^Upload-Post API error:\\s*/, "") : "";
+          return text || "This upload is not included in your current Upload-Post plan.";
         }
 
-        function showUpgrade(upgrade) {
-          upgradeUrl = upgrade && upgrade.url ? upgrade.url : "";
-          els.upgradeButton.hidden = !upgradeUrl;
-        }
-
-        // Shows the connect or upgrade button the answer calls for; returns
+        // Shows the connect button the answer calls for; returns
         // the status line to show when the call failed.
         function showResultActions(result, fallback) {
           showConnect(findConnectUrl(result));
-          var upgrade = findUpgrade(result);
-          showUpgrade(upgrade);
-          if (upgradeUrl) {
-            return upgrade.text || "Your Upload-Post plan does not allow this upload. Upgrade the plan, then publish again.";
-          }
+          var refusal = planRefusal(result);
+          if (refusal) return refusal;
           return connectUrl ? "Connect your social accounts, then publish again." : fallback;
         }
 
@@ -1880,15 +1866,6 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
             window.open(connectUrl, "_blank", "noopener");
           }
         });
-        els.upgradeButton.addEventListener("click", function () {
-          if (!upgradeUrl) return;
-          var api = oa();
-          if (api.openExternal) {
-            api.openExternal({ href: upgradeUrl });
-          } else {
-            window.open(upgradeUrl, "_blank", "noopener");
-          }
-        });
 
         function runAction(action) {
           busy = true;
@@ -1897,7 +1874,6 @@ ${REDDIT_ENABLED ? `          ["reddit", "Reddit", true, true, false],\n` : ""} 
           els.result.style.display = "none";
           els.copyButton.hidden = true;
           showConnect("");
-          showUpgrade(null);
           state.lastError = null;
           action()
             .catch(function (error) {

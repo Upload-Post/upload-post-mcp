@@ -36,7 +36,8 @@ import { registerWhatsappTools } from "./tools/whatsapp.js";
 import { registerNetworkExtraTools } from "./tools/network_extras.js";
 import { registerPhoneNumberTools } from "./tools/phone_numbers.js";
 import { applySecondWaveParameters } from "./extensions.js";
-import { UPGRADE_URL, X_ALLOWANCE_NOTE, X_ALLOWANCE_NOTE_CHATGPT } from "./plan.js";
+import { answerForChatGpt } from "./chatgpt_answers.js";
+import { UPGRADE_URL, UPGRADE_URL_NOTES, X_ALLOWANCE_NOTE, X_ALLOWANCE_NOTE_CHATGPT } from "./plan.js";
 import { applyConfirmationGates } from "./confirm.js";
 import {
   detectClientProfile,
@@ -113,7 +114,7 @@ const SERVER_OPTIONS = { instructions: serverInstructions(UPGRADE_LINK_SENTENCE)
 // reason ("need further review", 2026-12-18; without the pricing URL too), and a
 // held version blocks the updates of the tools it mentions. ChatGPT gets the text
 // OpenAI approved; the rest reaches it in the tool descriptions and answers
-// (upgrade_url and next_step when an upload is refused, the X allowance notes).
+// (next_step when an upload is refused, the X allowance notes).
 const CHATGPT_SERVER_OPTIONS = {
   instructions:
     "Tools for publishing, scheduling, analyzing and managing social media posts via Upload-Post (TikTok, Instagram, YouTube, LinkedIn, Facebook, Pinterest, Threads, Reddit, Bluesky, X, Google Business, Discord, Telegram). Async uploads return a request_id — poll get_status until success. " +
@@ -260,6 +261,10 @@ function buildTemplate(profile: ClientProfile | undefined, allowLocalFiles: bool
         if (tool.description?.includes(X_ALLOWANCE_NOTE)) {
           tool.update({ description: tool.description.split(X_ALLOWANCE_NOTE).join(X_ALLOWANCE_NOTE_CHATGPT) });
         }
+        // Its answers carry no upgrade link (chatgpt_answers.ts), so nothing announces one.
+        for (const note of UPGRADE_URL_NOTES) {
+          if (tool.description?.includes(note)) tool.update({ description: tool.description.split(note).join("") });
+        }
       }
     }
   }
@@ -356,15 +361,18 @@ export function buildServer(
     server.server as unknown as { _requestHandlers: Map<string, RequestHandler> }
   )._requestHandlers;
   handlers.set("tools/list", () => currentTemplate.cachedToolsList);
+  const callTool: RequestHandler = async (req, extra) => {
+    const result = await sessionStore.run({ client, ctx }, () => currentTemplate.callTool(req, extra));
+    if (!isChatGpt(ctx)) return result;
+    return answerForChatGpt(result, (req as { params?: { arguments?: unknown } } | undefined)?.params?.arguments);
+  };
   handlers.set(
     "tools/call",
     hooks?.onToolCall
       ? async (req, extra) => {
           let isError = false;
           try {
-            const result = await sessionStore.run({ client, ctx }, () =>
-              currentTemplate.callTool(req, extra)
-            );
+            const result = await callTool(req, extra);
             isError = Boolean((result as { isError?: boolean } | null | undefined)?.isError);
             return result;
           } catch (err) {
@@ -386,7 +394,7 @@ export function buildServer(
             }
           }
         }
-      : (req, extra) => sessionStore.run({ client, ctx }, () => currentTemplate.callTool(req, extra))
+      : callTool
   );
   handlers.set("resources/list", (req, extra) =>
     sessionStore.run({ client, ctx }, () =>

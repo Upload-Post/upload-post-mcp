@@ -183,12 +183,16 @@ for (const caps of [undefined, MCP_APPS_CAPS]) {
     if (!tool.description?.includes("confirm")) {
       // ChatGPT's X note drops the upgrade suggestion and the docs URL (held by OpenAI's scanner).
       const X_NOTE_TAIL = /, suggest upgrading the plan and point them to https:\/\/docs\.upload-post\.com\/guides\/x-usage-limits\./g;
-      assert.equal(mine.description, tool.description?.replace(X_NOTE_TAIL, "."), `ChatGPT's ${tool.name} has the same description (${label})`);
+      // Nor does it hear about upgrade links: its answers carry none.
+      assert.equal(mine.description, tool.description?.replace(X_NOTE_TAIL, ".").replace(" with an `upgrade_url` to relay", ""), `ChatGPT's ${tool.name} has the same description (${label})`);
       assert.ok(!mine.description?.includes("suggest upgrading"), `ChatGPT's ${tool.name}: no upsell in the description`);
     }
   }
 }
 
+for (const t of await toolsFor("openai-mcp")) {
+  assert.doesNotMatch(JSON.stringify(t), /upgrade_url|upload-post\.com\/pricing/, `ChatGPT's ${t.name}: no upgrade link announced`);
+}
 const send = (await toolsFor("openai-mcp")).find((t) => t.name === "send_dm");
 assert.ok(send.inputSchema.properties.platform.enum.includes("whatsapp"), "ChatGPT can send WhatsApp DMs");
 // Server instructions: ChatGPT keeps the version OpenAI approved.

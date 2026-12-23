@@ -16,7 +16,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { buildServer } from "../dist/server.js";
 import { UploadPostMcpClient } from "../dist/client.js";
-import { TIKTOK_FREE_PLAN_NOTICE, UPGRADE_URL, X_ALLOWANCE_NOTE, X_ALLOWANCE_NOTE_CHATGPT, X_LIMITS_DOCS_URL, classifyPlanError, upgradeUrlFrom } from "../dist/plan.js";
+import { answerForChatGpt } from "../dist/chatgpt_answers.js";
+import { TIKTOK_FREE_PLAN_NOTICE, TIKTOK_FREE_PLAN_NOTICE_CHATGPT, UPGRADE_URL, X_ALLOWANCE_NOTE, X_ALLOWANCE_NOTE_CHATGPT, X_LIMITS_DOCS_URL, classifyPlanError, upgradeUrlFrom, withoutOffers } from "../dist/plan.js";
 
 const MONTHLY =
   "Upload-Post API error: This upload (3 platforms) would exceed your monthly limit of 10 uploads. " +
@@ -76,6 +77,12 @@ async function connect(account, clientName = "claude-ai") {
       await server.close();
     },
   };
+}
+
+/** OpenAI's plugin guidelines (5.1): no upgrade pitch, no link to a page that starts a payment. */
+function sellsNothing(r, label) {
+  const all = r.text + JSON.stringify(r.result ?? {});
+  assert.doesNotMatch(all, /\/pricing|\/billing|invoice\.stripe|checkout\.stripe|autostart|upgrade/i, `ChatGPT: ${label}`);
 }
 
 // --- classification ----------------------------------------------------------
@@ -177,7 +184,7 @@ assert.equal(upgradeUrlFrom("no link here"), UPGRADE_URL, "falls back to the Bas
 
 // --- the upgrade link opens every refusal --------------------------------------------
 for (const [error, code] of [[MONTHLY, "monthly_limit_reached"], [TIKTOK, "plan_required"], [YOUTUBE, "youtube_free_plan_limit"]]) {
-  const s = await connect(fakeAccount(error), "openai-mcp");
+  const s = await connect(fakeAccount(error));
   const r = await s.call("upload_text", { confirmed: true, user: "marca", title: "Hola", platforms: ["x"] });
   assert.equal(r.result.error_code, code);
   assert.equal(r.result.upgrade_url, UPGRADE_URL);
@@ -186,10 +193,88 @@ for (const [error, code] of [[MONTHLY, "monthly_limit_reached"], [TIKTOK, "plan_
   await s.close();
 }
 
+// --- ChatGPT: the refusal says what happened and what is still possible, and sells nothing ---
+for (const [error, code, args, expected] of [
+  [MONTHLY, "monthly_limit_reached", { platforms: ["x", "linkedin", "threads"] }, [/monthly limit of 10 uploads/, /2 upload\(s\) are left this period/, /fewer platforms/]],
+  [MONTHLY_NONE, "monthly_limit_reached", { platforms: ["x"] }, [/0 upload\(s\) are left/, /when the allowance renews or the plan changes\.$/]],
+  [TIKTOK, "plan_required", { platforms: ["tiktok", "instagram"] }, [/not available on the Free plan/, /part of the Basic plan/, /not even to instagram/, /Offer to publish now to instagram without TikTok/]],
+  [YOUTUBE, "youtube_free_plan_limit", { platforms: ["youtube", "x"] }, [/1 video every 30 days/, /Check in the answer whether x went ahead/]],
+  [RAW_BODY, "monthly_limit_reached", { platforms: ["x"] }, [/Over the limit/]],
+]) {
+  const account = fakeAccount(error);
+  const s = await connect(account, "openai-mcp");
+  const [tool, sdkCall, media] = args.platforms.includes("tiktok")
+    ? ["upload_photos", "uploadPhotos", { photosPathsOrUrls: ["https://example.invalid/a.jpg"] }]
+    : args.platforms.includes("youtube")
+      ? ["upload_video", "upload", { videoPathOrUrl: "https://example.invalid/a.mp4" }]
+      : ["upload_text", "uploadText", {}];
+  const r = await s.call(tool, { user: "marca", title: "Hola", ...media, ...args });
+  assert.equal(r.isError, true);
+  assert.equal(r.result.error_code, code);
+  assert.match(r.result.next_step, /Do not retry/);
+  assert.match(r.result.next_step, /managed in their Upload-Post account, not in this chat/);
+  assert.ok(r.text.endsWith(r.result.next_step), "text and structured answer say the same");
+  for (const re of expected) assert.match(r.text, re, `${code}: ${re}`);
+  sellsNothing(r, code);
+  assert.equal(account.calls.filter((c) => c[0] === sdkCall).length, 1, "no automatic retry");
+  await s.close();
+}
+
+// --- the other API answers that carry a link: stripped for ChatGPT only ---------------
+const answer = (payload, isError = false) => ({
+  isError,
+  content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+  structuredContent: { result: payload },
+});
+const seen = (res) => ({ text: res.content.map((c) => c.text).join("\n"), result: res.structuredContent?.result });
+{
+  // An unpaid invoice: the API adds this block to every answer.
+  const pay = "https://invoice.stripe.com/i/acct_1/test";
+  const billing = {
+    status: "uploads_paused", action_required: true, uploads_blocked: true, payment_url: pay,
+    message: `Upload-Post: uploads for this account are paused because the subscription payment failed. Tell the account owner to pay it here: ${pay} - uploads resume automatically within a minute of the payment going through.`,
+    offer: { code: "X", description: "50% off this invoice and the next months", url: "https://api.upload-post.com/offer" },
+  };
+  const r = seen(answerForChatGpt(answer({ success: true, profiles: [], billing }), {}));
+  sellsNothing(r, "unpaid invoice");
+  assert.doesNotMatch(r.text, /50% off/);
+  assert.match(r.result.billing.message, /payment failed\. Tell the account owner to pay it from their Upload-Post account/);
+  assert.equal(r.result.billing.uploads_blocked, true, "the state itself stays");
+  assert.deepEqual(JSON.parse(r.text), r.result, "text and structured answer match");
+}
+{
+  // Stored errors and allowances inside a successful answer; the user's own text is not touched.
+  const caption = "Upgrade your plan today: https://app.upload-post.com/pricing?plan=pro";
+  const r = seen(answerForChatGpt(answer({
+    history: [{ title: caption, message: caption, error_message: TIKTOK }],
+    notice: "Daily X data of your plan reached; showing data from 10:00. Upgrade your plan for more live data.",
+    dm: { limit_reached: true, next_plan: { name: "Pro", daily_limit: 500, upgrade_url: UPGRADE_URL } },
+  }), {}));
+  assert.equal(r.result.history[0].title, caption);
+  assert.equal(r.result.history[0].message, caption);
+  assert.equal(r.result.history[0].error_message, "Upload-Post API error: TikTok uploads are not available on the Free plan.");
+  assert.equal(r.result.notice, "Daily X data of your plan reached; showing data from 10:00.");
+  assert.deepEqual(r.result.dm, { limit_reached: true });
+}
+{
+  const plain = answer({ success: true, request_id: "r1" });
+  assert.equal(answerForChatGpt(plain, {}), plain, "an answer with nothing to take out is passed through as is");
+}
+for (const [from, to] of [
+  ["Phone numbers are for paid plans. Upgrade to buy one.", "Phone numbers are for paid plans."],
+  ["7-day window. Upgrade your plan for a higher quota or wait until the window resets.", "7-day window. Wait until the window resets."],
+  ["(limit $1). Upgrade your plan for a bigger daily X budget, ask for fewer results, or try again after 00:00 UTC.", "(limit $1). Ask for fewer results, or try again after 00:00 UTC."],
+  ["Profile \"a\" is not available on your current plan. Please upgrade your plan to use this profile.", "Profile \"a\" is not available on your current plan."],
+  ["Video too long: upgrade the connected X account or trim the video.", "Video too long: upgrade the connected X account or trim the video."],
+]) assert.equal(withoutOffers(from), to);
+
 // --- TikTok on the Free plan is said before connecting or preparing anything ----------
 const NONE = [{ username: "default", social_accounts: { tiktok: "" } }];
-const warns = (r) => r.result.plan_notice === TIKTOK_FREE_PLAN_NOTICE && r.result.upgrade_url === UPGRADE_URL &&
-  r.result.next_step.includes(TIKTOK_FREE_PLAN_NOTICE);
+const warns = (r, clientName) => {
+  const notice = clientName === "openai-mcp" ? TIKTOK_FREE_PLAN_NOTICE_CHATGPT : TIKTOK_FREE_PLAN_NOTICE;
+  return r.result.plan_notice === notice && r.result.next_step.includes(notice) &&
+    r.result.upgrade_url === (clientName === "openai-mcp" ? undefined : UPGRADE_URL);
+};
 for (const clientName of ["openai-mcp", "claude-ai"]) {
   for (const [label, opts, args, expected] of [
     ["TikTok asked for, not connected", { profiles: NONE }, { platforms: ["tiktok"] }, true],
@@ -206,8 +291,9 @@ for (const clientName of ["openai-mcp", "claude-ai"]) {
     for (const tool of ["list_users", "get_connect_link"]) {
       const r = await s.call(tool, args);
       assert.equal(r.isError, false);
-      if (expected) assert.ok(warns(r), `${clientName} ${tool}: ${label}`);
-      else assert.ok(!r.text.includes("Free plan") && !r.result.upgrade_url, `${clientName} ${tool}: ${label}`);
+      if (expected) assert.ok(warns(r, clientName), `${clientName} ${tool}: ${label}`);
+      if (clientName === "openai-mcp") sellsNothing(r, `${tool}: ${label}`);
+      if (!expected) assert.ok(!r.text.includes("Free plan") && !r.result.upgrade_url, `${clientName} ${tool}: ${label}`);
       if (tool === "get_connect_link") assert.match(r.result.connect_url, /^https:\/\/app\.upload-post\.com\//, "the link still comes");
     }
     await s.close();

@@ -839,7 +839,7 @@ const called = (account, method) => account.calls.filter((c) => c[0] === method)
       "libraryButton", "dropTarget", "fileMeta", "preview", "thumbs", "profile",
       "instagramFormatField", "instagramFormat", "platforms", "caption",
       "firstComment", "handoffButton", "handoffHint", "scheduleNote", "publishButton", "result",
-      "connectButton", "upgradeButton", "copyButton",
+      "connectButton", "copyButton",
     ];
     const byId = Object.fromEntries(ids.map((id) => [id, makeEl("div", id)]));
     const winListeners = new Map();
@@ -1078,7 +1078,7 @@ const called = (account, method) => account.calls.filter((c) => c[0] === method)
           return {
             isError: true,
             content: [{ type: "text", text: "Upload-Post API error: TikTok needs a paid plan" }],
-            structuredContent: { result: { error_code: "plan_required", upgrade_url: "https://app.upload-post.com/pricing?plan=basic", next_step: "TikTok needs the Basic plan: upgrade, then publish again." } },
+            structuredContent: { result: { error_code: "plan_required", error: "Upload-Post API error: TikTok uploads are not available on the Free plan.", next_step: "Tell the user this, in their language." } },
           };
         }
         throw new Error(`unexpected ${name}`);
@@ -1093,11 +1093,9 @@ const called = (account, method) => account.calls.filter((c) => c[0] === method)
     byId.publishButton.click();
     await flush();
     assert.ok(puts.length >= 1 && puts[0].signal, "the staging PUT can be aborted on a timeout");
-    assert.equal(byId.upgradeButton.hidden, false, "Upgrade button shown for upgrade_url");
     assert.equal(byId.connectButton.hidden, true, "no connect button for a plan refusal");
-    assert.match(byId.statusText.textContent, /TikTok needs the Basic plan/, "next_step shown");
-    byId.upgradeButton.click();
-    assert.deepEqual(opened, ["https://app.upload-post.com/pricing?plan=basic"], "the button opens upgrade_url");
+    assert.equal(byId.statusText.textContent, "TikTok uploads are not available on the Free plan.", "what happened, in words for the user");
+    assert.deepEqual(opened, [], "nothing opens a pricing page");
   }
 
   await s.close();
