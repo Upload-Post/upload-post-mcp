@@ -195,12 +195,14 @@ async function main() {
     inner.close();
   }
 
-  // And what they add up to is bounded too. The download itself is faked.
+  // And what they add up to is bounded too: each download is stopped at what
+  // is left of the total. The download itself is faked, with axios' own limit.
   const realGet = axios.get;
   let served = 0;
   const serve = (bytes) => {
     served = 0;
-    axios.get = async () => {
+    axios.get = async (_url, { maxContentLength }) => {
+      if (bytes > maxContentLength) throw new Error(`maxContentLength size of ${maxContentLength} exceeded`);
       served += 1;
       return { data: Buffer.alloc(bytes), headers: { "content-type": "image/jpeg" } };
     };
@@ -217,9 +219,15 @@ async function main() {
     serve(DOWNLOAD_MAX_BYTES);
     await assert.rejects(
       () => resolveFirstCommentMedia({ allowLocalFiles: false }, { firstCommentMedia: urls(FIRST_COMMENT_MEDIA_MAX) }),
-      new RegExp(`more than ${FIRST_COMMENT_MEDIA_MAX_BYTES / (1024 * 1024)} MB`)
+      new RegExp(`add up to at most ${FIRST_COMMENT_MEDIA_MAX_BYTES / (1024 * 1024)} MB`)
     );
-    assert.equal(served, 3, "stops at the file that goes over");
+    assert.equal(served, 2, "the file that goes over is not taken into memory");
+    serve(DOWNLOAD_MAX_BYTES + 1);
+    await assert.rejects(
+      () => resolveFirstCommentMedia({ allowLocalFiles: false }, { firstCommentMedia: urls(1) }),
+      (err) => /of at most 50 MB\.$/.test(err.message),
+      "one file too large is told its own limit only"
+    );
   } finally {
     axios.get = realGet;
   }

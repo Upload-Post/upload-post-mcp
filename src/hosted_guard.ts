@@ -254,8 +254,14 @@ export const FIRST_COMMENT_MEDIA_MAX_BYTES = 2 * DOWNLOAD_MAX_BYTES;
  * Download `rawUrl` for a caller of the hosted server. Refuses anything that is
  * not http(s) to a public address, on the first request and on every redirect.
  * The error never carries the remote answer or the address it resolved to.
+ * The download stops as soon as it goes over `maxBytes`, lower than usual when
+ * the call has already downloaded other files.
  */
-export async function downloadPublicUrl(rawUrl: string, field: string): Promise<DownloadedFile> {
+export async function downloadPublicUrl(
+  rawUrl: string,
+  field: string,
+  maxBytes = DOWNLOAD_MAX_BYTES
+): Promise<DownloadedFile> {
   let url: URL;
   try {
     url = new URL(rawUrl);
@@ -267,7 +273,7 @@ export async function downloadPublicUrl(rawUrl: string, field: string): Promise<
     const response = await axios.get<ArrayBuffer>(url.toString(), {
       responseType: "arraybuffer",
       timeout: 60_000,
-      maxContentLength: DOWNLOAD_MAX_BYTES,
+      maxContentLength: maxBytes,
       maxBodyLength: 0,
       maxRedirects: 3,
       proxy: false,
@@ -286,7 +292,10 @@ export async function downloadPublicUrl(rawUrl: string, field: string): Promise<
   } catch {
     throw new Error(
       `\`${field}\`: could not download that URL. It must be a public http(s) address that answers 200 ` +
-        `with a file of at most ${DOWNLOAD_MAX_BYTES / (1024 * 1024)} MB.`
+        `with a file of at most ${DOWNLOAD_MAX_BYTES / (1024 * 1024)} MB` +
+        (maxBytes < DOWNLOAD_MAX_BYTES
+          ? `, and the files of one call may add up to at most ${FIRST_COMMENT_MEDIA_MAX_BYTES / (1024 * 1024)} MB.`
+          : ".")
     );
   }
 }
@@ -315,13 +324,9 @@ export async function resolveFirstCommentMedia(
       resolved.push(item);
       continue;
     }
-    const file = await downloadPublicUrl(item, "firstCommentMedia");
+    // Each download may take only what is left, so the files held never pass the total.
+    const file = await downloadPublicUrl(item, "firstCommentMedia", Math.min(DOWNLOAD_MAX_BYTES, left));
     left -= file.buffer.length;
-    if (left < 0) {
-      throw new Error(
-        `The files of \`firstCommentMedia\` add up to more than ${FIRST_COMMENT_MEDIA_MAX_BYTES / (1024 * 1024)} MB: send fewer or smaller ones.`
-      );
-    }
     resolved.push(file);
   }
   options.firstCommentMedia = resolved;
