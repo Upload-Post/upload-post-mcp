@@ -10,6 +10,9 @@ import { errorBody } from "./error_details.js";
  *
  * Plan refusals that are also 429 (monthly upload allowance) carry an
  * `upgrade_url` and keep their own answer: they are not a reason to wait.
+ * Nor is `x_daily_budget_reached` in X Ads (a post with X's AI label, over the
+ * plan's daily X allowance): it ends at 00:00 UTC, and the same tool has to be
+ * able to pause an ad in the meantime.
  *
  * A 429 `daily_engagement_cap` (comments, replies or likes of one connected
  * account on one network, per UTC day) is told as "daily limit reached, do
@@ -25,6 +28,8 @@ const DEFAULT_WAIT_SECONDS = 10;
 const MAX_LOCAL_BACKOFF_SECONDS = 60;
 const MAX_ENTRIES = 10_000;
 export const ENGAGEMENT_CAP_CODE = "daily_engagement_cap";
+/** `details.code` of the X Ads routes when the plan's daily X allowance has no room for the post. */
+const X_ADS_ALLOWANCE_CODE = "x_daily_budget_reached";
 /** Longest a daily engagement cap is held locally (the API resets it at 00:00 UTC). */
 const MAX_CAP_BACKOFF_SECONDS = 24 * 3600;
 
@@ -127,6 +132,7 @@ export function rateLimitWait(err: unknown): number | undefined {
   if (status !== 429) return undefined;
   if (/upgrade_url|monthly_limit_reached|plan_required/.test(message)) return undefined;
   if (engagementCap(err)) return undefined;
+  if ((errorBody(err)?.details as { code?: unknown } | undefined)?.code === X_ADS_ALLOWANCE_CODE) return undefined;
   const header = typeof e.retryAfter === "number" && Number.isFinite(e.retryAfter) ? e.retryAfter : undefined;
   const fromBody = Number(/"retry_after(?:_seconds)?"\s*:\s*"?(\d+)/.exec(message)?.[1]);
   const seconds = header ?? (Number.isFinite(fromBody) ? fromBody : undefined) ?? DEFAULT_WAIT_SECONDS;

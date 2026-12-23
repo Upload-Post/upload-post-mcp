@@ -11,8 +11,12 @@
  *   - what can spend money, publish or cannot be undone (resume, ACTIVE creates
  *     and boosts, budget and bid changes, promoting a post, a public post,
  *     deletes, disconnect) is behind the confirmation step; deletes also need the
- *     API's confirm: true, in ChatGPT too; paused creates and pausing run at once;
- *   - the descriptions keep the rules X enforces.
+ *     API's confirm: true, in ChatGPT too; paused creates, pausing, sending media
+ *     to X and making a website card run at once;
+ *   - an id under the wrong name reaches the API, which refuses it: no post is made
+ *     without its video or its card;
+ *   - the daily X allowance, over for the day, does not hold back the rest of the tool;
+ *   - the descriptions keep the rules X enforces, also for clients that cut them.
  * The HTTP layer is replaced by an in-memory fake. Run after `npm run build`.
  */
 import assert from "node:assert/strict";
@@ -25,10 +29,12 @@ const X = "/uploadposts/ads/x";
 
 async function connect(name) {
   const calls = [];
+  /** What the API answers to the next calls; without any, a plain success. */
+  const answers = [];
   const upClient = new UploadPostMcpClient({ apiKey: "test", baseUrl: "https://example.invalid/api" });
   upClient.http.request = async (cfg) => {
     calls.push(cfg);
-    return { status: 200, data: { success: true } };
+    return answers.shift() ?? { status: 200, data: { success: true } };
   };
   const server = buildServer(upClient);
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -38,6 +44,7 @@ async function connect(name) {
   const tools = new Map((await client.listTools()).tools.map((t) => [t.name, t]));
   return {
     calls,
+    answers,
     tools,
     call: (toolName, args) => client.callTool({ name: toolName, arguments: args }),
     async close() {
@@ -61,6 +68,8 @@ const IDS = {
   promoted_post_id: "pp1",
   audience_id: "au1",
   lead_form_id: "lf1",
+  media_key: "13_2135",
+  card_id: "cd1",
 };
 const READS = {
   accounts: "GET /accounts",
@@ -77,6 +86,9 @@ const READS = {
   targeting_options: "GET /targeting/options/locations",
   promoted_posts: "GET /promoted-posts",
   posts: "GET /posts",
+  media: "GET /media/13_2135",
+  cards: "GET /cards",
+  card: "GET /cards/cd1",
   insights: "GET /insights",
   audiences: "GET /audiences",
   audience: "GET /audiences/au1",
@@ -103,11 +115,14 @@ const WRITES = {
   promote_posts: "POST /promoted-posts",
   delete_promoted_post: "DELETE /promoted-posts/pp1",
   create_post: "POST /posts",
+  upload_media: "POST /media",
+  create_card: "POST /cards",
+  delete_card: "DELETE /cards/cd1",
   create_audience: "POST /audiences",
   update_audience_users: "POST /audiences/au1/users",
   delete_audience: "DELETE /audiences/au1",
 };
-/** Ids each action sends besides the ones in its path. */
+/** Ids each action sends besides the ones in its path (create_post: for the API to refuse). */
 const SENT_IDS = {
   line_items: ["campaign_id"],
   targeting: ["line_item_id"],
@@ -116,6 +131,8 @@ const SENT_IDS = {
   create_line_item: ["campaign_id"],
   add_targeting: ["line_item_id"],
   promote_posts: ["line_item_id"],
+  create_card: ["media_key"],
+  create_post: ["media_key", "card_id"],
 };
 const NAMED_IDS = ["account_id", ...Object.keys(IDS)];
 
@@ -167,8 +184,25 @@ for (const [rule, why] of [
   [/FOLLOWERS needs product_type PROMOTED_ACCOUNT/, "FOLLOWERS needs PROMOTED_ACCOUNT"],
   [/Without targeting X serves the ad WORLDWIDE/, "no targeting is worldwide"],
   [/write_outcome_unknown[^.]*NEVER send it again, look first/, "an unknown outcome is never repeated"],
+  [/website card or a link in its text, not both: X does not take the button of a video as a link/, "what a post needs to send people to a website"],
+  [/upload_media \(params media_url.*x_ads_read media until it is ready, create_card \(params media_key, title, url.*create_post with its card_uri, promote_posts/, "the order of a website card"],
+  [/upload_media and create_card neither publish nor spend/, "a card costs nothing"],
+  [/create_post \([^)]*made_with_ai[^)]*AI label/, "how to add X's AI label"],
 ]) assert.match(manageText, rule, `manage_x_ads says: ${why}`);
+// Some clients cut a long description (Claude Code: 4,096 characters when it loads the tool upfront, 2,048 in older
+// versions). What a website ad needs comes before the cut; the order of a card is also in `params`, which nobody cuts.
+assert.match(manageText.slice(0, 2048), /WEBSITE_CLICKS \(post with a website card or a link in its text\)/, "the rule comes early");
+assert.match(manageText.slice(0, 4096), /create_post with its card_uri, promote_posts.*delete_card/, "cards and deletes fit in what those clients read");
+for (const session of [s, gpt]) {
+  assert.match(
+    session.tools.get("manage_x_ads").inputSchema.properties.params.description,
+    /upload_media \{media_url\}, x_ads_read media until ready, create_card \{media_key, title, url\}, create_post \{text, card_uri\}, promote_posts/,
+    "`params` has the order of a website card"
+  );
+}
 const readText = s.tools.get("x_ads_read").description;
+assert.match(readText, /media \(media_key\)[^;]*processing \(ask again after check_after_seconds\), ready or failed/, "x_ads_read says: when a file is ready");
+assert.match(readText, /cards \(params name, ids\), card \(card_id\)[^;]*card_uri goes in manage_x_ads create_post/, "x_ads_read says: what a card is for");
 assert.match(readText, /Search with params q in English/, "x_ads_read says: search in English");
 assert.match(readText, /for a country always send location_type COUNTRIES/, "x_ads_read says: countries need location_type");
 
@@ -179,6 +213,7 @@ for (const [tool, actions] of [["x_ads_read", READS], ["manage_x_ads", WRITES]])
     // Every id at once: only the ones the action reads may reach the API.
     for (const [id, value] of Object.entries(IDS)) if (id in s.tools.get(tool).inputSchema.properties) args[id] = value;
     if (action === "connect_account") args.params.grant_id = "g_1";
+    if (tool === "manage_x_ads" && SENT_IDS[action]?.includes("media_key")) args.params.media_key = IDS.media_key;
     if (tool === "x_ads_read") args.kind = "locations";
     else Object.assign(args, { confirm: true, confirmed: true });
     const before = s.calls.length;
@@ -212,7 +247,7 @@ assert.equal(last(s).url, `${X}/targeting/options/locations`);
 assert.deepEqual(last(s).params, { q: "Spain", location_type: "COUNTRIES" });
 
 s.calls.length = 0;
-for (const args of [{ action: "campaign" }, { action: "targeting" }, { action: "targeting_options" }, { action: "grant_accounts" }]) {
+for (const args of [{ action: "campaign" }, { action: "targeting" }, { action: "targeting_options" }, { action: "grant_accounts" }, { action: "media" }, { action: "card" }]) {
   r = await s.call("x_ads_read", args);
   assert.ok(r.isError, `${args.action} needs its id`);
 }
@@ -267,7 +302,7 @@ for (const kind of ["campaign", "line_item"]) {
   r = await s.call("manage_x_ads", { action: `update_${kind}`, [`${kind}_id`]: "x1", params: { status: "ACTIVE" } });
   assert.ok(isPreview(r), `activating through update_${kind} needs confirmation`);
 }
-for (const kind of ["campaign", "line_item", "targeting", "promoted_post", "audience"]) {
+for (const kind of ["campaign", "line_item", "targeting", "promoted_post", "audience", "card"]) {
   r = await s.call("manage_x_ads", { action: `delete_${kind}`, [`${kind}_id`]: "x1", confirm: true });
   assert.ok(isPreview(r), `delete_${kind} needs confirmation`);
   assert.match(preview(r), /cannot be undone/);
@@ -285,6 +320,46 @@ r = await s.call("manage_x_ads", { action: "pause_line_item", line_item_id: "l1"
 assert.ok(!isPreview(r) && !r.isError, "pausing stops spending: no confirmation");
 r = await s.call("manage_x_ads", { action: "delete_campaign", campaign_id: "c1", confirm: true, confirmed: true });
 assert.equal(last(s).params.confirm, true);
+
+// --- A website card: from the address of a video to the promoted post -------------------
+const upload = { media_url: "https://example.com/film.mp4", name: "Dinner", idempotency_key: "film-1" };
+const card = { media_key: "13_2135", title: "Post everywhere at once", url: "https://example.com/", name: "Dinner card", idempotency_key: "card-1" };
+const adPost = { text: "Post less, sleep more", card_uri: "card://2135", promoted_only: true, made_with_ai: true, name: "Dinner", idempotency_key: "post-1" };
+for (const [label, session] of [["claude-ai", s], ["ChatGPT", gpt]]) {
+  session.calls.length = 0;
+  for (const [action, params, path] of [["upload_media", upload, "/media"], ["create_card", card, "/cards"], ["create_post", adPost, "/posts"]]) {
+    r = await session.call("manage_x_ads", { action, account_id: "18ce54abc1d", params });
+    assert.ok(!isPreview(r) && !r.isError, `${label}: ${action} publishes and spends nothing, so it asks nothing`);
+    assert.equal(`${last(session).method} ${last(session).url}`, `POST ${X}${path}`);
+    assert.deepEqual(last(session).data, params, `${label}: ${action} sends the user's fields as they are`);
+    assert.equal(account(last(session)), "18ce54abc1d");
+  }
+  r = await session.call("x_ads_read", { action: "media", account_id: "18ce54abc1d", media_key: "13_2135" });
+  assert.equal(last(session).url, `${X}/media/13_2135`);
+  r = await session.call("x_ads_read", { action: "cards", params: { name: "Dinner", ids: ["2135", "2136"] } });
+  assert.deepEqual(last(session).params, { name: "Dinner", ids: "2135,2136" }, `${label}: a lost card is looked for by name or by id`);
+  assert.equal(session.calls.length, 5, `${label}: one request per step`);
+}
+
+// The video or the card under the wrong name: the API gets it and refuses it, or the ad would be made without it.
+r = await s.call("manage_x_ads", { action: "create_post", card_id: "2135", params: { text: "Hello", media_key: "13_2135" } });
+assert.deepEqual(last(s).data, { text: "Hello", media_key: "13_2135", card_id: "2135" }, "nothing of the post is dropped");
+
+// A public post asks first, whatever it carries.
+s.calls.length = 0;
+r = await s.call("manage_x_ads", { action: "create_post", params: { ...adPost, promoted_only: false } });
+assert.ok(isPreview(r), "a public post with a card needs confirmation");
+assert.equal(s.calls.length, 0);
+
+// The plan's daily X allowance, used up: nothing to wait for in seconds, and an ad can still be paused.
+s.answers.push({ status: 429, headers: { "retry-after": "14400" }, data: { success: false, message: "Daily X budget of your plan reached.", details: { code: "x_daily_budget_reached", retry_after: 14400 } } });
+r = await s.call("manage_x_ads", { action: "create_post", params: adPost });
+assert.ok(r.isError);
+assert.match(r.content[0].text, /failed \(429\): \{.*"code":"x_daily_budget_reached".*\}$/, "the API's own answer, with its code");
+assert.doesNotMatch(r.content[0].text, /before calling this tool again/, "not told as a wait for the whole tool");
+r = await s.call("manage_x_ads", { action: "pause_line_item", line_item_id: "l1" });
+assert.ok(!r.isError, "the allowance does not stop pausing an ad");
+assert.equal(last(s).url, `${X}/line-items/l1/pause`);
 
 // --- Connection -----------------------------------------------------------------------
 r = await s.call("manage_x_ads", { action: "connect", profile_username: "my-profile", params: { redirect_url: "https://example.com/done" } });
