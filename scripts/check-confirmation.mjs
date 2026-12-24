@@ -298,14 +298,6 @@ function assertPreview(r, label) {
   assert.equal(s.calls[1][2].body.website, "https://other.example");
   assert.ok(!("confirm" in s.calls[1][2].body), "legacy mode takes no confirm");
 
-  // Call forwarding: the description asks to confirm it, the arguments stay the same.
-  const phone = s.tools.get("manage_phone_number");
-  assert.match(phone.description, /Before setting it, show the user the exact number and set it only once they confirm it/);
-  assert.ok(!("confirmed" in phone.inputSchema.properties), "manage_phone_number takes no new argument");
-  const gpt = await connect("openai-mcp");
-  assert.ok(!gpt.tools.get("manage_phone_number").description.includes("Confirmation:"), "ChatGPT asks by itself");
-  await gpt.close();
-
   // The rest of those tools runs at once, as always.
   await s.call("manage_telegram_bot", { action: "set_updates", user: "marca", params: { enabled: true } });
   await s.call("manage_telegram_bot", { action: "set_commands", user: "marca", params: { commands: [{ command: "a", description: "b" }] } });
@@ -332,6 +324,33 @@ function assertPreview(r, label) {
     assert.equal(s.calls.at(-1)[2].body.confirm, true, "strict mode sends confirm");
     assert.equal(s.calls.at(-1)[2].body.edit_mode, "strict");
   }
+  await s.close();
+}
+
+// --- call forwarding -------------------------------------------------------------
+{
+  const s = await connect();
+  // It shows the number first; the other voice settings and stopping it do not wait.
+  const voice = { action: "update_voice", number_id: "pn_1" };
+  const calls = await s.call("manage_phone_number", { ...voice, forward_to: "+34 600 111 222", voicemail_enabled: false });
+  assertPreview(calls, "manage_phone_number forward_to");
+  assert.match(calls.result.action, /pn_1 to tel:\+34600111222/);
+  assert.equal(s.calls.length, 0, "nothing was forwarded");
+  await s.call("manage_phone_number", { ...voice, forward_to: "+34 600 111 222", voicemail_enabled: false, confirmed: true });
+  assert.deepEqual(s.calls.at(-1)[2].body, { forward_to: "tel:+34600111222", voicemail_enabled: false });
+  for (const args of [
+    { ...voice, forward_to: null },
+    { ...voice, voicemail_enabled: true, voicemail_greeting: "Hola" },
+    { action: "prepare_whatsapp", number_id: "pn_1", language: "es" },
+  ]) {
+    const sent = s.calls.length;
+    const r = await s.call("manage_phone_number", args);
+    assert.notEqual(r.result?.status, "confirmation_required", `${JSON.stringify(args)} runs at once`);
+    assert.equal(s.calls.length, sent + 1, r.text);
+  }
+  const gpt = await connect("openai-mcp");
+  assert.ok(!("confirmed" in gpt.tools.get("manage_phone_number").inputSchema.properties), "ChatGPT asks by itself");
+  await gpt.close();
   await s.close();
 }
 

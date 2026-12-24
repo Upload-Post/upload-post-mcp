@@ -381,8 +381,8 @@ for (const [status, re] of [
   assert.equal(last(t).url, `${P}/pn_1/sms`);
   assert.deepEqual(last(t).data, { to: "+34600111222", text: "Hola" });
 
-  res = await t.call("manage_phone_number", { action: "update_voice", number_id: "pn_1", forward_to: "+34 600 111 222", recording_enabled: true });
-  assert.notEqual(result(res)?.status, "confirmation_required", "settings run at once");
+  res = await t.call("manage_phone_number", { action: "update_voice", number_id: "pn_1", forward_to: "+34 600 111 222", recording_enabled: true, confirmed: true });
+  assert.notEqual(result(res)?.status, "confirmation_required", "runs once confirmed");
   assert.equal(last(t).method, "PATCH");
   assert.equal(last(t).url, `${P}/pn_1/voice`);
   assert.deepEqual(last(t).data, { forward_to: "tel:+34600111222", recording_enabled: true });
