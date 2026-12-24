@@ -331,3 +331,60 @@ export async function resolveFirstCommentMedia(
   }
   options.firstCommentMedia = resolved;
 }
+
+/** Most calls of one API key holding files at the same time: well above normal use. */
+export const FILE_CALLS_PER_KEY = 40;
+/** The same, of every caller together: what the memory of the process can take with room to spare. */
+export const FILE_CALLS = 100;
+/** Of those, most calls with first comment files, the ones that hold the most. */
+export const FIRST_COMMENT_CALLS = 40;
+const EVERY_CALLER = "every caller";
+const FIRST_COMMENT = "first comment";
+const fileCalls = new Map<string, number>();
+
+type FileArg = { download_url?: unknown } | null | undefined;
+
+/** Arguments with files that only travel as a link: this server does not download them. */
+const LINK_ONLY = new Set(["videoFile", "photoFiles"]);
+
+function holdsFiles(args: Record<string, unknown>): boolean {
+  return Object.entries(args).some(
+    ([key, value]) =>
+      !LINK_ONLY.has(key) &&
+      (Array.isArray(value) ? value : [value]).some((item) => typeof (item as FileArg)?.download_url === "string")
+  );
+}
+
+/**
+ * Hosted server only: run a tool call that keeps downloaded files in memory
+ * until it ends, unless too many of them are running already. Any other call
+ * runs straight away and is not counted.
+ */
+export async function withFileSlot<T>(
+  client: { allowLocalFiles: boolean; keyId: string },
+  args: unknown,
+  run: () => Promise<T>
+): Promise<T> {
+  const a = (args ?? {}) as Record<string, unknown>;
+  const options = (a.platformOptions ?? {}) as Record<string, unknown>;
+  // Only links are downloaded: an empty list, which models often send, holds nothing.
+  const comment = [a.firstCommentMedia, options.firstCommentMedia]
+    .flat()
+    .some((item) => typeof item === "string" && isHttpUrl(item));
+  if (client.allowLocalFiles || !(comment || holdsFiles(a))) return run();
+  const slots: Array<[string, number]> = [[client.keyId, FILE_CALLS_PER_KEY], [EVERY_CALLER, FILE_CALLS]];
+  if (comment) slots.push([FIRST_COMMENT, FIRST_COMMENT_CALLS]);
+  if (slots.some(([key, max]) => (fileCalls.get(key) ?? 0) >= max)) {
+    throw new Error("Too many calls with files are running at the same time. Nothing was sent by this one: call it again in a few seconds.");
+  }
+  for (const [key] of slots) fileCalls.set(key, (fileCalls.get(key) ?? 0) + 1);
+  try {
+    return await run();
+  } finally {
+    for (const [key] of slots) {
+      const left = (fileCalls.get(key) ?? 1) - 1;
+      if (left > 0) fileCalls.set(key, left);
+      else fileCalls.delete(key);
+    }
+  }
+}

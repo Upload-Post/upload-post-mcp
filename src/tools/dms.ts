@@ -3,6 +3,7 @@ import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
 import { isChatGpt, type SessionContext } from "../client_profile.js";
+import { withFileSlot } from "../hosted_guard.js";
 import { genericResultOutputSchema, safe, withOthersTextNote } from "../schemas.js";
 import { chatGptFileSchema, stageChatGptImage, type ChatGptFile } from "./chatgpt_files.js";
 
@@ -178,11 +179,13 @@ export function registerDmTools(
           // Meta downloads the image itself, so it gets our copy, with the real
           // image type, instead of ChatGPT's temporary link. One by one: each
           // plan limits the uploads in progress. Nothing is sent if one fails.
-          const images = [];
-          for (const file of imageFiles) {
-            images.push({ type: "image", url: await stageChatGptImage(client, file, "image_files", INSTAGRAM_IMAGE_LIMITS) });
-          }
-          a.attachments = images;
+          a.attachments = await withFileSlot(client, { image_files: imageFiles }, async () => {
+            const images = [];
+            for (const file of imageFiles) {
+              images.push({ type: "image", url: await stageChatGptImage(client, file, "image_files", INSTAGRAM_IMAGE_LIMITS) });
+            }
+            return images;
+          });
         }
       }
       return client.request("POST", "/uploadposts/dms/send", { body: a });

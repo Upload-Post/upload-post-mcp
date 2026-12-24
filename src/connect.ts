@@ -3,6 +3,7 @@ import type { Arm } from "./experiments.js";
 import { fail, ok, type ToolResult } from "./schemas.js";
 import { TIKTOK_FREE_PLAN_NOTICE, isFreePlan, planErrorGuidance, tiktokPlanFields } from "./plan.js";
 import { accountHint } from "./error_details.js";
+import { withFileSlot } from "./hosted_guard.js";
 import { withApprovalNote } from "./tools/approvals.js";
 
 /**
@@ -496,7 +497,7 @@ export function safeUpload<TArgs>(
   return async (args) => {
     let result: unknown;
     try {
-      result = await handler(args);
+      result = await withFileSlot(client, args, () => handler(args));
     } catch (err) {
       const message = err instanceof Error ? err.message : typeof err === "string" ? err : JSON.stringify(err);
       const uploadArgs = (args ?? {}) as { user?: unknown; platforms?: unknown };

@@ -7,6 +7,7 @@
 //    cover fields, and the server would have published its own files).
 // 2. firstCommentMedia URLs are downloaded by the server itself, never from a
 //    private, loopback or link-local address.
+// 3. Calls that keep downloaded files in memory: only so many at the same time.
 //
 // Usage: npm run build && node scripts/check-hosted-guard.mjs
 import assert from "node:assert/strict";
@@ -31,7 +32,12 @@ const {
   publicOnlyLookup,
   downloadPublicUrl,
   resolveFirstCommentMedia,
+  withFileSlot,
+  FILE_CALLS_PER_KEY,
+  FILE_CALLS,
+  FIRST_COMMENT_CALLS,
 } = await import("../dist/hosted_guard.js");
+const { safeUpload } = await import("../dist/connect.js");
 const { UploadPostMcpClient } = await import("../dist/client.js");
 
 const dir = mkdtempSync(join(tmpdir(), "uppost-guard-"));
@@ -128,7 +134,7 @@ async function main() {
   // --- 3. Public addresses only --------------------------------------------
   for (const address of [
     "127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.254", "192.168.1.1", "169.254.169.254", "100.64.0.1",
-    "100.117.9.37", "0.0.0.0", "224.0.0.1", "255.255.255.255", "::1", "::", "fe80::1", "fc00::1", "fd12::1",
+    "100.64.0.2", "0.0.0.0", "224.0.0.1", "255.255.255.255", "::1", "::", "fe80::1", "fc00::1", "fd12::1",
     "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:a9fe:a9fe", "64:ff9b::7f00:1", "[::1]", "not-an-ip", "",
     // An IPv4 carried by 6to4, Teredo or SIIT, and site-local addresses.
     "2002:7f00:1::", "2002:a00:1::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2", "::ffff:0:127.0.0.1", "::ffff:0:7f00:1",
@@ -161,7 +167,7 @@ async function main() {
       `http://[::ffff:127.0.0.1]:${port}/x.jpg`,
       `http://2130706433:${port}/x.jpg`,
       "http://169.254.169.254/latest/meta-data/",
-      "http://100.117.9.37:8000/",
+      "http://100.64.0.2:8000/",
       "file:///etc/hosts",
       "gopher://127.0.0.1/",
       "not a url",
@@ -230,6 +236,68 @@ async function main() {
     );
   } finally {
     axios.get = realGet;
+  }
+
+  // --- 4b. Calls that hold files at the same time ----------------------------
+  {
+    const caller = (keyId, allowLocalFiles = false) => ({ keyId, allowLocalFiles });
+    const waiting = [];
+    let running = 0;
+    const work = () => new Promise((resolve) => {
+      running += 1;
+      waiting.push(() => { running -= 1; resolve("sent"); });
+    });
+    const start = (client, args, times) => Array.from({ length: times }, () => withFileSlot(client, args, work));
+    const release = () => waiting.splice(0).forEach((done) => done());
+    const comment = { platformOptions: { firstCommentMedia: ["https://cdn.example.com/1.jpg"] } };
+    const cover = { coverFile: { download_url: "https://files.example.com/1", file_id: "f1" } };
+
+    // One key: up to its limit at once, more once those end. Others do not notice.
+    let open = start(caller("a"), cover, FILE_CALLS_PER_KEY);
+    await assert.rejects(() => withFileSlot(caller("a"), cover, work), /Too many calls with files/);
+    open.push(...start(caller("b"), cover, 1));
+    // What downloads nothing here is never counted, and stdio has no limit.
+    open.push(...start(caller("a"), { title: "t", platformOptions: {} }, 5));
+    open.push(...start(caller("a"), { videoFile: cover.coverFile, photoFiles: [cover.coverFile] }, 5));
+    open.push(...start(caller("a", true), comment, 5));
+    assert.equal(running, FILE_CALLS_PER_KEY + 16);
+    release();
+    assert.ok((await Promise.all(open)).every((r) => r === "sent"));
+    await assert.rejects(() => withFileSlot(caller("a"), cover, async () => { throw new Error("API down"); }), /API down/);
+    open = start(caller("a"), cover, FILE_CALLS_PER_KEY);
+    assert.equal(running, FILE_CALLS_PER_KEY, "a call that ended, well or not, leaves its place");
+    release();
+    await Promise.all(open);
+
+    // Many keys together have a limit too, and posts without files do not notice it.
+    open = Array.from({ length: FILE_CALLS }, (_, i) => withFileSlot(caller(`k${i}`), cover, work));
+    await assert.rejects(() => withFileSlot(caller("new"), cover, work), /Too many calls with files/);
+    open.push(...start(caller("new"), { title: "t" }, 1));
+    assert.equal(running, FILE_CALLS + 1);
+    release();
+    await Promise.all(open);
+
+    // First comment files, the heavy ones, have a lower one.
+    open = Array.from({ length: FIRST_COMMENT_CALLS }, (_, i) => withFileSlot(caller(`k${i}`), comment, work));
+    await assert.rejects(() => withFileSlot(caller("new"), comment, work), /Too many calls with files/);
+    open.push(...start(caller("new"), cover, 1));
+    // An empty first comment downloads nothing: it goes out and takes no place.
+    for (const firstCommentMedia of [[], "", null, [""]]) {
+      open.push(...start(caller("new"), { firstCommentMedia, platformOptions: { firstCommentMedia } }, 1));
+    }
+    assert.equal(running, FIRST_COMMENT_CALLS + 5, "the other calls are not affected");
+
+    // The publishing tools go through it.
+    let handled = 0;
+    const tool = safeUpload(hosted, async () => { handled += 1; return { success: true }; });
+    const busy = await tool({ user: "u", platforms: ["x"], ...comment });
+    assert.ok(busy.isError && /call it again in a few seconds/.test(busy.content[0].text), JSON.stringify(busy));
+    assert.equal(handled, 0);
+    assert.ok(!(await tool({ user: "u", platforms: ["x"], title: "t" })).isError, "a post without files goes out");
+    release();
+    await Promise.all(open);
+    assert.ok(!(await tool({ user: "u", platforms: ["x"], ...comment })).isError);
+    assert.equal(handled, 2);
   }
 
   // --- 5. Plain text is never taken for a file ------------------------------
