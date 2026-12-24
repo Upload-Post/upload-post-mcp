@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { UploadPostMcpClient } from "../client.js";
 import { withOthersTextNote } from "../schemas.js";
 
@@ -75,6 +76,14 @@ export async function callRoute(
     return route.othersText ? withOthersTextNote(answer) : answer;
   }
   return client.request(route.method, path, { body: fields });
+}
+
+/**
+ * An argument these tools do not have is refused by its name. Dropped in silence, a
+ * made_with_ai outside params made a real post without the label that was asked for.
+ */
+export function refuseUnknownArguments(...tools: RegisteredTool[]): void {
+  for (const tool of tools) tool.inputSchema = (tool.inputSchema as z.AnyZodObject).strict();
 }
 
 /**

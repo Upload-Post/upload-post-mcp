@@ -29,7 +29,9 @@ import { registerComposerView } from "./tools/composer.js";
 import { registerAdsTools } from "./tools/ads.js";
 import { registerTiktokAdsTools } from "./tools/tiktok_ads.js";
 import { registerPinterestAdsTools } from "./tools/pinterest_ads.js";
-import { refuseUnknownXAdsArguments, registerXAdsTools } from "./tools/x_ads.js";
+import { registerXAdsTools } from "./tools/x_ads.js";
+import { registerLinkedinAdsTools } from "./tools/linkedin_ads.js";
+import { refuseUnknownArguments } from "./tools/resource.js";
 import { registerWebhookSubscriptionTools } from "./tools/webhook_subscriptions.js";
 import { registerApprovalTools } from "./tools/approvals.js";
 import { registerAccountExtraTools } from "./tools/account_extras.js";
@@ -208,6 +210,7 @@ function buildTemplate(profile: ClientProfile | undefined, allowLocalFiles: bool
   const tiktokAdsTools = registerTiktokAdsTools(server, proxyClient);
   const pinterestAdsTools = registerPinterestAdsTools(server, proxyClient);
   const xAdsTools = registerXAdsTools(server, proxyClient);
+  const linkedinAdsTools = registerLinkedinAdsTools(server, proxyClient);
   const webhookSubscriptionTools = registerWebhookSubscriptionTools(server, proxyClient);
   const approvalTools = registerApprovalTools(server, proxyClient);
   const accountExtraTools = registerAccountExtraTools(server, proxyClient);
@@ -258,7 +261,7 @@ function buildTemplate(profile: ClientProfile | undefined, allowLocalFiles: bool
     phoneNumberTools.applyClientProfile(templateCtx);
     whatsappTools.applyClientProfile(templateCtx);
     if (!chatgpt) applyConfirmationGates(server);
-    refuseUnknownXAdsArguments(...xAdsTools);
+    refuseUnknownArguments(...xAdsTools, ...linkedinAdsTools);
     if (chatgpt) {
       const tools = (server as unknown as { _registeredTools: Record<string, { description?: string; update: (u: { description: string }) => void }> })._registeredTools;
       for (const tool of Object.values(tools)) {

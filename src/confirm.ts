@@ -6,6 +6,7 @@ import { describeAdsAction } from "./tools/ads.js";
 import { describeTiktokAdsAction } from "./tools/tiktok_ads.js";
 import { describePinterestAdsAction } from "./tools/pinterest_ads.js";
 import { describeXAdsAction } from "./tools/x_ads.js";
+import { describeLinkedinAdsAction } from "./tools/linkedin_ads.js";
 import { needsImmediateStartConsent, normalizeForwardTo } from "./tools/phone_numbers.js";
 import { customerLinks, isStrictEdit } from "./tools/google_business.js";
 
@@ -451,6 +452,10 @@ export const GATES: Record<string, Gate> = {
   manage_x_ads: {
     only: "`resume_*`, `delete_*`, `disconnect`, `promote_posts`, `create_post` with `promoted_only` false, budget or bid changes, and creating, boosting or setting anything ACTIVE",
     describe: describeXAdsAction,
+  },
+  manage_linkedin_ads: {
+    only: "`resume_*`, `delete_*`, `disconnect`, `set_account_user`, `remove_account_user`, changing the budget, bid, schedule or campaign group of something that exists, and creating, boosting or setting anything ACTIVE",
+    describe: describeLinkedinAdsAction,
   },
   create_webhook_subscription: {
     describe: (a) =>

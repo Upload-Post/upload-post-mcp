@@ -281,14 +281,6 @@ export function registerXAdsTools(server: McpServer, client: UploadPostMcpClient
   return [read, manage];
 }
 
-/**
- * An argument these tools do not have is refused by its name. Dropped in silence, a
- * made_with_ai outside params made a real post without the label that was asked for.
- */
-export function refuseUnknownXAdsArguments(...tools: RegisteredTool[]): void {
-  for (const tool of tools) tool.inputSchema = (tool.inputSchema as z.AnyZodObject).strict();
-}
-
 /** What a manage_x_ads call would do, when it can spend money, publish or cannot be undone. */
 export function describeXAdsAction(a: Record<string, unknown>): string | undefined {
   const action = String(a.action ?? "");

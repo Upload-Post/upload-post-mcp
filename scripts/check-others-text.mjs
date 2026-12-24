@@ -50,6 +50,7 @@ const marked = [
   ["threads_read", { action: "pending_replies", user, params: { post_id: "1" } }],
   ["x_read", { action: "mentions", user }],
   ["x_read", { action: "quote_posts", user, params: { post_id: "1" } }],
+  ["linkedin_ads_read", { action: "leads" }],
   ["bluesky_read", { action: "notifications", user }],
   ["bluesky_read", { action: "post_thread", user, params: { uri: "at://x" } }],
   ["bluesky_read", { action: "post_engagement", user, params: { post_id: "at://x", type: "quotes" } }],
@@ -67,6 +68,7 @@ const unmarked = [
   ["x_read", { action: "followers", user }],
   ["google_business_read", { action: "location_info", user }],
   ["youtube_read", { action: "quota" }],
+  ["linkedin_ads_read", { action: "lead_forms" }],
   ["threads_read", { action: "geo_gating", user }],
   ["bluesky_read", { action: "own_profile", user }],
 ];
