@@ -12,26 +12,22 @@ on:
         default: true
         type: boolean
 
-permissions:
-  contents: write   # needed to cut the GitHub Release
-  id-token: write   # mints the OIDC token npm trades for publish rights
-
+# Two jobs on purpose: `build` runs the project's dependencies and has no
+# publish rights; `publish` has them and only handles the finished tarball.
 jobs:
-  publish:
+  build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
-
-      # Node 24 bundles npm 11, ready for trusted publishing once this package
-      # exists. Do NOT `npm install -g npm@latest`: it leaves npm's own tree
-      # short of `sigstore`, and `--provenance` then dies on it.
-      - name: Show npm version
-        run: npm --version
 
       - name: Verify tag matches package.json version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -43,20 +39,61 @@ jobs:
             exit 1
           fi
 
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm run build
+
+      - name: Pack
+        run: |
+          mkdir package-out
+          npm pack --ignore-scripts --pack-destination package-out
+
+      - name: Upload tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-package
+          path: package-out/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+      - run: npm run check
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # needed to cut the GitHub Release
+      id-token: write   # mints the OIDC token npm trades for publish rights
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+
+      # Node 24 bundles npm 11, ready for trusted publishing. Do NOT
+      # `npm install -g npm@latest`: it leaves npm's own tree short of
+      # `sigstore`, and `--provenance` then dies on it.
+      - name: Show npm version
+        run: npm --version
+
+      - name: Download tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+          path: package-out
 
       # No NODE_AUTH_TOKEN: npm authenticates via the OIDC token, and the
       # trusted publisher is configured on npmjs.com against this repo+workflow.
       # v0.3.0 had to ship with a token because npm cannot mint a package's
       # first version over OIDC (npm/cli#8544).
+      # --force only skips "version already published", so a dry run also works
+      # between releases; --dry-run never uploads.
       - name: Publish to npm (dry-run)
         if: ${{ inputs.dry_run == true }}
-        run: npm publish --access public --provenance --dry-run
+        run: npm publish ./package-out/*.tgz --access public --provenance --ignore-scripts --dry-run --force
 
       - name: Publish to npm
         if: ${{ inputs.dry_run != true }}
-        run: npm publish --access public --provenance
+        run: npm publish ./package-out/*.tgz --access public --provenance --ignore-scripts
 
       - name: Create GitHub Release
         if: ${{ startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true }}
@@ -72,3 +109,4 @@ jobs:
           fi
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
