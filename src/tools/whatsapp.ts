@@ -95,6 +95,8 @@ function runWa(client: UploadPostMcpClient, routes: Record<string, WaRoute>) {
       const value = fields[name];
       delete fields[name];
       if (value === undefined || value === null || value === "") throw new Error(`\`${name}\` is required for this action.`);
+      // A server may decode %2F: "123/publish" would reach another action.
+      if (String(value).includes("/")) throw new Error(`\`${name}\` cannot contain "/".`);
       return encodeURIComponent(String(value));
     });
     // Block and unblock take a JSON body on DELETE too (the list of users).

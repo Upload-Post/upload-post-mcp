@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { createRequire } from "module";
 import { assertApiPath, redactSecrets } from "./api_guard.js";
 import { guardSdk } from "./hosted_guard.js";
-import { assertLocalFilesInForm } from "./local_files.js";
+import { assertLocalFilesInForm, closeFilesOnFailedAppend, closeFormFiles } from "./local_files.js";
 
 // Read from package.json so the version reported to the MCP host and sent in
 // X-Upload-Post-Source cannot drift from what was actually published.
@@ -106,14 +106,20 @@ export class UploadPostMcpClient {
     const sdk = new UploadPost(opts.apiKey, actAsUser ? { actAsUser } : {});
     // The SDK announces itself as "npm": say which client is really behind the call.
     const source = { "X-Upload-Post-Source": `mcp/${PACKAGE_VERSION}` };
+    closeFilesOnFailedAppend();
     const raw = sdk as unknown as { _request: (...args: unknown[]) => Promise<unknown> };
     const send = raw._request.bind(sdk);
     raw._request = async (endpoint, method, data, isForm, headers, config) => {
       assertApiPath(String(endpoint));
-      if (isForm) assertLocalFilesInForm(data);
-      return redactSecrets(
-        await send(endpoint, method, data, isForm, { ...source, ...((headers as object | undefined) ?? {}) }, config)
-      );
+      try {
+        if (isForm) assertLocalFilesInForm(data);
+        return redactSecrets(
+          await send(endpoint, method, data, isForm, { ...source, ...((headers as object | undefined) ?? {}) }, config)
+        );
+      } finally {
+        // An API that answers before it has read the body leaves them open.
+        if (isForm) closeFormFiles(data);
+      }
     };
     // Hosted server: the SDK opens as a local file any "file" argument that is
     // not a URL, and that file would be the server's. guardSdk refuses those

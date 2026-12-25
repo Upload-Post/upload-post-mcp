@@ -329,6 +329,10 @@ export interface ServerTelemetryHooks {
   onProfileChange?: (profile: ClientProfile) => void;
 }
 
+/** What a client says about itself, on one line and short: it writes it freely. */
+// eslint-disable-next-line no-control-regex
+const logText = (value: unknown): string => String(value ?? "").slice(0, 80).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ");
+
 export function buildServer(
   client: UploadPostMcpClient,
   clientInfo?: ClientInfoLike,
@@ -438,7 +442,7 @@ export function buildServer(
       // Telemetry hook must never interfere with profile detection.
     }
     process.stderr.write(
-      `[upload-post-mcp] client ${profile.name}/${profile.version} → ${profile.kind}${profile.mcpApps ? " +mcp-apps" : ""}\n`
+      `[upload-post-mcp] client ${logText(profile.name)}/${logText(profile.version)} → ${profile.kind}${profile.mcpApps ? " +mcp-apps" : ""}\n`
     );
     syncTemplateRefs(getTemplate(profile, client.allowLocalFiles));
   };

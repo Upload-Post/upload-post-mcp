@@ -308,9 +308,15 @@ export function describePinterestAdsAction(a: Record<string, unknown>): string |
       ? ` in Pinterest ad account ${String(a.ad_account_id)}`
       : " in the default Pinterest ad account";
   const money = "Pinterest charges the spend to the user's own ad account.";
-  const active = String(p.status ?? "").toUpperCase() === "ACTIVE";
-  const moneyFields = MONEY_FIELDS.filter((f) => p[f] !== undefined);
-  const budget = moneyFields.length ? ` with ${moneyFields.map((f) => `${f} ${JSON.stringify(p[f])}`).join(", ")} (micro-currency)` : "";
+  // The API also takes a list (`items`), each with its own status and budget.
+  const objects = [p, ...(Array.isArray(p.items) ? p.items : [p.items])].filter(
+    (o): o is Record<string, unknown> => typeof o === "object" && o !== null
+  );
+  const hasStatus = (status: string): boolean => objects.some((o) => String(o.status ?? "").trim().toUpperCase() === status);
+  const active = hasStatus("ACTIVE");
+  const moneyFields = MONEY_FIELDS.filter((f) => objects.some((o) => o[f] !== undefined));
+  const amounts = objects.flatMap((o) => MONEY_FIELDS.filter((f) => o[f] !== undefined).map((f) => `${f} ${JSON.stringify(o[f])}`));
+  const budget = amounts.length ? ` with ${amounts.join(", ")} (micro-currency)` : "";
   if (action.startsWith("pause_") || action === "connect" || action === "connect_account") return undefined;
   if (action === "disconnect") {
     return a.profile_username
@@ -328,7 +334,8 @@ export function describePinterestAdsAction(a: Record<string, unknown>): string |
     const spends = MONEY_FIELDS.some((f) => text.includes(`"${f}"`));
     if (activates) return `Calls Pinterest's ${endpoint}${account} with status ACTIVE: it can start spending right away. ${money}`;
     if (archives) return `Archives through Pinterest's ${endpoint}${account}. It cannot be undone.`;
-    if (spends && action === "api_patch") return `Changes budgets or bids through Pinterest's ${endpoint}${account}. ${money}`;
+    // bulk/upsert changes what already exists, with a POST.
+    if (spends && (action === "api_patch" || /^bulk\b/i.test(endpoint))) return `Changes budgets or bids through Pinterest's ${endpoint}${account}. ${money}`;
     return undefined;
   }
   if (action.startsWith("create_")) {
@@ -341,7 +348,7 @@ export function describePinterestAdsAction(a: Record<string, unknown>): string |
   if (action.startsWith("archive_")) return `Archives Pinterest ${what}. It stops running and cannot be undone.`;
   if (action.startsWith("update_")) {
     if (active) return `Sets Pinterest ${what} to ACTIVE: it can start spending right away. ${money}`;
-    if (String(p.status ?? "").toUpperCase() === "ARCHIVED") return `Archives Pinterest ${what}. It cannot be undone.`;
+    if (hasStatus("ARCHIVED")) return `Archives Pinterest ${what}. It cannot be undone.`;
     return moneyFields.length ? `Changes ${moneyFields.join(", ")} of Pinterest ${what}${budget}. ${money}` : undefined;
   }
   return undefined;

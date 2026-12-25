@@ -1121,7 +1121,7 @@ export function registerUploadTools(
         videoPathOrUrl ? { videoPathOrUrl } : {},
         options as unknown as Record<string, unknown>
       );
-      await resolveFirstCommentMedia(client, options as unknown as Record<string, unknown>);
+      await resolveFirstCommentMedia(options as unknown as Record<string, unknown>);
 
       if (videoBase64) {
         const tmpPath = await writeInlineVideo(videoBase64, videoFilename);
@@ -1191,7 +1191,7 @@ export function registerUploadTools(
         idempotencyKey: uploadIdempotencyKey("upload_photos", args),
       } as never;
       assertNoServerPaths(client, { photosPathsOrUrls }, options as unknown as Record<string, unknown>);
-      await resolveFirstCommentMedia(client, options as unknown as Record<string, unknown>);
+      await resolveFirstCommentMedia(options as unknown as Record<string, unknown>);
       const ignored = ignoredPlatformOptions(platformOptions);
       return withIgnoredOptionsWarning(await client.sdk.uploadPhotos(photosPathsOrUrls, options), ignored);
     })
@@ -1236,7 +1236,7 @@ export function registerUploadTools(
       } as never;
       // Text posts take files too (firstCommentMedia): same hosted-path guard.
       assertNoServerPaths(client, {}, options as unknown as Record<string, unknown>);
-      await resolveFirstCommentMedia(client, options as unknown as Record<string, unknown>);
+      await resolveFirstCommentMedia(options as unknown as Record<string, unknown>);
       const ignored = ignoredPlatformOptions(platformOptions);
       return withIgnoredOptionsWarning(await client.sdk.uploadText(options), ignored);
     })
@@ -1289,7 +1289,7 @@ export function registerUploadTools(
         );
       }
       assertNoServerPaths(client, { documentPathOrUrl }, rest);
-      await resolveFirstCommentMedia(client, rest as Record<string, unknown>);
+      await resolveFirstCommentMedia(rest as Record<string, unknown>);
       return client.sdk.uploadDocument(documentPathOrUrl, {
         ...rest,
         asyncUpload: asyncUploadDefault(rest.asyncUpload),

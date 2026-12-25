@@ -36,6 +36,7 @@ const {
   FILE_CALLS_PER_KEY,
   FILE_CALLS,
   FIRST_COMMENT_CALLS,
+  FIRST_COMMENT_CALLS_PER_KEY,
 } = await import("../dist/hosted_guard.js");
 const { safeUpload } = await import("../dist/connect.js");
 const { UploadPostMcpClient } = await import("../dist/client.js");
@@ -180,21 +181,22 @@ async function main() {
     }
     assert.equal(hits, 0, "nothing inside the network was requested");
 
-    // Hosted: URLs are swapped for files (or refused); stdio: left for the SDK.
-    const stdioOptions = { firstCommentMedia: [`http://127.0.0.1:${port}/x.jpg`] };
-    await resolveFirstCommentMedia({ allowLocalFiles: true }, stdioOptions);
-    assert.deepEqual(stdioOptions.firstCommentMedia, [`http://127.0.0.1:${port}/x.jpg`]);
+    // URLs are swapped for files or refused, on the hosted server and on the
+    // user's machine (their localhost and network); a local path is left alone.
+    const localPath = { firstCommentMedia: ["/home/me/photo.jpg"] };
+    await resolveFirstCommentMedia(localPath);
+    assert.deepEqual(localPath.firstCommentMedia, ["/home/me/photo.jpg"]);
     await assert.rejects(() =>
-      resolveFirstCommentMedia({ allowLocalFiles: false }, { firstCommentMedia: `http://127.0.0.1:${port}/x.jpg` })
+      resolveFirstCommentMedia({ firstCommentMedia: `http://127.0.0.1:${port}/x.jpg` })
     );
     const none = { title: "t" };
-    await resolveFirstCommentMedia({ allowLocalFiles: false }, none);
+    await resolveFirstCommentMedia(none);
     assert.deepEqual(none, { title: "t" });
     assert.equal(hits, 0);
     // Each file is held in memory in the shared process: a call takes a few.
     const tooMany = Array.from({ length: FIRST_COMMENT_MEDIA_MAX + 1 }, (_, i) => `https://cdn.example.com/${i}.jpg`);
     await assert.rejects(
-      () => resolveFirstCommentMedia({ allowLocalFiles: false }, { firstCommentMedia: tooMany }),
+      () => resolveFirstCommentMedia({ firstCommentMedia: tooMany }),
       /at most/
     );
   } finally {
@@ -204,6 +206,12 @@ async function main() {
   // And what they add up to is bounded too: each download is stopped at what
   // is left of the total. The download itself is faked, with axios' own limit.
   const realGet = axios.get;
+  // A server that never finishes is cut by a deadline of the whole download.
+  axios.get = async (_url, { signal }) => {
+    assert.ok(signal instanceof AbortSignal, "the download has a deadline");
+    throw new Error("stop here");
+  };
+  await assert.rejects(() => resolveFirstCommentMedia({ firstCommentMedia: "https://cdn.example.com/slow.jpg" }), /could not download/);
   let served = 0;
   const serve = (bytes) => {
     served = 0;
@@ -217,20 +225,20 @@ async function main() {
   try {
     serve(10 * 1024 * 1024);
     const ten = { firstCommentMedia: urls(FIRST_COMMENT_MEDIA_MAX) };
-    await resolveFirstCommentMedia({ allowLocalFiles: false }, ten);
+    await resolveFirstCommentMedia(ten);
     assert.equal(ten.firstCommentMedia.length, FIRST_COMMENT_MEDIA_MAX, "ten images of 10 MB pass");
     assert.equal(ten.firstCommentMedia[0].filename, "0.jpg");
     serve(DOWNLOAD_MAX_BYTES);
-    await resolveFirstCommentMedia({ allowLocalFiles: false }, { firstCommentMedia: urls(2) });
+    await resolveFirstCommentMedia({ firstCommentMedia: urls(2) });
     serve(DOWNLOAD_MAX_BYTES);
     await assert.rejects(
-      () => resolveFirstCommentMedia({ allowLocalFiles: false }, { firstCommentMedia: urls(FIRST_COMMENT_MEDIA_MAX) }),
+      () => resolveFirstCommentMedia({ firstCommentMedia: urls(FIRST_COMMENT_MEDIA_MAX) }),
       new RegExp(`add up to at most ${FIRST_COMMENT_MEDIA_MAX_BYTES / (1024 * 1024)} MB`)
     );
     assert.equal(served, 2, "the file that goes over is not taken into memory");
     serve(DOWNLOAD_MAX_BYTES + 1);
     await assert.rejects(
-      () => resolveFirstCommentMedia({ allowLocalFiles: false }, { firstCommentMedia: urls(1) }),
+      () => resolveFirstCommentMedia({ firstCommentMedia: urls(1) }),
       (err) => /of at most 50 MB\.$/.test(err.message),
       "one file too large is told its own limit only"
     );
@@ -274,6 +282,14 @@ async function main() {
     await assert.rejects(() => withFileSlot(caller("new"), cover, work), /Too many calls with files/);
     open.push(...start(caller("new"), { title: "t" }, 1));
     assert.equal(running, FILE_CALLS + 1);
+    release();
+    await Promise.all(open);
+
+    // One key cannot take every place of the first comment files.
+    open = start(caller("a"), comment, FIRST_COMMENT_CALLS_PER_KEY);
+    await assert.rejects(() => withFileSlot(caller("a"), comment, work), /Too many calls with files/);
+    open.push(...start(caller("b"), comment, 1));
+    assert.equal(running, FIRST_COMMENT_CALLS_PER_KEY + 1);
     release();
     await Promise.all(open);
 

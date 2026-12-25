@@ -193,7 +193,7 @@ export function isPublicAddress(address: string): boolean {
   // IPv4 carried inside IPv6 (::ffff:a.b.c.d, ::a.b.c.d): judge the IPv4.
   const mapped = /^(?:0*:)*(?:ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(raw);
   if (mapped) return isPublicAddress(mapped[1]);
-  const hexMapped = /^(?:0*:)*ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(raw);
+  const hexMapped = /^(?:0*:)*(?:ffff:)?([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(raw);
   if (hexMapped) {
     const hi = parseInt(hexMapped[1], 16);
     const lo = parseInt(hexMapped[2], 16);
@@ -246,6 +246,8 @@ export interface DownloadedFile {
 }
 
 export const DOWNLOAD_MAX_BYTES = 50 * 1024 * 1024;
+/** Longest one download may take, from start to end. */
+export const DOWNLOAD_DEADLINE_MS = 60_000;
 export const FIRST_COMMENT_MEDIA_MAX = 10;
 /** Most bytes the first comment files of one call may add up to. */
 export const FIRST_COMMENT_MEDIA_MAX_BYTES = 2 * DOWNLOAD_MAX_BYTES;
@@ -272,7 +274,10 @@ export async function downloadPublicUrl(
   try {
     const response = await axios.get<ArrayBuffer>(url.toString(), {
       responseType: "arraybuffer",
-      timeout: 60_000,
+      timeout: DOWNLOAD_DEADLINE_MS,
+      // `timeout` only counts silence: a server that drips a byte now and then
+      // would hold the call, and its place, for as long as it likes.
+      signal: AbortSignal.timeout(DOWNLOAD_DEADLINE_MS),
       maxContentLength: maxBytes,
       maxBodyLength: 0,
       maxRedirects: 3,
@@ -301,14 +306,14 @@ export async function downloadPublicUrl(
 }
 
 /**
- * Hosted server only: replace the URLs of `options.firstCommentMedia` with the
- * downloaded files, so the SDK has nothing left to fetch from this network.
+ * Replace the URLs of `options.firstCommentMedia` with the downloaded files, so
+ * the SDK has nothing left to fetch from this network: the hosted server's, or
+ * the user's own when the server runs on their machine (their router, a service
+ * on localhost). Local paths are left for the SDK, which only a local server allows.
  */
 export async function resolveFirstCommentMedia(
-  client: { allowLocalFiles: boolean },
   options: Record<string, unknown>
 ): Promise<void> {
-  if (client.allowLocalFiles) return;
   const value = options.firstCommentMedia;
   if (value === undefined || value === null || value === "") return;
   const items = Array.isArray(value) ? value : [value];
@@ -338,6 +343,8 @@ export const FILE_CALLS_PER_KEY = 40;
 export const FILE_CALLS = 100;
 /** Of those, most calls with first comment files, the ones that hold the most. */
 export const FIRST_COMMENT_CALLS = 40;
+/** And of one API key, so that no single one takes every place. */
+export const FIRST_COMMENT_CALLS_PER_KEY = 10;
 const EVERY_CALLER = "every caller";
 const FIRST_COMMENT = "first comment";
 const fileCalls = new Map<string, number>();
@@ -373,7 +380,7 @@ export async function withFileSlot<T>(
     .some((item) => typeof item === "string" && isHttpUrl(item));
   if (client.allowLocalFiles || !(comment || holdsFiles(a))) return run();
   const slots: Array<[string, number]> = [[client.keyId, FILE_CALLS_PER_KEY], [EVERY_CALLER, FILE_CALLS]];
-  if (comment) slots.push([FIRST_COMMENT, FIRST_COMMENT_CALLS]);
+  if (comment) slots.push([FIRST_COMMENT, FIRST_COMMENT_CALLS], [`${FIRST_COMMENT} ${client.keyId}`, FIRST_COMMENT_CALLS_PER_KEY]);
   if (slots.some(([key, max]) => (fileCalls.get(key) ?? 0) >= max)) {
     throw new Error("Too many calls with files are running at the same time. Nothing was sent by this one: call it again in a few seconds.");
   }

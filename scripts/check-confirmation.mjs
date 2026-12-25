@@ -197,6 +197,38 @@ function assertPreview(r, label) {
   assert.equal(s.calls.length, 1);
   assert.equal(s.calls[0][1], "/uploadposts/dms/send");
   assert.equal(s.calls[0][2].body.confirmed, undefined, "confirmed never reaches the API");
+
+  // A WhatsApp read receipt or typing indicator runs at once; with a message in
+  // the same call the API sends it, so it is previewed.
+  const wa = { user: "marca", platform: "whatsapp", recipient_id: "+34600111222", message_id: "wamid.1" };
+  assertPreview(await s.call("send_dm", { ...wa, sender_action: "mark_read", message: "hola" }), "mark_read + message");
+  const typing = await s.call("send_dm", { ...wa, sender_action: "typing_on", template: { name: "promo", language: "es" } });
+  assertPreview(typing, "typing_on + template");
+  assert.match(typing.result.action, /template "promo"/);
+  assert.equal(s.calls.length, 1);
+  assert.equal((await s.call("send_dm", { ...wa, sender_action: "mark_read" })).isError, false);
+  assert.equal(s.calls.length, 2);
+
+  // Publishing a Flow while creating it is publishing; an id never picks another route.
+  assertPreview(await s.call("manage_whatsapp_flows", { user: "marca", action: "create", name: "f", categories: ["OTHER"], publish: true }), "flow create + publish");
+  assertPreview(await s.call("manage_whatsapp_flows", { user: "marca", action: "create", name: "f", categories: ["OTHER"], params: { publish: true } }), "flow create + params.publish");
+  const jump = await s.call("manage_whatsapp_flows", { user: "marca", action: "update", flow_id: "123/publish" });
+  assert.equal(jump.isError, true);
+  assert.equal(s.calls.length, 2);
+  await s.close();
+}
+
+// --- Pinterest Ads: a list of items spends like a single one ---------------------
+{
+  const s = await connect();
+  for (const args of [
+    { action: "create_campaign", params: { items: [{ name: "a" }, { name: "b", status: "ACTIVE", daily_spend_cap: 5 }] } },
+    { action: "update_campaign", campaign_id: "5", params: { items: [{ daily_spend_cap: 5 }] } },
+    { action: "api_post", endpoint: "bulk/upsert", params: { update: { campaigns: [{ id: "5", daily_spend_cap: 5 }] } } },
+  ]) assertPreview(await s.call("manage_pinterest_ads", args), JSON.stringify(args));
+  assert.equal(s.calls.length, 0);
+  const paused = await s.call("manage_pinterest_ads", { action: "create_campaign", params: { items: [{ name: "a", daily_spend_cap: 5 }] } });
+  assert.notEqual(paused.result?.status, "confirmation_required", "paused creations still run at once");
   await s.close();
 }
 

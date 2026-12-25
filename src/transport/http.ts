@@ -108,6 +108,12 @@ const MAX_BODY_BYTES = Math.floor(Number(process.env.UPLOAD_POST_MCP_MAX_BODY_MB
 // to the API as they are (audience lists, catalogs, WhatsApp Flows): of those
 // only their own fields count, not what the fields hold.
 const MAX_BODY_VALUES = 10_000;
+// A session keeps the client's `initialize` (name, version, capabilities) in
+// memory for as long as it lives. Real ones are well under 10 KB.
+const MAX_INITIALIZE_BYTES = 64 * 1024;
+// Listing calls one batch may carry. Each answer is hundreds of KB and stays in
+// memory until the client reads it.
+const MAX_LISTS_PER_BATCH = 4;
 const FREE_FORM_ARGUMENTS = new Set(["params", "body", "flow_json"]);
 // Raw API keys are checked against the API once before a session is built
 // for them (cached). Set to "false" to skip the check (e.g. offline testing).
@@ -544,6 +550,14 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
         sendTooManyValues(res);
         return false;
       }
+      if (total > MAX_INITIALIZE_BYTES && hasInitialize(body)) {
+        sendRefused(res, 413, `\`initialize\` is larger than ${MAX_INITIALIZE_BYTES / 1024} KB.`);
+        return false;
+      }
+      if (listCalls(body) > MAX_LISTS_PER_BATCH) {
+        sendRefused(res, 400, `One batch may list tools, prompts or resources at most ${MAX_LISTS_PER_BATCH} times.`);
+        return false;
+      }
       return true;
     };
 
@@ -952,18 +966,26 @@ function hasTooManyValues(body: unknown): boolean {
 }
 
 function sendTooManyValues(res: ServerResponse): void {
-  res.statusCode = 413;
+  sendRefused(res, 413, `Request has more than ${MAX_BODY_VALUES} list items and fields. Split it into several calls.`);
+}
+
+function sendRefused(res: ServerResponse, status: number, message: string): void {
+  res.statusCode = status;
   res.setHeader("content-type", "application/json");
-  res.end(
-    JSON.stringify({
-      jsonrpc: "2.0",
-      error: {
-        code: -32600,
-        message: `Request has more than ${MAX_BODY_VALUES} list items and fields. Split it into several calls.`,
-      },
-      id: null,
-    })
-  );
+  res.end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32600, message }, id: null }));
+}
+
+/** How many calls of a batch ask for a whole listing (tools/list, resources/list…). */
+function listCalls(body: unknown): number {
+  if (!Array.isArray(body)) return 0;
+  return body.filter((m) => /\/list$/.test(String((m as { method?: unknown } | null)?.method ?? "").slice(-40))).length;
+}
+
+/** The path without its trailing slashes. A loop: `/\/+$/` takes time quadratic to a run of slashes. */
+function withoutTrailingSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path[end - 1] === "/") end -= 1;
+  return path.slice(0, end);
 }
 
 /**
@@ -1181,7 +1203,7 @@ export function isLocalRequest(req: Pick<IncomingMessage, "headers" | "socket">)
 }
 
 function isOpenAiAppsChallengePath(url: string): boolean {
-  const path = requestPath(url).replace(/\/+$/, "");
+  const path = withoutTrailingSlashes(requestPath(url));
   return path === OPENAI_APPS_CHALLENGE_PATH;
 }
 
@@ -1191,7 +1213,7 @@ function museChallengeToken(): string {
 
 function isMuseChallengePath(url: string): boolean {
   const token = museChallengeToken();
-  return !!token && requestPath(url).replace(/\/+$/, "") === `${MUSE_CHALLENGE_PREFIX}${token}`;
+  return !!token && withoutTrailingSlashes(requestPath(url)) === `${MUSE_CHALLENGE_PREFIX}${token}`;
 }
 
 function sendMuseChallenge(res: ServerResponse, method: string): void {

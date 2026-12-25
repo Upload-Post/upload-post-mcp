@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ignoredPlatformOptions } from "./sdk-options.js";
 import { ok } from "./schemas.js";
+import { mergeArgs } from "./tools/resource.js";
 import { describeAdsAction } from "./tools/ads.js";
 import { describeTiktokAdsAction } from "./tools/tiktok_ads.js";
 import { describePinterestAdsAction } from "./tools/pinterest_ads.js";
@@ -124,6 +125,14 @@ const autodmStart = (a: Args): string => {
 /** Bluesky sender actions that change nothing the other person sees run without a preview. */
 const SILENT_SENDER_ACTIONS = new Set(["mark_seen", "mark_read", "mute", "unmute"]);
 
+/** What send_dm can send besides a read receipt or a typing indicator. */
+const DM_CONTENT = [
+  "message", "attachments", "template", "reaction", "buttons", "list", "cta_url", "location", "contacts", "flow", "carousel",
+  "location_request", "call_button",
+];
+const hasContent = (a: Args): boolean =>
+  DM_CONTENT.some((field) => a[field] !== undefined && a[field] !== null && a[field] !== "" && a[field] !== false);
+
 const sendDm = (a: Args): string | undefined => {
   const platform = str(a.platform ?? "instagram");
   const network =
@@ -137,9 +146,13 @@ const sendDm = (a: Args): string | undefined => {
             ? "Messenger"
             : "Instagram";
   const to = a.recipient_id !== undefined ? `recipient ${str(a.recipient_id)}` : `conversation ${str(a.conversation_id)}`;
-  const action = typeof a.sender_action === "string" ? a.sender_action : undefined;
-  // WhatsApp read receipts and typing change nothing the person reads.
-  if (platform === "whatsapp" && (action === "mark_read" || action === "typing_on")) return undefined;
+  let action = typeof a.sender_action === "string" ? a.sender_action : undefined;
+  // WhatsApp read receipts and typing change nothing the person reads, but the
+  // API also sends whatever message comes in the same call.
+  if (platform === "whatsapp" && (action === "mark_read" || action === "typing_on")) {
+    if (!hasContent(a)) return undefined;
+    action = undefined;
+  }
   // So do Messenger's typing indicator and read receipt.
   if (platform === "facebook" && (action === "typing_on" || action === "typing_off" || action === "mark_seen")) return undefined;
   if (platform === "whatsapp" && !action && a.reaction !== undefined) {
@@ -228,8 +241,9 @@ export const GATES: Record<string, Gate> = {
     },
   },
   manage_whatsapp_flows: {
-    only: "`publish`, `deprecate` and `delete`",
+    only: "`publish`, `deprecate`, `delete` and `create` with `publish: true`",
     describe: (a) => {
+      if (a.action === "create" && mergeArgs(a).publish) return `Creates the WhatsApp Flow "${str(mergeArgs(a).name ?? "")}" of profile "${str(a.user)}" and publishes it at once; once published it cannot be edited or deleted, only deprecated.`;
       if (a.action === "publish") return `Publishes WhatsApp Flow ${str(a.flow_id)} of profile "${str(a.user)}"; once published it cannot be edited or deleted, only deprecated.`;
       if (a.action === "deprecate") return `Deprecates WhatsApp Flow ${str(a.flow_id)} of profile "${str(a.user)}"; it can no longer be sent.`;
       if (a.action === "delete") return `Deletes the draft WhatsApp Flow ${str(a.flow_id)} of profile "${str(a.user)}".`;
