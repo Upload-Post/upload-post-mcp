@@ -6,6 +6,8 @@
  *     server being built for it and without pushing a live session out of
  *     the cache; a 401 still comes first when there is no credential;
  *   - /mcp. and /mcp/ (with or without a query) are the MCP endpoint too;
+ *   - / is the MCP endpoint too, and a GET without a session there is still
+ *     the redirect to the landing page;
  *   - a new GET stream of a session replaces the previous one (no 409), and
  *     server messages go to the new one.
  *   - a request with more than 10,000 list items and fields gets a 413. The
@@ -141,7 +143,7 @@ async function main() {
   assert.equal(await cachedSessions(), 2);
 
   // The endpoint URL pasted with a trailing dot or slash, or with a query.
-  for (const path of ["/mcp.", "/mcp/", "/mcp?source=x", "/mcp.?source=x", "/mcp/?source=x"]) {
+  for (const path of ["/mcp.", "/mcp/", "/mcp?source=x", "/mcp.?source=x", "/mcp/?source=x", "/", "/?source=x"]) {
     r = await call("POST", path, { ...ACCEPT, ...auth }, initialize);
     assert.equal(r.status, 200, `${path}: ${r.body}`);
     const sid = r.headers["mcp-session-id"];
@@ -158,6 +160,32 @@ async function main() {
     r = await call("POST", path, { ...ACCEPT, ...auth }, initialize);
     assert.equal(r.status, 404, path);
   }
+
+  // The server's URL pasted without /mcp: visitors keep the redirect whatever
+  // they accept, a client with a session gets its stream and can end it.
+  for (const method of ["GET", "HEAD"]) {
+    for (const path of ["/", "/?source=x"]) {
+      for (const accept of ["text/html", "text/event-stream"]) {
+        r = await call(method, path, { accept });
+        assert.equal(r.status, 301, `${method} ${path}`);
+        assert.equal(r.headers.location, "https://www.upload-post.com/mcp");
+        assert.equal(r.headers["cache-control"], "public, max-age=86400");
+      }
+    }
+  }
+  r = await call("POST", "/", ACCEPT, initialize);
+  assert.equal(r.status, 401, r.body);
+  r = await call("POST", "/", { ...ACCEPT, ...auth }, initialize);
+  assert.equal(r.status, 200, r.body);
+  const rootSession = { ...auth, "mcp-session-id": r.headers["mcp-session-id"], "mcp-protocol-version": "2025-03-26" };
+  const rootStream = await openStream({ accept: "text/event-stream", ...rootSession }, "/");
+  assert.equal(rootStream.status, 200);
+  assert.match(String(rootStream.res.headers["content-type"]), /text\/event-stream/);
+  rootStream.res.destroy();
+  r = await call("GET", "/", { accept: "text/event-stream", "mcp-session-id": rootSession["mcp-session-id"] });
+  assert.equal(r.status, 401, "a session id alone is not a credential on / either");
+  r = await call("DELETE", "/", rootSession);
+  assert.equal(r.status, 200, r.body);
 
   // A second GET stream of a session replaces the first one (a client that
   // reconnects after losing it) instead of getting 409.
@@ -259,9 +287,9 @@ async function main() {
   assert.equal(r.status, 413, r.body);
 }
 
-function openStream(headers) {
+function openStream(headers, path = "/mcp") {
   return new Promise((resolve, reject) => {
-    const req = request({ host: "127.0.0.1", port: mcpPort, path: "/mcp", method: "GET", headers }, (res) => {
+    const req = request({ host: "127.0.0.1", port: mcpPort, path, method: "GET", headers }, (res) => {
       const ended = new Promise((done) => res.on("close", done));
       res.on("data", () => {});
       resolve({ status: res.statusCode, res, ended });

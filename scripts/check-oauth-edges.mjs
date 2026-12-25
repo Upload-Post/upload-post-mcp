@@ -76,6 +76,17 @@ async function main() {
     assert.equal(JSON.parse(r.body).resource, `${process.env.OAUTH_ISSUER}/mcp`, path);
   }
 
+  // The URL without /mcp gets the same challenge as /mcp, so the metadata (and
+  // the resource it names) is one for both.
+  const challenges = [];
+  for (const path of ["/mcp", "/"]) {
+    const r = await call("POST", path, { "content-type": "application/json" }, "{}");
+    assert.equal(r.status, 401, path);
+    challenges.push(r.headers["www-authenticate"]);
+  }
+  assert.match(challenges[0], /resource_metadata="[^"]+\/\.well-known\/oauth-protected-resource"/);
+  assert.equal(challenges[1], challenges[0]);
+
   // /token with client credentials in Authorization: Basic (RFC 6749 §2.3.1:
   // each part form-urlencoded, then base64). A public client: secret ignored.
   const form = "grant_type=refresh_token&refresh_token=rt";

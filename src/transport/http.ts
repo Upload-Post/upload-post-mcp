@@ -135,7 +135,10 @@ const AUTH_FAIL_PROBE_MS = Number(process.env.UPLOAD_POST_MCP_AUTH_FAIL_PROBE_S 
 // private address, i.e. a local reverse proxy), "true" or "false".
 const TRUST_PROXY = (process.env.UPLOAD_POST_MCP_TRUST_PROXY ?? "auto").toLowerCase();
 
-const MCP_PATHS = new Set(["/mcp", "/mcp.", "/mcp/"]);
+// "/" is the server's URL pasted without /mcp: sign-in works from there (the
+// OAuth metadata hangs off the origin), then every call got a 404 (ticket
+// 11395). Browsers and crawlers on "/" still get the redirect below.
+const MCP_PATHS = new Set(["/mcp", "/mcp.", "/mcp/", "/"]);
 
 const OPENAI_APPS_CHALLENGE_PATH = "/.well-known/openai-apps-challenge";
 
@@ -408,7 +411,12 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
     // ----- Root: send browsers/crawlers to the marketing page -------------
     // The MCP endpoint lives at /mcp (below); the bare domain used to 404.
     // A 301 hands the exact-match domain's SEO weight to the landing page.
-    if ((method === "GET" || method === "HEAD") && (url === "/" || url.startsWith("/?"))) {
+    // A GET with a session id is a client opening its stream, not a visitor.
+    if (
+      (method === "GET" || method === "HEAD") &&
+      (url === "/" || url.startsWith("/?")) &&
+      req.headers["mcp-session-id"] === undefined
+    ) {
       res.statusCode = 301;
       res.setHeader("location", "https://www.upload-post.com/mcp");
       res.setHeader("cache-control", "public, max-age=86400");
