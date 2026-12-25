@@ -15,7 +15,13 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 type CallHandler = (request: unknown, extra: unknown) => Promise<unknown>;
 
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+// Bounded on both sides of the @: this runs on the server's only thread, over
+// text that echoes what the caller sent, and an open-ended `+` costs time
+// quadratic to its length.
+const EMAIL = /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,24}/g;
+// How much of an error is looked at. A validation error repeats the caller's own
+// value, which may be as long as the request body allows.
+const MAX_ERROR_CHARS = 4000;
 
 export interface ToolErrorSummary {
   kind: string;
@@ -23,7 +29,8 @@ export interface ToolErrorSummary {
   excerpt: string;
 }
 
-export function summarizeToolError(text: string): ToolErrorSummary {
+export function summarizeToolError(fullText: string): ToolErrorSummary {
+  const text = fullText.slice(0, MAX_ERROR_CHARS);
   const status = /failed \((\d{3})\)/.exec(text)?.[1];
   // The API's own error code; validation errors carry zod's, which says less
   // than the kind.

@@ -60,10 +60,13 @@ export interface UsageTelemetryOptions {
 const DEFAULT_FLUSH_MS = 60_000;
 const DEFAULT_MAX_BUCKETS = 20_000;
 const DEFAULT_BATCH_SIZE = 2_500;
+// The client writes its own name, as long as the request body allows, and the
+// patterns below run on the server's only thread.
+const MAX_CLIENT_CHARS = 300;
 
 function matchClientFamily(value: string): ClientFamily | null {
   if (!value) return null;
-  const s = value.toLowerCase();
+  const s = value.slice(0, MAX_CLIENT_CHARS).toLowerCase();
   // Codex must be checked before ChatGPT because Codex sends "openai-mcp (Codex)".
   if (/\bcodex\b|codex-mcp|openai.*codex/.test(s)) return "codex";
   if (/openai-mcp|chatgpt|\bopenai\b/.test(s)) return "chatgpt";

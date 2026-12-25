@@ -370,11 +370,15 @@ async function mintConnectLink(
 
 type ConnectErrorKind = "unknown_profile" | "platform_not_connected" | "reconnect";
 
-/** Classify an Upload-Post error message that the user can fix by connecting. */
+/**
+ * Classify an Upload-Post error message that the user can fix by connecting.
+ * The platform names are bounded: the message may repeat a long caption, and an
+ * open-ended `+` costs time quadratic to its length.
+ */
 export function classifyConnectError(message: string): ConnectErrorKind | undefined {
   if (/not associated with any profile|PROFILE_NOT_FOUND/i.test(message)) return "unknown_profile";
   if (
-    /None of the requested platforms are valid|has no [\w ]+ account configured|not found in user accounts|profile_platform_not_configured|No [\w ]+ accounts? connected/i.test(
+    /None of the requested platforms are valid|has no [\w ]{1,60} account configured|not found in user accounts|profile_platform_not_configured|No [\w ]{1,60} accounts? connected/i.test(
       message
     )
   ) {
