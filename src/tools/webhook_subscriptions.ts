@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { redactSecrets } from "../api_guard.js";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
@@ -58,12 +58,12 @@ export function registerWebhookSubscriptionTools(
         "Each one has id, url, events, profile_username (null = every profile), source, name, status active|disabled, disabled_reason (endpoint_gone, failing_too_long, blocked_url, profile_removed), last_delivery_at and health (consecutive_failures, last_failure). " +
         "With `subscription_id` it returns just that one. To see what was sent to a subscription use list_webhook_deliveries. " +
         DISABLED_NOTE,
-      inputSchema: {
+      inputSchema: z.object({
         subscription_id: subscriptionIdField.optional(),
         status: z.enum(["active", "disabled"]).optional().describe("Only active or only disabled subscriptions."),
         source: z.string().optional().describe("Only subscriptions with this source label, e.g. 'n8n'."),
         url: z.string().optional().describe("Only subscriptions to exactly this URL."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "List webhook subscriptions",
@@ -89,7 +89,7 @@ export function registerWebhookSubscriptionTools(
         "The first delivery can take about a minute; failed deliveries are retried and show up in list_webhook_deliveries. At most 10 active subscriptions per account (409 subscription_limit_reached). Team members cannot create them (403 team_member_forbidden). " +
         "Events: " + SUBSCRIPTION_EVENTS.join(", ") + "; also youtube_video_published / youtube_video_updated the post approval events (post_approval_requested, post_approved, post_rejected, post_approval_expired) and the phone number events (sms_received, call_received, voicemail_received, phone_number_activated, phone_number_declined, phone_number_released, phone_number_port_out, phone_number_kyc_comment, phone_number_kyc_resubmitted) while those features are on for the account. " +
         DISABLED_NOTE,
-      inputSchema: {
+      inputSchema: z.object({
         url: z.string().url().max(2048).describe("Public https URL that will receive the events."),
         events: z
           .array(z.string().min(1))
@@ -103,7 +103,7 @@ export function registerWebhookSubscriptionTools(
           .optional()
           .describe("Label of the integration creating it (a-z, 0-9, _ . -), e.g. 'n8n'."),
         name: z.string().max(100).optional().describe("Free label shown in the dashboard."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Create a webhook subscription",
@@ -123,7 +123,7 @@ export function registerWebhookSubscriptionTools(
       description:
         "Delete a webhook subscription: Upload-Post stops sending to it right away. The account webhook and other subscriptions are not touched. A second delete answers 404 not_found. " +
         DISABLED_NOTE,
-      inputSchema: { subscription_id: subscriptionIdField },
+      inputSchema: z.object({ subscription_id: subscriptionIdField }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Delete a webhook subscription",
@@ -147,10 +147,10 @@ export function registerWebhookSubscriptionTools(
         "Send one signed sample event to a subscription now, with the keys of the real event and `test: true`. `ok` is true when the destination answered with a status below 400 (a redirect counts as delivered). Logged as a test delivery: never retried and never counted towards disabling the subscription. " +
         "409 subscription_disabled or blocked_url; 400 invalid_event when `event` is not one of the subscription's events. " +
         DISABLED_NOTE,
-      inputSchema: {
+      inputSchema: z.object({
         subscription_id: subscriptionIdField,
         event: z.string().optional().describe("Which of the subscription's events to sample. Default: its first event."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Test a webhook subscription",
@@ -181,7 +181,7 @@ export function registerWebhookSubscriptionTools(
         "get_profile / set_profile (webhook_url; webhook_events {event: true|false}, omitted = every event, null = back to every event) / remove_profile (its events go back to the account webhook): need `profile_username`. " +
         "webhook_events names: upload_completed, social_account_connected, social_account_disconnected, social_account_reauth_required, dm_received, comment_received and the others listed in create_webhook_subscription; the phone number events (sms_received, call_received, voicemail_received, phone_number_activated, phone_number_declined, phone_number_released, phone_number_port_out, phone_number_kyc_comment, phone_number_kyc_resubmitted) are sent only when listed by name. " +
         "Team members cannot change where the owner's events go (403).",
-      inputSchema: {
+      inputSchema: z.object({
         action: z.enum([
           "get_account",
           "set_account",
@@ -194,15 +194,15 @@ export function registerWebhookSubscriptionTools(
         profile_username: z.string().optional().describe("get_profile / set_profile / remove_profile: the Upload-Post profile."),
         webhook_url: z.string().url().optional().describe("set_account / set_profile: public https URL that receives the events."),
         webhook_events: z
-          .union([z.array(z.string()), z.record(z.boolean())])
+          .union([z.array(z.string()), z.record(z.string(), z.boolean())])
           .nullable()
           .optional()
           .describe("set_account: list of event names (omitted = every event). set_profile: {event: true|false}, or null to go back to every event."),
         params: z
-          .record(z.unknown())
+          .record(z.string(), z.unknown())
           .optional()
           .describe("Other fields with the API's names: set_account channels {webhook: bool, telegram: bool} and telegram_chat_id; test_account platform, media_type, title, caption, profile_username."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Manage webhook settings",

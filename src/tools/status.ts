@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
@@ -71,9 +71,9 @@ export function registerStatusTools(
       title: "Get async upload status",
       description:
         "Check the status of an async upload by `request_id`. Poll this until `status` is 'success' or 'failed'.",
-      inputSchema: {
+      inputSchema: z.object({
         requestId: z.string(),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Get async upload status",
@@ -93,9 +93,9 @@ export function registerStatusTools(
       title: "Get scheduled job status",
       description:
         "Check the status of a scheduled or queued upload by `job_id`. Use this for posts created with `addToQueue` or `scheduledDate`.",
-      inputSchema: {
+      inputSchema: z.object({
         jobId: z.string(),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Get scheduled job status",
@@ -114,7 +114,7 @@ export function registerStatusTools(
     {
       title: "Get upload history",
       description: "Paginated history of uploads across all profiles.",
-      inputSchema: {
+      inputSchema: z.object({
         page: z.number().int().positive().optional(),
         limit: z
           .number()
@@ -123,7 +123,7 @@ export function registerStatusTools(
           .max(100)
           .optional()
           .describe("Items per page. The API pages in 10, 20, 50 or 100, so other values are rounded up to the next of those. Defaults to 10."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Get upload history",
@@ -146,7 +146,7 @@ export function registerStatusTools(
       title: "Get recent media from connected accounts",
       description:
         "Retrieve recent media (videos, photos, text posts) pulled directly from a profile's connected social accounts. Supports instagram, tiktok, youtube, linkedin, facebook, x, threads, pinterest, bluesky, reddit and twitch (past broadcasts); not discord or telegram. Useful for browsing what already exists on a platform before posting more. Paginated: the response carries `pagination` = { limit, next_cursor, has_more }; pass `next_cursor` back as `cursor` for the next page (the last page returns next_cursor null and has_more false).",
-      inputSchema: {
+      inputSchema: z.object({
         user: z.string().optional().describe("Profile username to scope the query to."),
         platform: z.string().optional().describe("Restrict to a single platform key."),
         page_urn: z
@@ -170,7 +170,7 @@ export function registerStatusTools(
           .describe(
             "Opaque cursor from a previous response's `pagination.next_cursor`. LinkedIn does not support cursors — passing one there fails with HTTP 400; use `limit` alone on LinkedIn.",
           ),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Get recent media from connected accounts",

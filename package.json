@@ -1,6 +1,6 @@
 {
   "name": "@upload-post/mcp",
-  "version": "0.47.4",
+  "version": "0.48.0",
   "mcpName": "com.upload-post/mcp",
   "description": "Official Model Context Protocol (MCP) server for Upload-Post — publish, schedule, analyze and manage social media across TikTok, Instagram, YouTube, LinkedIn, Facebook, Pinterest, Threads, Reddit, Bluesky, X and more from any MCP-compatible AI agent (Claude Desktop, Claude Code, Cursor, ...).",
   "license": "MIT",
@@ -24,7 +24,7 @@
     "check": "node scripts/run-checks.mjs"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "keywords": [
     "mcp",
@@ -57,13 +57,16 @@
   },
   "author": "Upload-Post <info@upload-post.com>",
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@modelcontextprotocol/core": "^2.6.0",
+    "@modelcontextprotocol/node": "^2.1.3",
+    "@modelcontextprotocol/server": "^2.6.0",
     "axios": "^1.7.7",
     "form-data": "^4.0.1",
     "upload-post": "^2.37.0",
-    "zod": "^3.23.8"
+    "zod": "^4.2.0"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "^2.6.0",
     "@types/node": "^20.14.0",
     "typescript": "^5.5.0"
   }

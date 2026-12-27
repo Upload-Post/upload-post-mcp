@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
+import { compactToolSchemas } from "./list_schemas.js";
 import { logToolErrors } from "./tool_error_log.js";
 import { installRateLimitBackoff } from "./rate_limit.js";
 import { PACKAGE_VERSION, UploadPostMcpClient } from "./client.js";
@@ -101,6 +102,17 @@ const SERVER_INFO = {
   ],
 };
 
+// How long a 2026-07-28 client may reuse these answers. `private`: they depend on
+// which client asks (ChatGPT, MCP Apps hosts), so no shared cache may keep them.
+const MINUTE_MS = 60_000;
+const CACHE_HINTS = {
+  "server/discover": { ttlMs: 60 * MINUTE_MS, cacheScope: "private" },
+  "tools/list": { ttlMs: 10 * MINUTE_MS, cacheScope: "private" },
+  "resources/list": { ttlMs: 10 * MINUTE_MS, cacheScope: "private" },
+  "resources/templates/list": { ttlMs: 10 * MINUTE_MS, cacheScope: "private" },
+  "resources/read": { ttlMs: 10 * MINUTE_MS, cacheScope: "private" },
+} as const;
+
 const UPGRADE_LINK_SENTENCE = ", and give them the upgrade link " + UPGRADE_URL;
 
 const serverInstructions = (tiktokUpgradeLink: string): string =>
@@ -112,13 +124,14 @@ const serverInstructions = (tiktokUpgradeLink: string): string =>
     " " +
     "If a tool fails in a way you cannot understand, behaves differently from its description, or you need something no tool offers, tell the Upload-Post team once with the send_feedback tool when you have it (describe the API, never the user's content or credentials), then carry on helping the user.";
 
-const SERVER_OPTIONS = { instructions: serverInstructions(UPGRADE_LINK_SENTENCE) };
+const SERVER_OPTIONS = { instructions: serverInstructions(UPGRADE_LINK_SENTENCE), cacheHints: CACHE_HINTS };
 // ChatGPT's scanner holds every newer version of these instructions without a
 // reason ("need further review", 2026-12-18; without the pricing URL too), and a
 // held version blocks the updates of the tools it mentions. ChatGPT gets the text
 // OpenAI approved; the rest reaches it in the tool descriptions and answers
 // (next_step when an upload is refused, the X allowance notes).
 const CHATGPT_SERVER_OPTIONS = {
+  cacheHints: CACHE_HINTS,
   instructions:
     "Tools for publishing, scheduling, analyzing and managing social media posts via Upload-Post (TikTok, Instagram, YouTube, LinkedIn, Facebook, Pinterest, Threads, Reddit, Bluesky, X, Google Business, Discord, Telegram). Async uploads return a request_id — poll get_status until success. " +
     "Before publishing, call list_users to get the exact profile name (`user`) and see which platforms are connected; never invent a profile name. " +
@@ -292,7 +305,7 @@ function buildTemplate(profile: ClientProfile | undefined, allowLocalFiles: bool
 
   // Pre-compute the JSON-Schema-serialized tools/list response once per
   // surface instead of running zod->json-schema on 150 tools per request.
-  const cachedToolsList = listTools({ method: "tools/list", params: {} }, {});
+  const cachedToolsList = Promise.resolve(listTools({ method: "tools/list", params: {} }, {})).then(compactToolSchemas);
 
   return {
     registeredTools: internals._registeredTools,
@@ -371,8 +384,12 @@ export function buildServer(
   const handlers = (
     server.server as unknown as { _requestHandlers: Map<string, RequestHandler> }
   )._requestHandlers;
-  handlers.set("tools/list", () => currentTemplate.cachedToolsList);
+  handlers.set("tools/list", (_req, extra) => {
+    profileFromRequest(extra);
+    return currentTemplate.cachedToolsList;
+  });
   const callTool: RequestHandler = async (req, extra) => {
+    profileFromRequest(extra);
     const result = await sessionStore.run({ client, ctx }, () => currentTemplate.callTool(req, extra));
     if (!isChatGpt(ctx)) return result;
     return answerForChatGpt(result, (req as { params?: { arguments?: unknown } } | undefined)?.params?.arguments);
@@ -407,24 +424,38 @@ export function buildServer(
         }
       : callTool
   );
-  handlers.set("resources/list", (req, extra) =>
-    sessionStore.run({ client, ctx }, () =>
+  handlers.set("resources/list", (req, extra) => {
+    profileFromRequest(extra);
+    return sessionStore.run({ client, ctx }, () =>
       currentTemplate.listResources ? currentTemplate.listResources(req, extra) : { resources: [] }
-    )
-  );
-  handlers.set("resources/templates/list", (req, extra) =>
-    sessionStore.run({ client, ctx }, () =>
+    );
+  });
+  handlers.set("resources/templates/list", (req, extra) => {
+    profileFromRequest(extra);
+    return sessionStore.run({ client, ctx }, () =>
       currentTemplate.listResourceTemplates
         ? currentTemplate.listResourceTemplates(req, extra)
         : { resourceTemplates: [] }
-    )
-  );
-  handlers.set("resources/read", (req, extra) =>
-    sessionStore.run({ client, ctx }, () => {
+    );
+  });
+  handlers.set("resources/read", (req, extra) => {
+    profileFromRequest(extra);
+    return sessionStore.run({ client, ctx }, () => {
       if (!currentTemplate.readResource) throw new Error("No resources registered");
       return currentTemplate.readResource(req, extra);
-    })
-  );
+    });
+  });
+
+  // MCP 2026-07-28 has no `initialize`: over stdio, where the server is built
+  // before the client says a word, each request carries what it is.
+  function profileFromRequest(extra: unknown): void {
+    const envelope = (extra as { mcpReq?: { envelope?: Record<string, unknown> } } | undefined)?.mcpReq?.envelope;
+    if (!envelope || clientInfo) return;
+    applyProfile({
+      ...(envelope["io.modelcontextprotocol/clientInfo"] as ClientInfoLike | undefined),
+      capabilities: envelope["io.modelcontextprotocol/clientCapabilities"],
+    });
+  }
 
   const applyProfile = (info: ClientInfoLike | undefined): void => {
     const profile = detectClientProfile(info);

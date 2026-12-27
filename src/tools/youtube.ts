@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
 import { apiConfirmField, callRoute, mergeArgs, paramsField, type Route } from "./resource.js";
@@ -149,11 +149,11 @@ export function registerYoutubeTools(server: McpServer, client: UploadPostMcpCli
           "caption_download (caption_id, tfmt srt|vtt|sbv|scc|ttml, tlang to machine-translate, video_id; own videos only, 200 units, the same download within 10 minutes is free); abuse_reasons (hl: the reason ids report_abuse takes). " +
         YOUTUBE_AVAILABILITY("videos and quota") +
         YOUTUBE_QUOTA,
-      inputSchema: {
+      inputSchema: z.object({
         action: actionEnum(READ_ROUTES),
         user: z.string().optional().describe("Upload-Post profile name with YouTube connected (not needed for quota and catalogs)."),
         params: paramsField("See the description for each action's fields."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Read YouTube", readOnlyHint: true, openWorldHint: true, destructiveHint: false },
     },
@@ -170,14 +170,14 @@ export function registerYoutubeTools(server: McpServer, client: UploadPostMcpCli
         "set_image / replace_image (playlist_id, image_url: square JPEG or PNG; replace needs `confirm`), delete_image (needs `confirm`). " +
         YOUTUBE_AVAILABILITY("") +
         YOUTUBE_QUOTA,
-      inputSchema: {
+      inputSchema: z.object({
         action: actionEnum(PLAYLIST_ROUTES),
         user: userField,
         playlist_id: idField("The playlist (every action but create)."),
         item_id: idField("update_video / remove_video: the playlist item id from youtube_read playlist_items (not the video id)."),
         params: paramsField("See the description for each action's fields."),
         confirm: apiConfirmField,
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: writeAnnotations("Manage YouTube playlists"),
     },
@@ -193,13 +193,13 @@ export function registerYoutubeTools(server: McpServer, client: UploadPostMcpCli
         "moderate (comment_ids up to 50, status published|heldForReview|rejected, ban_author; rejected or banning needs `confirm`). Read them with youtube_read comments. " +
         YOUTUBE_AVAILABILITY("") +
         YOUTUBE_QUOTA,
-      inputSchema: {
+      inputSchema: z.object({
         action: actionEnum(COMMENT_ROUTES),
         user: userField,
         comment_id: idField("edit / delete: the comment."),
         params: paramsField("See the description for each action's fields."),
         confirm: apiConfirmField,
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: writeAnnotations("Manage YouTube comments"),
     },
@@ -217,14 +217,14 @@ export function registerYoutubeTools(server: McpServer, client: UploadPostMcpCli
         "subscribe (channel_id) and unsubscribe (subscription_id from youtube_read subscriptions). " +
         YOUTUBE_AVAILABILITY("") +
         YOUTUBE_QUOTA,
-      inputSchema: {
+      inputSchema: z.object({
         action: actionEnum(CHANNEL_ROUTES),
         user: userField,
         section_id: idField("update_section / delete_section: the section."),
         subscription_id: idField("unsubscribe: the subscription id."),
         params: paramsField("See the description for each action's fields."),
         confirm: apiConfirmField,
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: writeAnnotations("Manage the YouTube channel"),
     },
@@ -241,14 +241,14 @@ export function registerYoutubeTools(server: McpServer, client: UploadPostMcpCli
           "report_abuse (video_id, reason_id and secondary_reason_id from youtube_read abuse_reasons, comments, language; reports someone's video to YouTube as the channel, cannot be withdrawn, needs `confirm`, 50 units and a daily limit per channel). " +
         YOUTUBE_AVAILABILITY("set_thumbnail") +
         YOUTUBE_QUOTA,
-      inputSchema: {
+      inputSchema: z.object({
         action: actionEnum(VIDEO_ROUTES),
         user: userField,
         video_id: idField("rate / set_thumbnail / upload_caption / report_abuse: the video."),
         caption_id: idField("update_caption / delete_caption: the track id from youtube_read captions."),
         params: paramsField("See the description for each action's fields."),
         confirm: apiConfirmField,
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: writeAnnotations("Manage YouTube videos"),
     },
@@ -268,7 +268,7 @@ export function registerYoutubeTools(server: McpServer, client: UploadPostMcpCli
           "chat moderators and bans (broadcast_id or live_chat_id; 200 units each): add_moderator (channel_id), remove_moderator (moderator_id from youtube_read live_moderators, needs `confirm`), ban_user (channel_id, type permanent|temporary, duration_seconds for temporary; needs `confirm`), unban_user (ban_id). " +
         YOUTUBE_AVAILABILITY("") +
         YOUTUBE_QUOTA,
-      inputSchema: {
+      inputSchema: z.object({
         action: actionEnum(LIVE_ROUTES),
         user: userField,
         broadcast_id: idField("The broadcast (update, delete, bind, transition, insert_cuepoint; or the chat to write to)."),
@@ -278,7 +278,7 @@ export function registerYoutubeTools(server: McpServer, client: UploadPostMcpCli
         ban_id: idField("unban_user: the ban id returned by ban_user."),
         params: paramsField("See the description for each action's fields."),
         confirm: apiConfirmField,
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: writeAnnotations("Manage YouTube live"),
     },

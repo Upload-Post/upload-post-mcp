@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { writeFile, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { isChatGpt, localFileGuidance, showsMcpAppsViews, type SessionContext } from "../client_profile.js";
 import type { UploadPostMcpClient } from "../client.js";
 import { safeUpload } from "../connect.js";
@@ -1202,7 +1202,7 @@ export function registerUploadTools(
     {
       title: "Upload text post",
       description: UPLOAD_TEXT_DESCRIPTION,
-      inputSchema: {
+      inputSchema: z.object({
         title: z.string().describe("Post text / caption."),
         user: z.string(),
         platforms: z
@@ -1215,7 +1215,7 @@ export function registerUploadTools(
           .describe("Generic link preview URL (LinkedIn, Bluesky, Facebook)."),
         ...schedulingFields,
         platformOptions: TextPlatformOptions.optional(),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Upload text post",
@@ -1307,17 +1307,17 @@ export function registerUploadTools(
       }
       uploadVideoTool.update({
         description: uploadVideoDescriptionOther(profileCtx),
-        paramsSchema: uploadVideoShape(VIDEO_PATH_OR_URL_DESCRIPTION_OTHER),
+        paramsSchema: z.object(uploadVideoShape(VIDEO_PATH_OR_URL_DESCRIPTION_OTHER)),
         _meta: withoutFileParams(uploadVideoTool._meta),
       });
       uploadPhotosTool.update({
         description: uploadPhotosDescriptionOther(profileCtx),
-        paramsSchema: uploadPhotosShape(),
+        paramsSchema: z.object(uploadPhotosShape()),
         _meta: withoutFileParams(uploadPhotosTool._meta),
       });
       uploadDocumentTool.update({
         description: UPLOAD_DOCUMENT_DESCRIPTION,
-        paramsSchema: uploadDocumentShape(),
+        paramsSchema: z.object(uploadDocumentShape()),
         _meta: withoutFileParams(uploadDocumentTool._meta),
       });
       uploadTextTool.update({

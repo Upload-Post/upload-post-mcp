@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
 import { genericResultOutputSchema, safe, withOthersTextNote } from "../schemas.js";
@@ -28,7 +28,7 @@ export function registerWebhookTools(
         "Use it to find out whether an event reached the user's server: each delivery has `status` (pending = waiting for a retry, delivered, failed, cancelled), `attempt_count` / `max_attempts`, `last_status_code` or `last_error` (timeout, connection_error, HTTP nnn), every attempt in `attempts`, and `next_attempt_at`. " +
         "Failed deliveries (timeout, connection error, 5xx, 408, 429) are retried automatically up to 6 attempts in about 8.5 hours; other 4xx answers are final. Test sends are marked `test: true` and never retried. " +
         "The event body is left out unless `include_payload` is true; get_webhook_delivery returns one delivery with its body. Paginated with `page` (up to 50) and `limit`; the response carries `total` and `has_more`.",
-      inputSchema: {
+      inputSchema: z.object({
         status: z
           .enum(["pending", "delivered", "failed", "cancelled"])
           .optional()
@@ -71,7 +71,7 @@ export function registerWebhookTools(
           .max(50)
           .optional()
           .describe("Page number, 1-50. Default 1. To look further back, narrow the list with status, event or request_id."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "List webhook deliveries",
@@ -95,7 +95,7 @@ export function registerWebhookTools(
       title: "Get a webhook delivery",
       description:
         "One outgoing webhook delivery with all its attempts and the exact JSON body (`payload`) that was signed and sent. 404 when the id is unknown, older than 7 days or belongs to another account.",
-      inputSchema: { delivery_id: deliveryIdField },
+      inputSchema: z.object({ delivery_id: deliveryIdField }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Get a webhook delivery",
@@ -119,7 +119,7 @@ export function registerWebhookTools(
       description:
         "Send a past webhook delivery again, now, with the same body, to the webhook URL configured TODAY for that account or profile. It goes out as a new delivery with its own `delivery_id` (its `redelivery_of` and the X-Upload-Post-Redelivery-Of header name the original), and is retried like any other if it fails. The receiver gets the event a second time, so only redeliver events it missed. " +
         "409 when there is nowhere to send it (`reason`: webhook_removed, event_unsubscribed, blocked_url, or for a webhook subscription's delivery subscription_removed / subscription_disabled); 404 when the delivery is unknown or older than 7 days.",
-      inputSchema: { delivery_id: deliveryIdField },
+      inputSchema: z.object({ delivery_id: deliveryIdField }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Redeliver a webhook",

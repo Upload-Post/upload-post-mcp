@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
@@ -11,9 +11,9 @@ export function registerQueueTools(server: McpServer, client: UploadPostMcpClien
     {
       title: "Get queue settings",
       description: "Posting queue configuration (slots per day, time windows, timezone).",
-      inputSchema: {
+      inputSchema: z.object({
         profile_username: z.string().optional(),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Get queue settings",
@@ -37,7 +37,7 @@ export function registerQueueTools(server: McpServer, client: UploadPostMcpClien
       title: "Update queue settings",
       description:
         "Update posting queue configuration for a profile. Fields are flat, not nested: timezone, slots, days_of_week, and max_posts_per_slot.",
-      inputSchema: {
+      inputSchema: z.object({
         profile_username: z.string().describe("Upload-Post profile name to update."),
         timezone: z
           .string()
@@ -64,7 +64,7 @@ export function registerQueueTools(server: McpServer, client: UploadPostMcpClien
           .max(100)
           .optional()
           .describe("Maximum posts allowed in the same queue slot."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       // Replaces the existing config wholesale → mark as destructive so callers
       // confirm before overwriting.
@@ -88,10 +88,10 @@ export function registerQueueTools(server: McpServer, client: UploadPostMcpClien
       title: "Preview queue",
       description:
         "Preview the upcoming queue slots and what would land in them. Optionally `nextSlot=true` returns just the next available slot timestamp.",
-      inputSchema: {
+      inputSchema: z.object({
         profile_username: z.string().optional(),
         nextSlot: z.boolean().optional(),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Preview queue",

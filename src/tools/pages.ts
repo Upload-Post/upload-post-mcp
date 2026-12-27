@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { apiError, compact } from "../client.js";
 import { genericResultOutputSchema, REDDIT_UNAVAILABLE, safe, withOthersTextNote } from "../schemas.js";
@@ -79,9 +79,9 @@ export function registerPagesTools(
     {
       title: "List Facebook pages",
       description: "Facebook pages connected to a profile.",
-      inputSchema: {
+      inputSchema: z.object({
         profile: z.string().optional(),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "List Facebook pages",
@@ -100,9 +100,9 @@ export function registerPagesTools(
     {
       title: "List LinkedIn pages",
       description: "LinkedIn company pages connected to a profile.",
-      inputSchema: {
+      inputSchema: z.object({
         profile: z.string().optional(),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "List LinkedIn pages",
@@ -125,13 +125,13 @@ export function registerPagesTools(
         "LinkedIn only links a company mention when the name matches the Page's name exactly, capitals included; otherwise it is published as plain text. Put the returned `mention` (`@[Exact Name](urn:li:organization:ID)`) in the LinkedIn text of upload_text, upload_photos, upload_video or upload_document. " +
         "Works for any public Page, not only the ones the user administers. People cannot be resolved (400 `linkedin_person_not_resolvable`): a person can only be mentioned with an urn:li:person id Upload-Post already returned, such as a comment author. " +
         "Uses the profile's LinkedIn connection; results are cached (`cached`). Errors: 404 `organization_not_found`, 403 `linkedin_permission_missing` (reconnect LinkedIn), 401 `linkedin_reauth_required`, 429 `rate_limited` / `linkedin_rate_limited`.",
-      inputSchema: {
+      inputSchema: z.object({
         user: z.string().describe("Upload-Post profile name with a connected LinkedIn account."),
         url: z
           .string()
           .min(1)
           .describe("The Page to resolve: linkedin.com/company/<vanity> (or /showcase/, /school/) URL, the vanity name (with or without @), the numeric organization id, or urn:li:organization:ID."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Resolve a LinkedIn company Page",
@@ -152,9 +152,9 @@ export function registerPagesTools(
     {
       title: "List Pinterest boards",
       description: "Pinterest boards available to a profile.",
-      inputSchema: {
+      inputSchema: z.object({
         profile: z.string().optional(),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "List Pinterest boards",
@@ -193,12 +193,12 @@ export function registerPagesTools(
       title: "List trending TikTok music",
       description:
         "Trending tracks from the TikTok Commercial Music Library, to soundtrack a TikTok video. Pass the returned track `id` as `tiktokMusicId` in upload_video's platformOptions (not `commercial_music_id`, which TikTok rejects on public posts). Available on TikTok connections that declare the `music` capability (see `capabilities` on the TikTok account in list_users).",
-      inputSchema: {
+      inputSchema: z.object({
         profile: tiktokProfile,
         genre: musicGenre,
         countryCode: z.string().optional().describe("ISO country code, e.g. 'US' or 'ES'. Defaults to US."),
         dateRange: musicDateRange,
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: readOnlyTikTokAnnotations("List trending TikTok music"),
     },
@@ -219,7 +219,7 @@ export function registerPagesTools(
       title: "Search TikTok music",
       description:
         "Find a TikTok Commercial Music Library track by song title or artist, to soundtrack a TikTok video. Pass the returned track `id` as `tiktokMusicId` in upload_video's platformOptions (not `commercial_music_id`, which TikTok rejects on public posts). IMPORTANT: TikTok has no music search endpoint, so this searches the trending charts Upload-Post caches per genre/country/period, NOT TikTok's whole catalogue — a song that is not trending in the chart you query will not be found; widening the search means trying another genre, country or period. Matching is case- and accent-insensitive and every word must match. Available on TikTok connections that declare the `music` capability (see `capabilities` on the TikTok account in list_users).",
-      inputSchema: {
+      inputSchema: z.object({
         profile: tiktokProfile,
         q: z
           .string()
@@ -239,7 +239,7 @@ export function registerPagesTools(
           .max(100)
           .optional()
           .describe("Maximum tracks to return. Defaults to 50."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: readOnlyTikTokAnnotations("Search TikTok music"),
     },
@@ -262,10 +262,10 @@ export function registerPagesTools(
       title: "Search TikTok locations",
       description:
         "Search TikTok places to tag on a post. TikTok needs both parts, so pass the returned `location_id` as `tiktokLocationId` and `location_name` as `tiktokLocationName` in upload_video's platformOptions. Available on TikTok connections that declare the `location` capability (see `capabilities` on the TikTok account in list_users).",
-      inputSchema: {
+      inputSchema: z.object({
         profile: tiktokProfile,
         query: z.string().min(1).max(100).describe("Place to search for, e.g. 'Madrid'. Max 100 characters."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: readOnlyTikTokAnnotations("Search TikTok locations"),
     },
@@ -281,9 +281,9 @@ export function registerPagesTools(
       title: "Get TikTok publishing settings",
       description:
         "What the connected TikTok account is allowed to publish. Call this before setting `tiktokPrivacyLevel`: TikTok narrows the four privacy values per account (a private account has no PUBLIC_TO_EVERYONE), and sending one the account does not have fails the upload with error_code tiktok_privacy_unavailable. Returns `privacy_level_options` plus the account's max video duration and its comment/duet/stitch switches.",
-      inputSchema: {
+      inputSchema: z.object({
         profile: tiktokProfile,
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: readOnlyTikTokAnnotations("Get TikTok publishing settings"),
     },
@@ -298,9 +298,9 @@ export function registerPagesTools(
     {
       title: "List Google Business locations",
       description: "Google Business Profile locations the profile can post to.",
-      inputSchema: {
+      inputSchema: z.object({
         profile: z.string().optional(),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "List Google Business locations",
@@ -326,7 +326,7 @@ export function registerPagesTools(
       title: "List Google Business reviews",
       description:
         "List reviews for a Google Business Profile location. Pass the profile that owns the connected Google Business account; location_id defaults to the account's selected location.",
-      inputSchema: {
+      inputSchema: z.object({
         user: z.string().describe("Upload-Post profile name that owns the connected Google Business account."),
         location_id: z
           .string()
@@ -335,7 +335,7 @@ export function registerPagesTools(
         pageSize: z.number().int().positive().max(50).optional(),
         pageToken: z.string().optional(),
         orderBy: z.string().optional().describe("e.g. 'updateTime desc' or 'rating desc'."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "List Google Business reviews",
@@ -359,7 +359,7 @@ export function registerPagesTools(
       title: "Reply to a Google Business review",
       description:
         "Create or update the owner reply to a Google Business review. Provide review_name (the full resource path from get_google_business_reviews) or review_id + location_id.",
-      inputSchema: {
+      inputSchema: z.object({
         user: z.string().describe("Upload-Post profile name that owns the connected Google Business account."),
         comment: z.string().min(1).describe("The reply text posted publicly under the review."),
         review_name: z
@@ -368,7 +368,7 @@ export function registerPagesTools(
           .describe("Full review resource path 'accounts/.../locations/.../reviews/{id}' (from get_google_business_reviews)."),
         review_id: z.string().optional().describe("Review ID; requires location_id to build the resource path."),
         location_id: z.string().optional().describe("Location for the review when using review_id."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Reply to a Google Business review",
@@ -390,12 +390,12 @@ export function registerPagesTools(
       title: "Get detailed Reddit posts",
       description:
         `Recent Reddit posts published from a profile, with the platform-side metadata (subreddit, flair, score, …). ${REDDIT_UNAVAILABLE}`,
-      inputSchema: {
+      inputSchema: z.object({
         profile: z
           .string()
           .describe("Upload-Post profile name. Required by the API."),
         limit: z.number().int().positive().max(200).optional(),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Get detailed Reddit posts",

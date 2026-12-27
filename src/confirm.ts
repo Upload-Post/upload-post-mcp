@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { ignoredPlatformOptions } from "./sdk-options.js";
 import { ok } from "./schemas.js";
 import { mergeArgs } from "./tools/resource.js";
@@ -648,7 +648,7 @@ export function applyConfirmationGates(server: McpServer): void {
     const tool = registered[name];
     if (!tool) continue;
     const field = gate.field ?? "confirmed";
-    const shape = (tool.inputSchema as z.AnyZodObject).shape;
+    const shape = (tool.inputSchema as z.ZodObject).shape;
     const original = tool.handler as (args: Args, extra: unknown) => Promise<unknown>;
     const note =
       gate.note ??
@@ -661,13 +661,13 @@ export function applyConfirmationGates(server: McpServer): void {
       description: `${tool.description ?? ""} ${note}`,
       // `confirm` is already one of the tool's own arguments.
       paramsSchema:
-        field === "confirm"
+        z.object(field === "confirm"
           ? shape
           : {
               ...shape,
               [field]:
                 field === "confirm_username" ? CONFIRM_USERNAME_FIELD : gate.only ? PARTIAL_CONFIRMED_FIELD : CONFIRMED_FIELD,
-            },
+            }),
       callback: (async (args: Args, extra: unknown) => {
         const action = gate.describe(args);
         if (action && !isUnlocked(args, field)) {

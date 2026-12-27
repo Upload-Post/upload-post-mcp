@@ -1,7 +1,6 @@
 import { z } from "zod";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
-import type { RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
 import { showsMcpAppsViews, type SessionContext } from "../client_profile.js";
 
@@ -162,9 +161,9 @@ export function registerMediaUploadTools(server: McpServer, client: UploadPostMc
     {
       title: "Complete media upload",
       description: COMPLETE_DESCRIPTION_CHATGPT,
-      inputSchema: {
+      inputSchema: z.object({
         uploadId: z.string().describe("upload_id returned by create_media_upload."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Complete media upload",
@@ -192,10 +191,10 @@ export function registerMediaUploadTools(server: McpServer, client: UploadPostMc
       title: "Get media upload",
       description:
         "Internal/app staging helper. Get status for a short-lived MCP media upload. Optionally returns a fresh temporary media_url for an already-uploaded staging object.",
-      inputSchema: {
+      inputSchema: z.object({
         uploadId: z.string(),
         includeUrl: z.boolean().optional(),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Get media upload",
@@ -222,10 +221,10 @@ export function registerMediaUploadTools(server: McpServer, client: UploadPostMc
     {
       title: "List staged media",
       description: LIST_DESCRIPTION,
-      inputSchema: {
+      inputSchema: z.object({
         mediaType: MediaTypeWithSubtitle.optional().describe("Only this kind of media. Omit for every kind."),
         limit: z.number().int().min(1).max(50).optional().describe("How many to return, newest first (default 20, at most 50)."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "List staged media",
@@ -257,9 +256,9 @@ export function registerMediaUploadTools(server: McpServer, client: UploadPostMc
       title: "Delete media upload",
       description:
         "Internal/app staging helper. Delete a short-lived MCP staging media upload from R2. This does not delete scheduler durable copies created later by upload_video.",
-      inputSchema: {
+      inputSchema: z.object({
         uploadId: z.string(),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Delete media upload",
@@ -291,13 +290,13 @@ export function registerMediaUploadTools(server: McpServer, client: UploadPostMc
       if (ctx.profile?.kind === "chatgpt") {
         // ChatGPT keeps the Studio-oriented texts; the subtitle media type is offered to every client.
         createTool.update({
-          paramsSchema: createShape(MediaTypeWithSubtitle.default("video").describe(MEDIA_TYPE_DESCRIPTION_OTHER)),
+          paramsSchema: z.object(createShape(MediaTypeWithSubtitle.default("video").describe(MEDIA_TYPE_DESCRIPTION_OTHER))),
         });
         return;
       }
       createTool.update({
         description: showsMcpAppsViews(ctx) ? CREATE_DESCRIPTION_COMPOSER : CREATE_DESCRIPTION_OTHER,
-        paramsSchema: createShape(MediaTypeWithSubtitle.default("video").describe(MEDIA_TYPE_DESCRIPTION_OTHER)),
+        paramsSchema: z.object(createShape(MediaTypeWithSubtitle.default("video").describe(MEDIA_TYPE_DESCRIPTION_OTHER))),
         _meta: modelVisible(createTool._meta),
       });
       completeTool.update({ description: COMPLETE_DESCRIPTION_OTHER, _meta: modelVisible(completeTool._meta) });

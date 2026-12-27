@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
@@ -38,10 +38,10 @@ export function registerAccountExtraTools(server: McpServer, client: UploadPostM
       description:
         "One scheduled or queued post by `job_id` (from list_scheduled). details: the options it was scheduled with (what edit_scheduled can change), signed media URLs and whether it can still be edited. " +
         "preview: short-lived URLs of its media, cover and thumbnail (null when there is none). thumbnail: a signed URL of a small JPEG of its video or first image, built once if missing; a 202 answer means another request is building it, retry after `retry_after` seconds.",
-      inputSchema: {
+      inputSchema: z.object({
         job_id: z.string().min(1).describe("The scheduled post's job_id."),
         view: z.enum(["details", "preview", "thumbnail"]).optional().describe("What to return. Default details."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Get a scheduled post", readOnlyHint: true, openWorldHint: false, destructiveHint: false },
     },
@@ -68,7 +68,7 @@ export function registerAccountExtraTools(server: McpServer, client: UploadPostM
         "rename (display_name): the label shown in the dashboard; the username never changes, so history, schedules and integrations keep working; an empty display_name removes the label. " +
         "disconnect_social (social_platform: the key in the profile's social_accounts, e.g. instagram): unlinks that one network from the profile; the others stay; reconnecting needs the user to log in to the network again through get_connect_link. " +
         "Default Page used when publishing, per network (page_type facebook, linkedin or google_business): list_page_choices (every Page or location of the connected account and the one selected), select_page (page_id), clear_page (back to the account's first one).",
-      inputSchema: {
+      inputSchema: z.object({
         action: z.enum(PROFILE_ACTIONS),
         username: z.string().min(1).describe("Upload-Post profile name."),
         display_name: z.string().nullable().optional().describe("rename: the new label; empty or null removes it."),
@@ -78,7 +78,7 @@ export function registerAccountExtraTools(server: McpServer, client: UploadPostM
           .string()
           .optional()
           .describe("select_page: the Facebook Page id, LinkedIn Page id or Google Business location id from list_page_choices."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Manage a profile", readOnlyHint: false, openWorldHint: false, destructiveHint: true },
     },
@@ -125,11 +125,11 @@ export function registerAccountExtraTools(server: McpServer, client: UploadPostM
       title: "Mark a queue slot full or free",
       description:
         "Mark one slot of a profile's posting queue as full, so the queue skips it (for example because the user filled it outside Upload-Post), or free it again with `full: false`. Slot times come from preview_queue.",
-      inputSchema: {
+      inputSchema: z.object({
         profile_username: z.string().min(1).describe("Upload-Post profile name."),
         slot_datetime: z.string().min(1).describe("The slot time, ISO 8601 in UTC, as preview_queue lists it."),
         full: z.boolean().describe("true marks it full; false frees it."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Mark a queue slot", readOnlyHint: false, openWorldHint: false, destructiveHint: false, idempotentHint: true },
     },
@@ -145,11 +145,11 @@ export function registerAccountExtraTools(server: McpServer, client: UploadPostM
       title: "Get publishing limits",
       description:
         "How many posts Instagram or Threads still lets the connected account publish: both networks cap posts per rolling 24 hours, and a post over the cap fails. Cached; `refresh: true` reads it again from the network.",
-      inputSchema: {
+      inputSchema: z.object({
         platform: z.enum(["instagram", "threads"]),
         profile: z.string().min(1).describe("Upload-Post profile name with that network connected."),
         refresh: z.boolean().optional().describe("Skip the cache."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Get publishing limits", readOnlyHint: true, openWorldHint: true, destructiveHint: false },
     },
@@ -166,14 +166,14 @@ export function registerAccountExtraTools(server: McpServer, client: UploadPostM
       description:
         "Pinterest boards of a profile's connected account (list them with get_pinterest_boards). list_sections (board_id): the board's sections, whose id goes in the upload's pinterest board section option. " +
         "create_board (name, description, privacy PUBLIC|PROTECTED; default PUBLIC) and create_section (board_id, name) create them on the user's Pinterest account.",
-      inputSchema: {
+      inputSchema: z.object({
         action: z.enum(["list_sections", "create_board", "create_section"]),
         profile: z.string().min(1).describe("Upload-Post profile name with Pinterest connected."),
         board_id: z.string().optional().describe("list_sections / create_section: the board."),
         name: z.string().optional().describe("create_board / create_section: the name."),
         description: z.string().optional().describe("create_board: the board description."),
         privacy: z.enum(["PUBLIC", "PROTECTED"]).optional().describe("create_board: PUBLIC (default) or PROTECTED (secret)."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Manage Pinterest boards", readOnlyHint: false, openWorldHint: true, destructiveHint: false },
     },
@@ -202,13 +202,13 @@ export function registerAccountExtraTools(server: McpServer, client: UploadPostM
       title: "Save a Pin or bookmark a post",
       description:
         "Pinterest: save an existing Pin (`post_id`) to one of the profile's boards (`pinterest_board_id`, optionally a section); it shows on that board. Bluesky and X: bookmark a post (private). X bookmarks need the X bookmark permission (403 x_reconnect_required for accounts connected before it: reconnect X) and count toward the daily X write limit.",
-      inputSchema: {
+      inputSchema: z.object({
         platform: z.enum(["pinterest", "bluesky", "x"]),
         user: z.string().min(1).describe("Upload-Post profile name."),
         post_id: z.string().min(1).describe("Pinterest Pin id, Bluesky at:// URI or bsky.app link, or X post id."),
         pinterest_board_id: z.string().optional().describe("Pinterest: the board to save to (required)."),
         pinterest_board_section_id: z.string().optional().describe("Pinterest: a section of that board."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Save a Pin or bookmark a post", readOnlyHint: false, openWorldHint: true, destructiveHint: false, idempotentHint: true },
     },

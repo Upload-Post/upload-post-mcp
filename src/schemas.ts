@@ -16,10 +16,10 @@ export const REDDIT_ENABLED = /^(1|true|yes|on)$/i.test(process.env.UPLOAD_POST_
 function publishPlatforms<T extends string>(values: readonly [T, ...T[]]) {
   const allowed = (REDDIT_ENABLED ? values : values.filter((v) => v !== "reddit")) as [T, ...T[]];
   return z.enum(allowed, {
-    errorMap: (issue, ctx) =>
-      issue.code === "invalid_enum_value" && issue.received === "reddit"
-        ? { message: "reddit_unavailable: Reddit publishing is disabled until the Reddit app is restored." }
-        : { message: ctx.defaultError },
+    error: (issue) =>
+      issue.input === "reddit"
+        ? "reddit_unavailable: Reddit publishing is disabled until the Reddit app is restored."
+        : undefined,
   });
 }
 
@@ -117,9 +117,9 @@ export const schedulingFields = {
     .describe("Return immediately with request_id (default true)."),
 };
 
-export const genericResultOutputSchema = {
-  result: z.unknown(),
-};
+export const genericResultOutputSchema = z.object({
+  result: z.unknown().optional(),
+});
 
 /** Standard MCP-style content envelope. */
 export type ToolResult = {

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { withOthersTextNote } from "../schemas.js";
 
@@ -24,7 +24,7 @@ export interface Route {
 
 export const paramsField = (what: string) =>
   z
-    .record(z.unknown())
+    .record(z.string(), z.unknown())
     .optional()
     .describe(
       `Other API fields for this action, with the REST API's own names (snake_case) and shapes. ${what} ` +
@@ -83,7 +83,7 @@ export async function callRoute(
  * made_with_ai outside params made a real post without the label that was asked for.
  */
 export function refuseUnknownArguments(...tools: RegisteredTool[]): void {
-  for (const tool of tools) tool.inputSchema = (tool.inputSchema as z.AnyZodObject).strict();
+  for (const tool of tools) tool.inputSchema = (tool.inputSchema as z.ZodObject).strict();
 }
 
 /**

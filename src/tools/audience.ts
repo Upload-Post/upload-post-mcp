@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
 import { genericResultOutputSchema, requiresTiktokCapability, safe } from "../schemas.js";
@@ -38,7 +38,7 @@ export function registerAudienceTools(server: McpServer, client: UploadPostMcpCl
       description:
         "Who follows the profile, when they are online and what they tap on it. One endpoint for every network, chosen with `platform`. Returns `audience.countries` / `.cities` / `.ages` / `.genders`, `activity_by_hour` (followers online per hour of the day — use it to pick posting times), `followers_daily` (total / new / lost), `profile_actions` and `bio_description`. It always returns `benchmark_categories` (the 25 values `benchmark_category` accepts), and when `benchmark_category` is set it adds a `benchmark` object with that niche's averages (engagement rate, likes, views, follower growth…) to compare the account against. The window is clamped by the server — at most 60 days, always ending before today — so a wider range is trimmed, not rejected; `range` in the response says which window was actually used. " +
         requiresTiktokCapability("profile_analytics"),
-      inputSchema: {
+      inputSchema: z.object({
         user: z.string().describe("Upload-Post profile name."),
         platform: AudiencePlatform,
         startDate: z
@@ -57,7 +57,7 @@ export function registerAudienceTools(server: McpServer, client: UploadPostMcpCl
           .describe(
             "Compare the account against this niche's averages. Must be one of the `benchmark_categories` the response lists; omit it on the first call to read them."
           ),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Get audience insights",
@@ -96,7 +96,7 @@ export function registerAudienceTools(server: McpServer, client: UploadPostMcpCl
         "What to write about: the hashtags or the searches a network suggests around a word. One endpoint for both questions, told apart by `type`, and one endpoint for every network, chosen with `platform`. `type: 'hashtags'` returns `{ hashtags: [{ name, view_count }] }` — pick tags that actually have reach for a caption; `type: 'keywords'` returns `{ keywords: [...] }`, what people really search around `q`, useful for the next video topic. " +
         requiresTiktokCapability("profile_analytics") +
         " Keyword suggestions need 'trend_search' instead, granted the same way.",
-      inputSchema: {
+      inputSchema: z.object({
         user: z.string().describe("Upload-Post profile name."),
         platform: AudiencePlatform,
         type: z
@@ -108,7 +108,7 @@ export function registerAudienceTools(server: McpServer, client: UploadPostMcpCl
           .optional()
           .describe("ISO 3166-1 alpha-2 country to rank the suggestions for, e.g. 'ES' or 'US'. Sent as `country_code`."),
         language: z.string().optional().describe("Language code for the results, e.g. 'es' or 'en'."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Get hashtag or keyword suggestions",

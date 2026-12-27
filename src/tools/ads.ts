@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
 import { mergeArgs, paramsField, type Route } from "./resource.js";
@@ -142,12 +142,12 @@ export function registerAdsTools(server: McpServer, client: UploadPostMcpClient)
         "insights (whole account), campaign_insights (campaign_id), ad_group_insights (ad_group_id), ad_insights (ad_id): params since / until (YYYY-MM-DD, ad account timezone), time_granularity hourly|daily|monthly|none (default daily), aggregation_level ad_account|campaign|ad_group|ad, fields (list: impressions, clicks, spend, ctr, cpc, cpm and more), segments (list: product, country, device), filters / sort / time_ranges (lists of objects, passed to OpenAI), limit (1-2000), after, before. " +
         "preview_ad (ad_id): a temporary preview link of the ad, valid 24 hours. " +
         "404 means no ChatGPT Ads account is connected, the profile has none linked, or the object does not exist; 401 can also mean OpenAI revoked the stored key and the account has to be reconnected in the dashboard.",
-      inputSchema: {
+      inputSchema: z.object({
         action: actionEnum(READ_ROUTES),
         ...accountFields,
         ...idFields,
         params: paramsField("Paging and insights fields, as listed for each action."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Read ChatGPT Ads", readOnlyHint: true, openWorldHint: true, destructiveHint: false },
     },
@@ -171,12 +171,12 @@ export function registerAdsTools(server: McpServer, client: UploadPostMcpClient)
         "update_campaign / update_ad_group / update_ad (the id plus only the fields to change; an edited ad goes back into review); " +
         "activate_* starts spending, pause_* stops it, archive_* is irreversible (campaign_id, ad_group_id or ad_id). " +
         "Connecting or disconnecting the ad account is done in the Upload-Post dashboard. Read results with chatgpt_ads_read.",
-      inputSchema: {
+      inputSchema: z.object({
         action: actionEnum(WRITE_ROUTES),
         ...accountFields,
         ...idFields,
         params: paramsField("See the description for each action's fields."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Manage ChatGPT Ads",

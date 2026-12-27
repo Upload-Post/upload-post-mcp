@@ -77,6 +77,15 @@ Run the server on any Docker-capable host (Fly, Railway, Cloud Run, your own box
 
 ---
 
+### Protocol revisions
+
+The server speaks MCP `2026-07-28` and the earlier revisions on the same URL (and over stdio), and each client gets the one it asks for:
+
+- **`2026-07-28`**: stateless. Every request says who the client is and is answered on its own, so a tool call is a single `POST`: no `initialize`, no session. `server/discover` lists what the server supports, and tool and resource lists say how long they can be reused.
+- **Earlier revisions**: `initialize` opens a session, as described below.
+
+Tools and answers are the same in both. `UPLOAD_POST_MCP_STATELESS=off` serves only the earlier revisions over HTTP.
+
 ### Sessions never expire
 
 A hosted session does not live only in the memory of the process that opened it. The `Mcp-Session-Id` the client holds is a token signed by the server that carries the client's `initialize` (who it said it was, the protocol version, its capabilities). Any process with the same `UPLOAD_POST_MCP_SESSION_SECRET` rebuilds the session the first time it sees the id, so:
@@ -341,6 +350,7 @@ npx @modelcontextprotocol/inspector node dist/index.js
 | `UPLOAD_POST_BASE_URL`    | both    | `https://api.upload-post.com/api`  | Override for self-hosted / staging.      |
 | `UPLOAD_POST_ACT_AS_USER` | stdio   | —                                  | Team members: the account owner's email, sent as `X-Act-As-User` so the server acts on the owner's account with the member's role. Never applied in `--http` mode. |
 | `UPLOAD_POST_MCP_PORT`    | http    | `8080`                             | Port for `--http` mode.                  |
+| `UPLOAD_POST_MCP_STATELESS` | http | on                                | `off` stops serving MCP `2026-07-28`; clients fall back to `initialize`. |
 | `UPLOAD_POST_MCP_MAX_BODY_MB` | http | `10`                            | Largest `/mcp` request body accepted; bigger ones get `413`. |
 | `UPLOAD_POST_MCP_VALIDATE_API_KEYS` | http | `true`                    | Check a pasted API key once against `GET /uploadposts/me` (cached) before opening a session for it; a rejected key gets `401`. |
 | `UPLOAD_POST_MCP_KEY_CHECK_TTL_MS` | http | `600000`                   | How long an accepted key is trusted before it is checked again. |
@@ -366,9 +376,9 @@ CLI flags:
 
 HTTP endpoints:
 
-- `POST /mcp` — JSON-RPC over MCP streamable HTTP. **Requires `Authorization: ApiKey <key>` (or `Bearer <key>`)** on every request. The key is the user's own Upload-Post API key; the server uses it only for that session and stores nothing.
+- `POST /mcp` — JSON-RPC over MCP streamable HTTP. **Requires `Authorization: ApiKey <key>` (or `Bearer <key>`)** on every request. The key is the user's own Upload-Post API key; the server uses it only for that request or session and stores nothing.
 - `GET /healthz` — liveness probe, always open. Returns `{"ok":true}`.
-- `GET /health` — the same, plus session figures when the request is made on the machine itself (inside the container) and not through a proxy.
+- `GET /health` — the same, plus session and stateless request figures when the request is made on the machine itself (inside the container) and not through a proxy.
 
 Auth model in `--http` mode is the same pattern Resend, Tavily, Brave Search and other API-key-native services use for their hosted MCPs: the upstream key *is* the auth.
 

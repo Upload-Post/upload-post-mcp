@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { isChatGpt, type SessionContext } from "../client_profile.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
@@ -120,13 +120,13 @@ export function registerBlueskyTools(server: McpServer, client: UploadPostMcpCli
         "update_preferences (preferences: Bluesky preference objects to add or replace; remove / remove_types; replacing a whole list such as muted words or saved feeds, or removing, needs `confirm`); " +
         "mark_notifications_seen (seen_at; needs `confirm`); update_notification_preferences (preferences); set_activity_subscription (subject, post, reply); update_chat_preferences (chat / chat_request: {include all|follows, push}); " +
         "drafts (text only, no media): create_draft (text, or posts [{text, link_url, quote_uri, labels}] for a thread; langs, reply_settings, quote_settings), update_draft (draft_id), delete_draft (draft_id, needs `confirm`).",
-      inputSchema: {
+      inputSchema: z.object({
         action: actionEnum(WRITE_ROUTES),
         user: z.string().describe("Upload-Post profile name with Bluesky connected."),
         draft_id: z.string().optional().describe("update_draft / delete_draft: the draft id from bluesky_read drafts."),
         params: paramsField("See the description for each action's fields."),
         confirm: apiConfirmField,
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Manage the Bluesky account",
@@ -146,7 +146,7 @@ export function registerBlueskyTools(server: McpServer, client: UploadPostMcpCli
     applyClientProfile(ctx) {
       if (!isChatGpt(ctx)) return;
       offered = Object.fromEntries(Object.entries(READ_ROUTES).filter(([name]) => !PASSTHROUGH_READS.includes(name)));
-      read.update({ description: readDescription(true), paramsSchema: readShape(offered) });
+      read.update({ description: readDescription(true), paramsSchema: z.object(readShape(offered)) });
     },
   };
 }

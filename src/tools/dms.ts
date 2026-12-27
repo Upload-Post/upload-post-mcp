@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
 import { isChatGpt, type SessionContext } from "../client_profile.js";
@@ -48,7 +48,7 @@ export function registerDmTools(
         "Bluesky: `recipient_id` is the person's handle (e.g. 'alice.bsky.social'), DID or profile link, or pass `conversation_id` (also for group chats) instead. The text may carry links, @mentions (up to 10) and #hashtags, which become clickable; at most 1000 characters. Optional `reply_to` (a message id) and one shared Bluesky post in `attachments`; Bluesky chat takes no images, files or buttons. " +
         "With `sender_action` (Bluesky only) nothing is written: mark_seen/mark_read, react/unreact (`message_id` + one emoji in `reaction`), delete (`message_id`; removes it only for this account), accept (a message request), mute, unmute, leave. Sender actions do not count toward the daily DM allowance. " +
         "Bluesky DMs need the account connected with an app password created with 'Allow access to your direct messages'; otherwise the call returns 403 `bluesky_dm_scope_missing` and the user has to create such an app password and reconnect Bluesky. Other Bluesky errors: 403 `bluesky_recipient_unavailable` (the person does not accept DMs from this account, with `reason`), 404 `bluesky_recipient_not_found`, 400 `bluesky_message_too_long`, 504 `bluesky_send_unconfirmed` (the DM may have gone out: list the conversation before retrying).",
-      inputSchema: {
+      inputSchema: z.object({
         user: z.string().describe("Upload-Post profile name that owns the connected account."),
         platform: z
           .enum(["instagram", "bluesky"])
@@ -81,7 +81,7 @@ export function registerDmTools(
             }),
             mediaAttachment,
             // Not mediaAttachment again: a shared schema is sent as a `$ref`.
-            z.array(z.record(z.unknown())).max(INSTAGRAM_MAX_ATTACHMENTS),
+            z.array(z.record(z.string(), z.unknown())).max(INSTAGRAM_MAX_ATTACHMENTS),
           ])
           .optional()
           .describe(`${INSTAGRAM_ATTACHMENTS_HELP} Bluesky: one Bluesky post to share in the DM, { type: 'post', url }.`),
@@ -111,7 +111,7 @@ export function registerDmTools(
           .string()
           .optional()
           .describe("Bluesky only: a single emoji for sender_action react/unreact."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Send a direct message",
@@ -205,7 +205,7 @@ export function registerDmTools(
         "Bluesky (read live, up to 25 conversations per page) adds per conversation `status` (request / accepted), `unread_count`, `muted`, `kind` (direct / group) and per message `direction`, `reactions`, `reply_to` and shared posts in `attachments`; " +
         "use `conversation_id` (+ `messages_cursor`) to page back through one conversation's history, and `status` / `read_state` to filter. " +
         "Bluesky needs the account connected with an app password that allows direct messages, otherwise 403 `bluesky_dm_scope_missing`.",
-      inputSchema: {
+      inputSchema: z.object({
         user: z.string().describe("Upload-Post profile name that owns the connected account."),
         platform: z
           .string()
@@ -262,7 +262,7 @@ export function registerDmTools(
           .literal("unread")
           .optional()
           .describe("Bluesky only: 'unread' returns only conversations with unread messages."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "List DM conversations",
@@ -293,7 +293,7 @@ export function registerDmTools(
       title: "Manage automatic DM monitoring",
       description:
         "Control AutoDM monitors, which answer every comment on a post (or only those containing `trigger_keywords`). Instagram answers with a private DM; TikTok, YouTube, Facebook, Threads and Bluesky answer with a public reply under the comment. For action='start', provide profile_username, reply_message and the post (post_url on Instagram; post_id or post_url elsewhere, plus `platform`). For stop/pause/resume/delete/logs, provide monitor_id. For status, optionally set include_inactive=true.",
-      inputSchema: {
+      inputSchema: z.object({
         action: z.enum(["start", "stop", "pause", "resume", "delete", "status", "logs"]),
         profile_username: z
           .string()
@@ -333,7 +333,7 @@ export function registerDmTools(
           .boolean()
           .optional()
           .describe("For action='status', include stopped and expired monitors when true."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       // `action` can be read-only (status/logs) or destructive (stop/delete). We
       // report the worst case (destructive) so callers default to confirmation.
@@ -360,9 +360,9 @@ export function registerDmTools(
     autodmRuleTools,
     applyClientProfile(ctx) {
       if (isChatGpt(ctx)) return;
-      const { image_files: _imageFiles, ...shape } = (sendDmTool.inputSchema as z.AnyZodObject).shape;
+      const { image_files: _imageFiles, ...shape } = (sendDmTool.inputSchema as z.ZodObject).shape;
       const { "openai/fileParams": _fileParams, ...meta } = sendDmTool._meta ?? {};
-      sendDmTool.update({ paramsSchema: shape, _meta: meta });
+      sendDmTool.update({ paramsSchema: z.object(shape), _meta: meta });
     },
   };
 }
@@ -521,7 +521,7 @@ function registerAutodmOperationTools(server: McpServer, client: UploadPostMcpCl
       title: "Start an AutoDM or comment auto-reply",
       description:
         "Watch one of the profile's posts and automatically answer everyone who comments on it (optionally only comments containing `trigger_keywords`, e.g. 'comment POST'). On Instagram (default) the answer is a private DM with `reply_message` and up to 3 link buttons. On tiktok, youtube, facebook, threads and bluesky it is a PUBLIC reply under each matching comment; links in TikTok replies are not clickable, so point people to the bio. Instagram and TikTok answer new comments within seconds; youtube, facebook, threads and bluesky check for them every `monitoring_interval` minutes (15 minimum). At most 25 replies per interval (10 on YouTube), and the monitor stops after 15 days. Returns the monitor ID used by the other AutoDM tools. For Instagram DMs on EVERY post of the account, story replies, story mentions or DM keywords, use create_autodm_rule instead: rules cover the whole account, never expire and work only through Instagram webhooks.",
-      inputSchema: {
+      inputSchema: z.object({
         profile_username: z.string().describe("Upload-Post profile name that owns the connected account."),
         platform: autodmPlatformField,
         post_url: z
@@ -546,7 +546,7 @@ function registerAutodmOperationTools(server: McpServer, client: UploadPostMcpCl
           .union([z.string(), z.array(z.string())])
           .optional()
           .describe("Keyword or keywords; when set, only comments containing them are answered (case and accents ignored)."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Start an AutoDM or comment auto-reply",
@@ -564,12 +564,12 @@ function registerAutodmOperationTools(server: McpServer, client: UploadPostMcpCl
       title: "List AutoDMs and comment auto-replies",
       description:
         "List the account's AutoDM and comment auto-reply monitors (one post each) with their `platform`, state and counters. Active ones only, unless `include_inactive` is true. Account-wide Instagram rules (every post, stories, DM keywords; no expiry) are listed by list_autodm_rules.",
-      inputSchema: {
+      inputSchema: z.object({
         include_inactive: z
           .boolean()
           .optional()
           .describe("Also list stopped and expired monitors."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "List AutoDMs and comment auto-replies",
@@ -586,7 +586,7 @@ function registerAutodmOperationTools(server: McpServer, client: UploadPostMcpCl
     {
       title: "Get AutoDM logs",
       description: "Read the activity log of one AutoDM monitor: comments seen and DMs sent or failed.",
-      inputSchema: { monitor_id: monitorIdField },
+      inputSchema: z.object({ monitor_id: monitorIdField }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Get AutoDM logs",
@@ -603,7 +603,7 @@ function registerAutodmOperationTools(server: McpServer, client: UploadPostMcpCl
     {
       title: "Pause an AutoDM",
       description: "Pause an AutoDM monitor: no DMs are sent until resume_autodm.",
-      inputSchema: { monitor_id: monitorIdField },
+      inputSchema: z.object({ monitor_id: monitorIdField }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Pause an AutoDM",
@@ -620,7 +620,7 @@ function registerAutodmOperationTools(server: McpServer, client: UploadPostMcpCl
     {
       title: "Resume an AutoDM",
       description: "Resume a paused AutoDM monitor, so it sends DMs to new matching comments again.",
-      inputSchema: { monitor_id: monitorIdField },
+      inputSchema: z.object({ monitor_id: monitorIdField }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Resume an AutoDM",
@@ -638,7 +638,7 @@ function registerAutodmOperationTools(server: McpServer, client: UploadPostMcpCl
       title: "Stop an AutoDM",
       description:
         "Stop an AutoDM monitor: it stops sending DMs and shows as stopped in list_autodms (with `include_inactive`). For a temporary break use pause_autodm; to remove it entirely use delete_autodm.",
-      inputSchema: { monitor_id: monitorIdField },
+      inputSchema: z.object({ monitor_id: monitorIdField }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Stop an AutoDM",
@@ -655,7 +655,7 @@ function registerAutodmOperationTools(server: McpServer, client: UploadPostMcpCl
     {
       title: "Delete an AutoDM",
       description: "Permanently delete an AutoDM monitor with its stats and logs. Cannot be undone.",
-      inputSchema: { monitor_id: monitorIdField },
+      inputSchema: z.object({ monitor_id: monitorIdField }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Delete an AutoDM",
@@ -703,7 +703,7 @@ function registerAutodmRuleTools(server: McpServer, client: UploadPostMcpClient)
         "Works only through Instagram webhooks (no polling): creating a rule subscribes the account to them, and if Instagram refuses, no rule is created and the call returns 502 `webhook_subscription_failed` (the user must reconnect Instagram). Other errors: 409 `duplicate_rule`, `rule_limit_reached` or `rule_creation_in_progress`; 503 `account_rules_disabled`. " +
         "Facebook (`platform` 'facebook'): the rule watches every post of the profile's Facebook Page and answers each new top-level comment (only the 'comment' trigger) by `reply_mode`: 'private_reply' (default; ONE private Messenger message from the Page per comment, within 7 days, never to the Page's own comments), 'public_reply' (a reply under the comment) or 'both' (the private message, then `public_reply_message` in public, skipped if Facebook refuses the private one). Up to 2000 characters (640 with `buttons`, which only ride on the private message). If the Facebook connection manages several Pages, pass `page_id` (from get_facebook_pages); otherwise the call fails with `messenger_page_unresolved`. 403 `messenger_reconnect_required` means the Facebook connection lacks the Messenger permissions: the user must reconnect Facebook. Up to 10 rules per Page. " +
         "TikTok, YouTube, Threads and Bluesky (`platform` 'tiktok', 'youtube', 'threads', 'bluesky'): these networks have no comment webhooks, so the rule checks the account every `monitoring_interval` minutes (default and minimum 15; YouTube 30; up to 1440) and answers each new comment with a PUBLIC reply under it (only the 'comment' trigger and reply_mode 'public_reply'; no `buttons`). TikTok, Threads and Bluesky watch the account's own posts of the last 7 days (the newest 10; posts older than 48 h at most hourly); YouTube reads the newest comment threads of the whole channel. Only comments written after the rule was created (or resumed) and less than 7 days old are answered; the account's own comments are skipped; same per-person cooldown and daily allowance as Instagram. Reply length: TikTok 150, YouTube 1000, Threads 500, Bluesky 300 characters; `reply_messages` adds more texts (up to 5 in total with `reply_message`) that are rotated so the account does not post the same reply over and over. TikTok needs a TikTok Business connection with comment access and Threads needs permission to read replies: otherwise the call returns 400 `reconnect_required` or `threads_read_replies_required` and the user must reconnect that network. The rule's `polling` block in list_autodm_rules shows `last_poll_at`, `next_poll_at` and `last_error`. X and LinkedIn are not supported.",
-      inputSchema: {
+      inputSchema: z.object({
         profile_username: z.string().describe("Upload-Post profile name that owns the connected account (Instagram, Facebook Page, TikTok, YouTube, Threads or Bluesky)."),
         platform: z
           .enum(["instagram", "facebook", "tiktok", "youtube", "threads", "bluesky"])
@@ -760,7 +760,7 @@ function registerAutodmRuleTools(server: McpServer, client: UploadPostMcpClient)
           .max(720)
           .optional()
           .describe("Whole hours before the same person can get this rule's DM again, 0-720. Default 24. Story and DM triggers always wait at least 24."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Create an account-wide AutoDM rule (Instagram, Facebook, TikTok, YouTube, Threads, Bluesky)",
@@ -779,9 +779,9 @@ function registerAutodmRuleTools(server: McpServer, client: UploadPostMcpClient)
       title: "List account-wide AutoDM rules",
       description:
         "List the account's AutoDM rules (Instagram, Facebook, TikTok, YouTube, Threads, Bluesky) (the account-wide ones from create_autodm_rule; per-post monitors are in list_autodms). Each rule carries `status` (active, paused, reconnect_required, disabled, or stopped with a `stop_reason` such as account_disconnected), its triggers and keywords, `stats` per trigger (replies sent, skipped by cooldown, failed), DMs still `pending` in the queue, and a `webhook` block: `subscribed`, `receiving_events`, `last_event_at`, `error` and a `hint`. If `receiving_events` is false or `error` is set, Instagram is not delivering events and the rule cannot answer: tell the user, usually to reconnect Instagram. TikTok, YouTube, Threads and Bluesky rules carry a `polling` block instead (`mode` recent_posts or channel, `interval_minutes`, `lookback_days`, `max_posts`, `watched_posts`, `last_poll_at`, `next_poll_at`, `last_error`), plus `reply_messages` and `monitoring_interval`; `stop_reason` reconnect_required means the user must reconnect that network.",
-      inputSchema: {
+      inputSchema: z.object({
         profile_username: z.string().optional().describe("Only the rules of this Upload-Post profile."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "List account-wide AutoDM rules",
@@ -798,7 +798,7 @@ function registerAutodmRuleTools(server: McpServer, client: UploadPostMcpClient)
     {
       title: "Pause an AutoDM rule",
       description: "Pause an account-wide AutoDM rule: it sends no DMs until resume_autodm_rule. Its settings and stats are kept.",
-      inputSchema: { rule_id: ruleIdField },
+      inputSchema: z.object({ rule_id: ruleIdField }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Pause an AutoDM rule",
@@ -817,7 +817,7 @@ function registerAutodmRuleTools(server: McpServer, client: UploadPostMcpClient)
       title: "Resume an AutoDM rule",
       description:
         "Resume a paused account-wide AutoDM rule (any network create_autodm_rule supports), so it AUTOMATICALLY replies again, as the user, to everyone who triggers it, as the rule was set up (private DMs and/or public replies). Re-checks the network's webhook subscription where the rule needs one: 502 `webhook_subscription_failed` means the user must reconnect that network; 409 `rule_stopped` (with `stop_reason`) means the connected account is no longer on that profile, so create a new rule instead.",
-      inputSchema: { rule_id: ruleIdField },
+      inputSchema: z.object({ rule_id: ruleIdField }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Resume an AutoDM rule",
@@ -835,7 +835,7 @@ function registerAutodmRuleTools(server: McpServer, client: UploadPostMcpClient)
     {
       title: "Delete an AutoDM rule",
       description: "Permanently delete an account-wide AutoDM rule with its stats and queued DMs. Cannot be undone; use pause_autodm_rule for a break.",
-      inputSchema: { rule_id: ruleIdField },
+      inputSchema: z.object({ rule_id: ruleIdField }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Delete an AutoDM rule",

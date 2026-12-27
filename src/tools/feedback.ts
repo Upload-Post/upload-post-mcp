@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
@@ -23,7 +23,7 @@ export function registerFeedbackTools(server: McpServer, client: UploadPostMcpCl
         "Use it once per problem, after you have tried to solve it; do not use it for errors the response already explains (expired connection, plan limit, payment). " +
         "Describe the API, not the user's content: never include credentials, personal data or the text of the user's posts. " +
         "It does not open a support ticket and gets no reply; for help with their account, the user can write to info@upload-post.com.",
-      inputSchema: {
+      inputSchema: z.object({
         message: z
           .string()
           .min(10)
@@ -48,7 +48,7 @@ export function registerFeedbackTools(server: McpServer, client: UploadPostMcpCl
           .max(100)
           .optional()
           .describe("Which assistant you are, e.g. Claude, ChatGPT, Cursor."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Send feedback to the Upload-Post team",

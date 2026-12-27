@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
@@ -11,7 +11,7 @@ export function registerPostTools(server: McpServer, client: UploadPostMcpClient
       title: "Retry a failed upload",
       description:
         "Retry a failed upload. Identify it by either `requestId` (async upload) or `jobId` (scheduled/queued upload). Only the platforms that failed are sent again; the ones that already published are left alone and come back in `skipped_platforms`. A job that published everywhere answers 409 `nothing_to_retry`, and one that has not run yet 409 `job_not_finished` (use edit_scheduled or cancel_scheduled for those). The retry is a new upload with its own `request_id` / `job_id`: poll that one.",
-      inputSchema: {
+      inputSchema: z.object({
         requestId: z
           .string()
           .optional()
@@ -20,7 +20,7 @@ export function registerPostTools(server: McpServer, client: UploadPostMcpClient
           .string()
           .optional()
           .describe("Scheduled/queued job_id to retry."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Retry a failed upload",
@@ -46,13 +46,13 @@ export function registerPostTools(server: McpServer, client: UploadPostMcpClient
       title: "Delete a published post",
       description:
         "Delete a post already published to a platform. Supported: facebook, youtube, x, linkedin, pinterest, bluesky, google_business. Instagram, TikTok, Threads and Reddit posts cannot be deleted through Upload-Post; they have to be removed in the platform's own app.",
-      inputSchema: {
+      inputSchema: z.object({
         user: z.string().describe("Upload-Post profile name."),
         platform: z
           .enum(["facebook", "youtube", "x", "linkedin", "pinterest", "bluesky", "google_business"])
           .describe("Social platform the post lives on."),
         postId: z.string().describe("Platform post ID to delete (Bluesky: the post AT-URI; Google Business: the full accounts/.../locations/.../localPosts/... name returned on upload)."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Delete a published post",

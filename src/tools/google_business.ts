@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
 import { resolveProfileArg } from "../connect.js";
@@ -119,12 +119,12 @@ export function registerGoogleBusinessTools(server: McpServer, client: UploadPos
           "accounts and access: get_account (account), admins (scope, account or location_id), invitations (account, target_type: invitations the connected Google account received); " +
           "verification: verification_state (summary.status ok, unverified, verification_pending, suspended, disabled, duplicate, under_review), verifications (past and pending), verification_options (language_code, context: the methods Google offers); " +
           "search_google_locations (query or location, page_size: whether a business is already on Google; items with requestAdminRightsUri are managed by someone else; Google allows it only for businesses the user works with), recommended_locations (account).",
-      inputSchema: {
+      inputSchema: z.object({
         action: z.enum(Object.keys(READ_ROUTES) as [string, ...string[]]),
         user: z.string().optional().describe("Upload-Post profile name with Google Business connected (not needed for categories, chains)."),
         location_id: locationField,
         params: paramsField("See the description for each action's fields."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Read Google Business",
@@ -153,18 +153,18 @@ export function registerGoogleBusinessTools(server: McpServer, client: UploadPos
         "edit_mode legacy (default): only description, website, phone, additional_phones, regular_hours, special_hours, primary_category, additional_categories; an empty value clears the field. " +
         "edit_mode strict: also title, address, service_area, more_hours, open_status (OPEN, CLOSED_TEMPORARILY, CLOSED_PERMANENTLY), opening_date, store_code, labels; an empty value leaves the field as it is and `null` clears it; title, address, primary_category, phone and closing the business need `confirm`, and `dry_run` checks the change with Google without applying it. " +
         "validate_only checks with Google in both modes. Read the current values first with google_business_read location_info. Changes go live on Google.",
-      inputSchema: {
+      inputSchema: z.object({
         user: z.string().describe("Upload-Post profile name with Google Business connected."),
         location_id: locationField,
         edit_mode: z.enum(["legacy", "strict"]).optional().describe("Default legacy."),
         fields: z
-          .record(z.unknown())
+          .record(z.string(), z.unknown())
           .describe("The fields to change, with the API's names (e.g. { description: '…', regular_hours: [...] })."),
         validate_only: z.boolean().optional().describe("Validate with Google; nothing is changed."),
         dry_run: z.boolean().optional().describe("strict only: validate and show what would be sent; nothing is changed."),
         include_edit_status: z.boolean().optional().describe("strict only: include each field's edit status (default true)."),
         confirm: apiConfirmField,
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Edit Google Business location info",
@@ -194,13 +194,13 @@ export function registerGoogleBusinessTools(server: McpServer, client: UploadPos
         "booking and ordering links: create_place_action (type, uri, is_preferred), update_place_action (link, uri, is_preferred, is_disabled), delete_place_action (link, needs `confirm`); " +
         "delete_review_reply (review_name, or review_id + location_id: removes the owner's public reply); report_google_location (google_location from search_google_locations, reason_bad_location or reason_bad_recommendation, elaboration; needs `confirm`, cannot be withdrawn); " +
         "create_account_group (type LOCATION_GROUP|USER_GROUP, account_name, primary_owner; needs `confirm`).",
-      inputSchema: {
+      inputSchema: z.object({
         action: z.enum(Object.keys(MANAGE_ROUTES) as [string, ...string[]]),
         user: z.string().describe("Upload-Post profile name with Google Business connected."),
         location_id: locationField,
         params: paramsField("See the description for each action's fields."),
         confirm: apiConfirmField,
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Manage Google Business",

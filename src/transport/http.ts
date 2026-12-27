@@ -1,9 +1,9 @@
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { JSONRPCMessageSchema } from "@modelcontextprotocol/core";
+import type { McpServer } from "@modelcontextprotocol/server";
+import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import type { ClientInfoLike } from "../client_profile.js";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ServerTelemetryHooks } from "../server.js";
-import { JSONRPCMessageSchema } from "@modelcontextprotocol/sdk/types.js";
 import { UploadPostMcpClient } from "../client.js";
 import {
   UsageTelemetry,
@@ -26,7 +26,7 @@ import { UpstreamOAuthClient, UpstreamUnavailableError } from "../oauth/upstream
 import { sendUpstreamUnavailable } from "../oauth/http_utils.js";
 import { IntrospectCache } from "../oauth/introspect_cache.js";
 import { hasOAuthBearer, resolveAuth } from "../oauth/auth_resolver.js";
-import { stripSchemaDialect } from "./schema_dialect.js";
+import { ModernEndpoint, clientInfoFromMeta, isModernRequest, modernEnabled } from "./modern.js";
 import { ApiKeyChecker, keyFingerprint } from "./api_key_check.js";
 import { AuthFailureLimiter, clientAddress } from "./auth_failure_limiter.js";
 import {
@@ -57,7 +57,7 @@ export interface HttpOptions {
 }
 
 interface Session {
-  transport: StreamableHTTPServerTransport;
+  transport: NodeStreamableHTTPServerTransport;
   server: McpServer;
   lastSeenAt: number;
   /** SHA-256 of the API key the session runs as, for the per-key cap. */
@@ -160,6 +160,17 @@ const DEFAULT_OPENAI_APPS_CHALLENGE_TOKEN = "9O0B9c5XudnvLv1et2HdZ9WG2_H85jGPciJ
 const MUSE_CHALLENGE_PREFIX = "/.well-known/muse-challenge/";
 const DEFAULT_MUSE_CHALLENGE_TOKEN = "0b41a80e604042617de19cf54f102df50e5294c2506d2d7ade529e9ce398c5cc";
 
+/** Methods of the 2026-07-28 revision counted by name on /health; the rest go under "other". */
+const STATELESS_METHODS = new Set([
+  "server/discover",
+  "subscriptions/listen",
+  "tools/list",
+  "tools/call",
+  "resources/list",
+  "resources/templates/list",
+  "resources/read",
+]);
+
 // Icon paths clients probe on the bare origin, mapped to the canonical assets
 // on the marketing site. Keep in sync with upload-post-landing/public.
 const FAVICON_REDIRECTS: Record<string, string> = {
@@ -253,6 +264,9 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
   const oauthCfg = loadOAuthConfig();
   const upstream = new UpstreamOAuthClient(oauthCfg);
   const introspectCache = new IntrospectCache(oauthCfg.introspectCacheTtlMs);
+  const modern = new ModernEndpoint();
+  /** Requests of the 2026-07-28 revision served since the start, by method (/health). */
+  const statelessRequests = new Map<string, number>();
   const authDeps = { cfg: oauthCfg, upstream, cache: introspectCache };
   const telemetry = new UsageTelemetry({
     endpointUrl: oauthCfg.upstreamBaseUrl
@@ -377,6 +391,7 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
           clients,
           rebuilt,
           durableSessions: sessionTokens.durable,
+          stateless: Object.fromEntries(statelessRequests),
         })
       );
       return;
@@ -643,14 +658,41 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
 
       if (!(await readBody())) return;
 
+      // MCP 2026-07-28: the request stands on its own. No session is opened.
+      if (method === "POST" && !sessionId && modernEnabled() && (await isModernRequest(req, body))) {
+        const clientInfo = clientInfoFromMeta(body, req.headers["user-agent"]);
+        const classified = classifyClient(clientInfo.name, clientInfo.userAgent);
+        const usage = {
+          keyId: keyId.slice(0, 32),
+          clientFamily: classified.family,
+          clientRaw: classified.raw,
+          authType: normalizeAuthType(resolution.source),
+        };
+        const rpcMethod = jsonRpcMethods(body);
+        const counted = STATELESS_METHODS.has(rpcMethod) ? rpcMethod : "other";
+        statelessRequests.set(counted, (statelessRequests.get(counted) ?? 0) + 1);
+        if (rpcMethod === "server/discover") telemetry.recordSession(usage);
+        const { apiKey } = resolution;
+        singleJsonContentType(req);
+        return await modern.handle(req, res, body, () =>
+          opts.buildServer(
+            new UploadPostMcpClient({ apiKey, baseUrl: opts.baseUrl, allowLocalFiles: ALLOW_LOCAL_FILES }),
+            clientInfo,
+            {
+              onToolCall: ({ toolName, isError }) => telemetry.recordToolCall({ ...usage, toolName, isError }),
+            }
+          )
+        );
+      }
+
       // Without a session id only `initialize` can open a session (MCP
       // lifecycle). Anything else gets the answer the SDK transport gives an
       // uninitialized server, here, without building one for it.
       if (!sessionId && answersNotInitialized(req, body)) {
         // Which calls arrive without a session (method names only, never params).
-        // `server/discover` is how 2026-07-28 clients probe before falling back to
-        // `initialize`; this 400 is the fallback signal the spec expects, so it is
-        // not logged (hundreds a minute).
+        // `server/discover` only gets here with the stateless revision switched off:
+        // this 400 tells the client to fall back to `initialize`, and is not logged
+        // (hundreds a minute).
         const methods = jsonRpcMethods(body);
         if (methods !== "server/discover") process.stderr.write(
           `[upload-post-mcp] not-initialized ${req.method ?? "?"} methods=${methods} ` +
@@ -742,32 +784,30 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
             });
           },
         });
-        const transport = stripSchemaDialect(
-          new StreamableHTTPServerTransport({
-            // No SSE comment lines: streams carry JSON-RPC messages only.
-            keepAliveMs: 0,
-            sessionIdGenerator: () =>
-              seed && sessionId
-                ? sessionId
-                : sessionTokens.issue(seedFromInitialize(body, req.headers["user-agent"]), keyId),
-            onsessioninitialized: (id) => {
-              const previous = sessions.get(id);
-              if (previous && previous !== built) {
-                untrackSession(id, previous);
-                void previous.transport.close().catch(() => undefined);
-              }
-              trackSession(id, built);
-              if (!seed) {
-                telemetry.recordSession({
-                  keyId: telemetryKeyId,
-                  clientFamily: built.clientFamily,
-                  clientRaw: built.clientRaw,
-                  authType,
-                });
-              }
-            },
-          })
-        );
+        const transport = new NodeStreamableHTTPServerTransport({
+          // No SSE comment lines: streams carry JSON-RPC messages only.
+          keepAliveMs: 0,
+          sessionIdGenerator: () =>
+            seed && sessionId
+              ? sessionId
+              : sessionTokens.issue(seedFromInitialize(body, req.headers["user-agent"]), keyId),
+          onsessioninitialized: (id) => {
+            const previous = sessions.get(id);
+            if (previous && previous !== built) {
+              untrackSession(id, previous);
+              void previous.transport.close().catch(() => undefined);
+            }
+            trackSession(id, built);
+            if (!seed) {
+              telemetry.recordSession({
+                keyId: telemetryKeyId,
+                clientFamily: built.clientFamily,
+                clientRaw: built.clientRaw,
+                authType,
+              });
+            }
+          },
+        });
         const built: Session = {
           transport,
           server,
@@ -884,6 +924,7 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
     process.stderr.write(`[upload-post-mcp] ${signal} received, shutting down\n`);
     clearInterval(sweeper);
     for (const id of [...sessions.keys()]) dropSession(id);
+    // Stateless requests under way get the seconds below to finish: they hold no session.
     const flushDone = telemetry.stop(3000);
     const closeDone = new Promise<void>((resolve) => httpServer.close(() => resolve()));
     void Promise.allSettled([flushDone, closeDone]).then(() => process.exit(0));

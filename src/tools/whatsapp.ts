@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { isChatGpt, type SessionContext } from "../client_profile.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
@@ -126,7 +126,7 @@ const numberShape = (chatgpt: boolean) => ({
   action: actionEnum(chatgpt ? NUMBER_ROUTES_CHATGPT : NUMBER_ROUTES),
   user: userField,
   users: z.array(z.string()).max(1000).optional().describe("block_users / unblock_users: phone numbers or WhatsApp user ids."),
-  commands: z.array(z.record(z.unknown())).max(30).optional().describe("set_automation: [{ command_name, command_description }]."),
+  commands: z.array(z.record(z.string(), z.unknown())).max(30).optional().describe("set_automation: [{ command_name, command_description }]."),
   prompts: z.array(z.string()).max(4).optional().describe("set_automation: ice breaker texts."),
   display_name: z.string().optional().describe("request_display_name."),
   ...(chatgpt ? {} : { pin: z.string().regex(/^\d{6}$/).optional().describe("change_pin: the new 6-digit PIN.") }),
@@ -160,7 +160,7 @@ export function registerWhatsappTools(server: McpServer, client: UploadPostMcpCl
         "edit (template_id; an APPROVED, REJECTED or PAUSED template): category, components (they replace all of them) and/or message_send_ttl_seconds (how long WhatsApp keeps trying to deliver it: UTILITY 30-43200, AUTHENTICATION 30-900, -1 = 30 days; with only the TTL also send current_category); Meta allows 10 edits per 30 days and 1 per 24 h for an approved one. " +
         "library (search, topic, usecase, industry, language, after): Meta's pre-written UTILITY templates; create one with create + library_template_name (and library_template_button_inputs / library_template_body_inputs in Meta's format). create also takes message_send_ttl_seconds. " +
         WHATSAPP_AVAILABILITY,
-      inputSchema: {
+      inputSchema: z.object({
         action: actionEnum(TEMPLATE_ROUTES),
         user: userField,
         name: z.string().optional().describe("Template name. Required for create and delete; a filter for list."),
@@ -173,12 +173,12 @@ export function registerWhatsappTools(server: McpServer, client: UploadPostMcpCl
         header: z.string().max(60).optional().describe("create shorthand: text header (max 60 characters)."),
         footer: z.string().max(60).optional().describe("create shorthand: footer (max 60 characters)."),
         buttons: z
-          .array(z.record(z.unknown()))
+          .array(z.record(z.string(), z.unknown()))
           .max(10)
           .optional()
           .describe("create shorthand: up to 10 buttons { text (max 25), url? | phone_number? }; with neither it is a quick-reply button."),
         components: z
-          .array(z.record(z.unknown()))
+          .array(z.record(z.string(), z.unknown()))
           .optional()
           .describe("create / edit: Meta's components list (HEADER, BODY, FOOTER, BUTTONS) instead of the shorthand; on edit they replace all of them."),
         template_id: z.string().optional().describe("edit: the template id (from list)."),
@@ -192,7 +192,7 @@ export function registerWhatsappTools(server: McpServer, client: UploadPostMcpCl
         library_template_name: z.string().optional().describe("create: build it from Meta's template library (see library)."),
         search: z.string().optional().describe("library: text search."),
         params: paramsField("Any other field of /api/uploadposts/dms/templates."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Manage WhatsApp message templates", readOnlyHint: false, openWorldHint: true, destructiveHint: true },
     },
@@ -209,7 +209,7 @@ export function registerWhatsappTools(server: McpServer, client: UploadPostMcpCl
         "update_profile (only what you send changes): about (max 139 characters), address (256), description (512), email (128), websites (up to 2 http(s) URLs), vertical (UNDEFINED, OTHER, AUTO, BEAUTY, APPAREL, EDU, ENTERTAIN, EVENT_PLAN, FINANCE, GROCERY, GOVT, HOTEL, HEALTH, NONPROFIT, PROF_SERVICES, RETAIL, TRAVEL, RESTAURANT, NOT_A_BIZ); everyone who opens the chat sees it. The profile photo is changed in the dashboard or the SDKs (file upload). " +
         "list_qr_codes: the QR codes / short links that open a chat with the number and a prefilled message (code, prefilled_message, deep_link_url, qr_image_url). create_qr_code (prefilled_message, max 140 characters; pass `code` to change an existing one's message). delete_qr_code (code; the link and QR stop working). " +
         WHATSAPP_AVAILABILITY,
-      inputSchema: {
+      inputSchema: z.object({
         action: actionEnum(BUSINESS_ROUTES),
         user: userField,
         about: z.string().max(139).optional().describe("update_profile: the short 'About' text."),
@@ -221,7 +221,7 @@ export function registerWhatsappTools(server: McpServer, client: UploadPostMcpCl
         prefilled_message: z.string().max(140).optional().describe("create_qr_code: text the person's message box starts with."),
         code: z.string().optional().describe("create_qr_code: an existing code to edit. delete_qr_code: the code to delete."),
         params: paramsField("Any other field of these endpoints."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Manage the WhatsApp Business profile and chat links",
@@ -253,17 +253,17 @@ export function registerWhatsappTools(server: McpServer, client: UploadPostMcpCl
         "WhatsApp Flows (forms inside the chat: sign-ups, bookings, surveys) of the profile's WhatsApp Business account; send one with send_dm (platform 'whatsapp', `flow` { flow_id, cta }). " +
         "list; create (name, categories from SIGN_UP, SIGN_IN, APPOINTMENT_BOOKING, LEAD_GENERATION, CONTACT_US, CUSTOMER_SUPPORT, SURVEY, OTHER; optional flow_json (object or string, up to 10 MB) and publish: true to publish at once, clone_flow_id, endpoint_uri); get (details, health, preview link); update (name, categories, endpoint_uri); get_json (assets with download_url); upload_json (flow_json; answers Meta's validation_errors); publish (every validation error fixed first); deprecate (a published Flow cannot be edited or deleted, only deprecated; confirm: true); delete (drafts only; confirm: true). " +
         WHATSAPP_AVAILABILITY,
-      inputSchema: {
+      inputSchema: z.object({
         action: actionEnum(FLOW_ROUTES),
         user: userField,
         flow_id: z.string().optional().describe("Every action but list and create."),
         name: z.string().optional().describe("create / update."),
         categories: z.array(z.string()).optional().describe("create / update."),
-        flow_json: z.union([z.record(z.unknown()), z.string()]).optional().describe("create / upload_json: the Flow JSON."),
+        flow_json: z.union([z.record(z.string(), z.unknown()), z.string()]).optional().describe("create / upload_json: the Flow JSON."),
         publish: z.boolean().optional().describe("create: publish it at once (needs flow_json)."),
         confirm: z.boolean().optional().describe("deprecate and delete: must be true, after the user approved it."),
         params: paramsField("clone_flow_id, endpoint_uri."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Manage WhatsApp Flows", readOnlyHint: false, openWorldHint: true, destructiveHint: true },
     },
@@ -277,7 +277,7 @@ export function registerWhatsappTools(server: McpServer, client: UploadPostMcpCl
       number.update({
         title: "Manage the WhatsApp number: blocks, commands, quality, name, analytics",
         description: numberDescription(true),
-        paramsSchema: numberShape(true),
+        paramsSchema: z.object(numberShape(true)),
         callback: runWa(client, NUMBER_ROUTES_CHATGPT),
       });
     },

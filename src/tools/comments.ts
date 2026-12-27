@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
 import { genericResultOutputSchema, requiresTiktokCapability, safe, withOthersTextNote } from "../schemas.js";
@@ -31,7 +31,7 @@ export function registerCommentTools(server: McpServer, client: UploadPostMcpCli
       description:
         "List comments on a post. One endpoint for every network, chosen with `platform`. Identify the post by either `postId` or `postUrl` (YouTube: postId=videoId; LinkedIn: postId=the post urn; TikTok: postId=the video id, `postUrl` is not accepted). Add `commentId` to get the REPLIES hanging off that one comment instead of the post's top-level comments — replies are the same question with one more parameter, not another tool. Replies can be listed on TikTok, Threads, YouTube, Instagram, Facebook and LinkedIn (company Page posts only: a personal-profile post returns 403 `linkedin_personal_not_supported`), so you can check whether a comment already has an answer before replying; on X and Bluesky `commentId` returns 400 `platform_not_supported`. `postId` or `postUrl` is still required with `commentId` (on Facebook it picks the Page). A comment with no replies returns an empty list; a malformed id returns 400 `invalid_comment_id`, an unknown one 404 `comment_not_found` (LinkedIn: 404 `linkedin_comment_not_found`, pass the full `comment_urn` instead). Reads are cached for up to 60 seconds (up to 2 minutes on X); a comment created or deleted through Upload-Post by the same account shows up on the next read. TikTok: " +
         requiresTiktokCapability("comments", true),
-      inputSchema: {
+      inputSchema: z.object({
         user: z.string().describe("Upload-Post profile name."),
         platform: z
           .enum(["instagram", "facebook", "youtube", "linkedin", "tiktok", "x", "threads", "bluesky"])
@@ -57,7 +57,7 @@ export function registerCommentTools(server: McpServer, client: UploadPostMcpCli
           .max(50)
           .optional()
           .describe("Comments to return (1-50; that ceiling is both Meta's and TikTok's)."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Get post comments",
@@ -99,7 +99,7 @@ export function registerCommentTools(server: McpServer, client: UploadPostMcpCli
       title: "Private reply (DM) to commenter",
       description:
         "Send a private DM to the author of an Instagram comment (within Instagram's 7-day reply window).",
-      inputSchema: {
+      inputSchema: z.object({
         user: z.string(),
         commentId: z.string(),
         message: z.string(),
@@ -114,7 +114,7 @@ export function registerCommentTools(server: McpServer, client: UploadPostMcpCli
           .describe(
             "Up to 3 web_url buttons rendered in the DM. Each item is { title, url }."
           ),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Private reply (DM) to commenter",
@@ -153,7 +153,7 @@ export function registerCommentTools(server: McpServer, client: UploadPostMcpCli
     {
       title: "Public reply to comment",
       description: "Post a public reply visible under the original Instagram comment.",
-      inputSchema: {
+      inputSchema: z.object({
         user: z.string(),
         commentId: z.string(),
         message: z.string(),
@@ -161,7 +161,7 @@ export function registerCommentTools(server: McpServer, client: UploadPostMcpCli
           .string()
           .default("instagram")
           .describe("Social platform. Only 'instagram' is currently supported."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Public reply to comment",
@@ -195,7 +195,7 @@ export function registerCommentTools(server: McpServer, client: UploadPostMcpCli
       description:
         "Post a top-level comment or a reply on a post. Provide exactly ONE of `commentId` (reply to a comment), `postId`, or `postUrl` (top-level). LinkedIn: postId=the post urn; the comment is made as whoever published the post (the member on a personal post, the Page on a Page post) unless `linkedinPageId` says otherwise. Instagram requires `commentId` (replies only). TikTok always needs `postId` (the video id); add `commentId` on top of it to reply inside that thread. X: links are removed from the message unless the account is allowed links on X (the response then lists it in `warnings`), and a message that was only links is refused with 400 `x_links_not_allowed`. Replies on X share a daily limit per X account with post edits and reposts made through Upload-Post (20 a day on the free plan, 200 on paid plans, reset at 00:00 UTC); past it the call returns 429 `x_daily_write_limit` with `retry_after` in seconds. TikTok: " +
         requiresTiktokCapability("comments", true),
-      inputSchema: {
+      inputSchema: z.object({
         user: z.string().describe("Upload-Post profile name."),
         message: z.string().min(1).describe("Comment text to post."),
         platform: z
@@ -215,7 +215,7 @@ export function registerCommentTools(server: McpServer, client: UploadPostMcpCli
           .string()
           .optional()
           .describe("LinkedIn only: who the comment is made as. `personal` = the member's own profile; a numeric organization id (from get_linkedin_pages) = that company Page. Leave it out to comment as the author of the post. A Page pinned to the profile wins over a page id sent here, but not over `personal`. Sent as `target_linkedin_page_id`."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Create a comment or reply",
@@ -258,7 +258,7 @@ export function registerCommentTools(server: McpServer, client: UploadPostMcpCli
       description:
         "Delete a comment by `commentId`. LinkedIn also requires `postId` (the post urn); TikTok needs only the `commentId`. TikTok: " +
         requiresTiktokCapability("comments", true),
-      inputSchema: {
+      inputSchema: z.object({
         user: z.string().describe("Upload-Post profile name."),
         commentId: z.string().describe("ID of the comment to delete."),
         platform: z
@@ -269,7 +269,7 @@ export function registerCommentTools(server: McpServer, client: UploadPostMcpCli
           .string()
           .optional()
           .describe("LinkedIn only: the post urn the comment belongs to."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Delete a comment",
@@ -303,7 +303,7 @@ export function registerCommentTools(server: McpServer, client: UploadPostMcpCli
       description:
         "Moderate or react to a comment on one of the profile's own posts. One endpoint for every network, chosen with `platform`; each network supports its own verbs and answers 400 `platform_not_supported` / invalid action otherwise. TikTok: hide/unhide (postId), like/unlike (no postId), pin/unpin (postId). Facebook: hide/unhide, like/unlike, edit (needs `message`). Instagram: hide/unhide a comment, or enable_comments/disable_comments on a post (postId, no commentId). YouTube: hide/unhide/hold (postId; `banAuthor` only with hide). Threads: hide/unhide, approve/ignore. X: like/unlike (an account connected before likes were available has to reconnect X once to grant the like permission). Bluesky: hide/unhide, like/unlike. Most actions have an inverse; `edit` does not keep the previous text and `banAuthor` bans the commenter from the YouTube channel, so both need the user's approval of the exact change. Deleting a comment is a different tool: delete_comment. TikTok: " +
         requiresTiktokCapability("comments", true),
-      inputSchema: {
+      inputSchema: z.object({
         user: z.string().describe("Upload-Post profile name."),
         platform: z
           .enum(["tiktok", "facebook", "instagram", "youtube", "threads", "x", "bluesky"])
@@ -327,7 +327,7 @@ export function registerCommentTools(server: McpServer, client: UploadPostMcpCli
           .boolean()
           .optional()
           .describe("YouTube `hide` only: also ban the comment's author from the channel."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Hide, like or pin a comment",
@@ -404,7 +404,7 @@ function registerCommentOperationTools(server: McpServer, client: UploadPostMcpC
       description:
         "Hide a comment on one of the profile's own posts so the public no longer sees it, or show it again with `hidden: false`. Works on TikTok, Facebook, Instagram, YouTube and Threads. TikTok and YouTube need the `postId` the comment belongs to. To delete a comment use delete_comment. TikTok: " +
         requiresTiktokCapability("comments", true),
-      inputSchema: {
+      inputSchema: z.object({
         user: userField,
         platform: z
           .enum(["tiktok", "facebook", "instagram", "youtube", "threads"])
@@ -422,7 +422,7 @@ function registerCommentOperationTools(server: McpServer, client: UploadPostMcpC
           .boolean()
           .optional()
           .describe("YouTube only, when hiding: also ban the comment's author from the channel."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Hide or unhide a comment",
@@ -451,7 +451,7 @@ function registerCommentOperationTools(server: McpServer, client: UploadPostMcpC
       description:
         "Like a comment as the profile's account, or remove that like with `liked: false`. Works on TikTok and Facebook. TikTok: " +
         requiresTiktokCapability("comments", true),
-      inputSchema: {
+      inputSchema: z.object({
         user: userField,
         platform: z.enum(["tiktok", "facebook"]).describe("Social platform the comment lives on."),
         commentId: commentIdField,
@@ -459,7 +459,7 @@ function registerCommentOperationTools(server: McpServer, client: UploadPostMcpC
           .boolean()
           .default(true)
           .describe("true likes the comment (default); false removes the like."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Like or unlike a comment",
@@ -486,7 +486,7 @@ function registerCommentOperationTools(server: McpServer, client: UploadPostMcpC
       description:
         "Pin a comment to the top of one of the profile's own TikTok videos, or unpin it with `pinned: false`. TikTok only. TikTok: " +
         requiresTiktokCapability("comments", true),
-      inputSchema: {
+      inputSchema: z.object({
         user: userField,
         commentId: commentIdField,
         postId: z.string().describe("TikTok video id the comment belongs to."),
@@ -494,7 +494,7 @@ function registerCommentOperationTools(server: McpServer, client: UploadPostMcpC
           .boolean()
           .default(true)
           .describe("true pins the comment (default); false unpins it."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Pin or unpin a TikTok comment",
@@ -521,11 +521,11 @@ function registerCommentOperationTools(server: McpServer, client: UploadPostMcpC
       title: "Edit a Facebook comment",
       description:
         "Replace the text of a comment the Page itself wrote on Facebook. Facebook only. The previous text is not kept.",
-      inputSchema: {
+      inputSchema: z.object({
         user: userField,
         commentId: commentIdField,
         message: z.string().min(1).describe("The new comment text."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Edit a Facebook comment",
@@ -552,11 +552,11 @@ function registerCommentOperationTools(server: McpServer, client: UploadPostMcpC
       title: "Hold a YouTube comment for review",
       description:
         "Move a comment on one of the channel's YouTube videos to \"Held for review\", taking it off the public video until it is approved. YouTube only. To publish it again use hide_comment with `hidden: false`.",
-      inputSchema: {
+      inputSchema: z.object({
         user: userField,
         commentId: commentIdField,
         postId: z.string().describe("YouTube videoId the comment belongs to."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Hold a YouTube comment for review",
@@ -583,10 +583,10 @@ function registerCommentOperationTools(server: McpServer, client: UploadPostMcpC
       title: "Approve a pending Threads reply",
       description:
         "Approve a reply waiting for approval on one of the profile's Threads posts, so it shows publicly. Threads only; to leave it unpublished use ignore_comment.",
-      inputSchema: {
+      inputSchema: z.object({
         user: userField,
         commentId: z.string().describe("Pending reply to approve (from get_post_comments)."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Approve a pending Threads reply",
@@ -612,10 +612,10 @@ function registerCommentOperationTools(server: McpServer, client: UploadPostMcpC
       title: "Ignore a pending Threads reply",
       description:
         "Ignore a reply waiting for approval on one of the profile's Threads posts, so it stays unpublished. Threads only; to publish it use approve_comment.",
-      inputSchema: {
+      inputSchema: z.object({
         user: userField,
         commentId: z.string().describe("Pending reply to ignore (from get_post_comments)."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Ignore a pending Threads reply",
@@ -641,11 +641,11 @@ function registerCommentOperationTools(server: McpServer, client: UploadPostMcpC
       title: "Turn comments on or off for an Instagram post",
       description:
         "Turn commenting off on one of the profile's own Instagram posts, or back on with `enabled: true`. Existing comments are kept either way. Instagram only.",
-      inputSchema: {
+      inputSchema: z.object({
         user: userField,
         postId: z.string().describe("Instagram media id of the post."),
         enabled: z.boolean().describe("false turns comments off; true turns them back on."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Turn comments on or off for an Instagram post",

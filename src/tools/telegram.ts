@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
 import { apiConfirmField, callRoute, mergeArgs, paramsField, type Route } from "./resource.js";
@@ -103,12 +103,12 @@ export function registerTelegramTools(server: McpServer, client: UploadPostMcpCl
         "answer_join_request (user_id, action approve or decline); forum topics: list_topic_icons, create_topic (name, icon_color, icon_custom_emoji_id), edit_topic (message_thread_id or general: true, action edit, close, reopen, hide, unhide, unpin_all), delete_topic (message_thread_id, needs `confirm`); " +
         "unpin_all (every pinned message, needs `confirm`); leave_chat (the bot leaves: publishing there stops working, needs `confirm`); " +
           "answer_suggested_post (message_id, action approve|decline, send_date, comment: a post suggested in the channel's direct messages chat); personal_chat_messages (user_id, limit: last messages of a user's personal channel); profile_audios (user_id, offset, limit).",
-      inputSchema: {
+      inputSchema: z.object({
         action: actionEnum(CHAT_ROUTES),
         user: userField,
         params: paramsField("See the description for each action's fields."),
         confirm: apiConfirmField,
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Manage the Telegram chat",
@@ -134,12 +134,12 @@ export function registerTelegramTools(server: McpServer, client: UploadPostMcpCl
           "updates_status (whether the bot sends its updates to Upload-Post, and the webhook health Telegram reports); set_updates (enabled;replace_existing_webhook to replace another service's webhook, otherwise 409 telegram_webhook_in_use; forward_url, business_chats, auto_answer_callbacks, extra_updates: the updates then arrive as telegram_update webhook events); " +
           "answer_query (type callback|inline|join_request|join_request_web_app|guest|widget|shipping|pre_checkout, query_id and the answer fields: text, show_alert, url, results, ok, error_message…, for a query received as a telegram_update event; 410 telegram_query_expired when Telegram's time is up); " +
           "sticker sets: get_sticker_set (name, or custom_emoji_ids), create_sticker_set (owner_user_id, name ending in _by_<bot username>, title, stickers, sticker_type), edit_sticker_set (action add_sticker|replace_sticker|delete_sticker|set_position|set_emoji_list|set_keywords|set_mask_position|set_title|set_thumbnail|set_custom_emoji_thumbnail, name, sticker…), delete_sticker_set (name, needs `confirm`), upload_sticker_file (owner_user_id, sticker_format static|animated|video, sticker_url: returns a file_id); share_theme_backdrops.",
-      inputSchema: {
+      inputSchema: z.object({
         action: actionEnum(BOT_ROUTES),
         user: userField,
         params: paramsField("See the description for each action's fields."),
         confirm: apiConfirmField,
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Manage the Telegram bot",
@@ -164,12 +164,12 @@ export function registerTelegramTools(server: McpServer, client: UploadPostMcpCl
         "refund_star_payment (user_id, telegram_payment_charge_id; needs `confirm`, never retried) and edit_star_subscription (user_id, telegram_payment_charge_id, is_canceled; needs `confirm`). " +
         "set_payment_settings: automatic pre-checkout answers (pre_checkout off|approve|reject, max_total_amount, allowed_payload_prefixes, error_message, shipping off|static, shipping_options, shipping_countries); they need the bot's updates on (manage_telegram_bot set_updates). " +
         "send_gift (user_id or chat_id, gift_id, max_star_count, text, idempotency_key; needs `confirm`) and gift_premium (user_id, month_count 3|6|12, star_count 1000|1500|2500, idempotency_key; needs `confirm`) SPEND the bot's Stars.",
-      inputSchema: {
+      inputSchema: z.object({
         action: actionEnum(PAYMENT_ROUTES),
         user: userField,
         params: paramsField("See the description for each action's fields."),
         confirm: apiConfirmField,
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Telegram Stars and payments",
@@ -193,12 +193,12 @@ export function registerTelegramTools(server: McpServer, client: UploadPostMcpCl
         "connections (rights and whether each is enabled); get_profile; update_profile (first_name, last_name, username, bio, media_url for the photo with is_public, remove_photo, gift_settings); " +
         "stories posted as the account: post_story (media_url: photo 1080x1920 up to 10 MB or video 720x1280 up to 30 MB and 60 s; active_period, caption, areas, post_to_chat_page, protect_content), edit_story (story_id and the fields), delete_story (story_id), repost_story (from_chat_id, from_story_id, active_period); " +
         "gifts (the account's gifts), manage_gift (action convert|upgrade|transfer|delete, owned_gift_id, idempotency_key; irreversible, needs `confirm`); stars_balance, transfer_stars (star_count 1-10000 to the bot, idempotency_key; needs `confirm`).",
-      inputSchema: {
+      inputSchema: z.object({
         action: actionEnum(BUSINESS_ROUTES),
         user: userField,
         params: paramsField("See the description for each action's fields."),
         confirm: apiConfirmField,
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Manage the Telegram Business account",

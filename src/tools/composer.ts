@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import type { McpServer, RegisteredResource, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredResource, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { MCP_APP_MIME_TYPE, type SessionContext } from "../client_profile.js";
 import { fail, PhotoPlatform, REDDIT_UNAVAILABLE, TextPlatform, VideoPlatform } from "../schemas.js";
@@ -309,7 +309,7 @@ export function registerComposerView(
     {
       title: "Open Upload-Post composer",
       description: OPEN_COMPOSER_DESCRIPTION,
-      inputSchema: {
+      inputSchema: z.object({
         user: z
           .string()
           .optional()
@@ -329,12 +329,12 @@ export function registerComposerView(
           .optional()
           .describe("Public HTTPS URLs of the media to attach, when there are any (video: the first one)."),
         platformOptions: z
-          .record(z.unknown())
+          .record(z.string(), z.unknown())
           .optional()
           .describe(
             "Per-platform options as a flat object with the upload tools' camelCase keys, e.g. { tiktokPrivacyLevel: 'SELF_ONLY', tiktokCoverTimestamp: 3000, youtubePrivacyStatus: 'unlisted', pinterestBoardId: '123', facebookPageId: '456', instagramMediaType: 'REELS' }."
           ),
-      },
+      }),
       annotations: {
         title: "Open Upload-Post composer",
         readOnlyHint: true,
@@ -380,9 +380,9 @@ export function registerComposerView(
       title: "Refresh composer session",
       description:
         "Create a new one-time sign-in code for the embedded Upload-Post composer. Called by the composer view when its code expired or was already used.",
-      inputSchema: {
+      inputSchema: z.object({
         user: z.string().optional().describe("Profile the composer was opened for."),
-      },
+      }),
       annotations: {
         title: "Refresh composer session",
         readOnlyHint: true,

@@ -69,8 +69,7 @@ async function main(): Promise<void> {
   }
 
   const client = new UploadPostMcpClient({ apiKey, baseUrl, actAsUser: process.env.UPLOAD_POST_ACT_AS_USER });
-  const server = buildServer(client);
-  await runStdio(server);
+  runStdio(() => buildServer(client));
 }
 
 main().catch((err) => {

@@ -6,8 +6,7 @@
  */
 import assert from "node:assert/strict";
 import http from "node:http";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { buildServer } from "../dist/server.js";
 import { UploadPostMcpClient } from "../dist/client.js";
 import { assertApiPath, redactSecrets } from "../dist/api_guard.js";

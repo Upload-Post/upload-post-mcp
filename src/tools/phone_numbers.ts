@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { isChatGpt, type SessionContext } from "../client_profile.js";
 import { assertLocalFileType, IDENTITY_DOCUMENTS } from "../local_files.js";
@@ -302,11 +302,11 @@ const PURCHASE_SHAPE = {
       "Required true when end_user.type is individual (ignored for a business): set it only after showing the user the consent text in this tool's description and they agreed to start the service now within the 14-day withdrawal period."
     ),
   values: z
-    .record(z.string())
+    .record(z.string(), z.string())
     .optional()
     .describe("Identity step only (after 202 kyc_required): { requirement_id: value } for the text and date requirements of kyc_fields."),
   documents: z
-    .record(documentField)
+    .record(z.string(), documentField)
     .optional()
     .describe("Identity step only (after 202 kyc_required): { requirement_id: { filename, content_base64 | path } } for the file requirements of kyc_fields (ID or passport, company certificate, proof of address under 3 months…)."),
 };
@@ -315,11 +315,11 @@ const FIX_KYC_SHAPE = {
   action: z.enum(["resubmit", "reply"]),
   number_id: numberIdField,
   values: z
-    .record(z.string())
+    .record(z.string(), z.string())
     .optional()
     .describe("resubmit: { requirement_id: value } for the corrected text and date requirements of kyc_review."),
   documents: z
-    .record(documentField)
+    .record(z.string(), documentField)
     .optional()
     .describe("resubmit: { requirement_id: { filename, content_base64 | path } } for the file requirements to send again."),
   end_user: endUserField.optional().describe("resubmit: the end user again, complete, with the corrected address."),
@@ -487,11 +487,11 @@ export function registerPhoneNumberTools(server: McpServer, client: UploadPostMc
         "Recipients who replied STOP cannot be messaged (409 recipient_opted_out); at most 10 messages per recipient per 24 h (429 sms_recipient_limit) and 1 per second per number (429 sms_rate_limited); spam, adult, gambling, drugs, crypto and loan content is refused (422 sms_content_blocked). Over the account's daily usage limit (429 phone_usage_daily_cap) sending stops until midnight UTC. Other errors: 403 phone_number_suspended, 409 phone_number_not_active. " +
         "Replies arrive in phone_numbers_read `messages` and in the sms_received webhook. " +
         PHONE_AVAILABILITY,
-      inputSchema: {
+      inputSchema: z.object({
         number_id: numberIdField.describe("The Upload-Post number to send from (`pn_...`)."),
         to: z.string().min(1).describe("Recipient in E.164, e.g. '+34600111222'."),
         text: z.string().min(1).max(1600).describe("Message text (up to 1600 characters; long texts go as several billed parts)."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Send an SMS",
@@ -517,7 +517,7 @@ export function registerPhoneNumberTools(server: McpServer, client: UploadPostMc
         "prepare_whatsapp (language, default en): connect WhatsApp Business on this number. There are no pre-verified numbers: for the next 30 minutes calls to the number are answered, recorded (up to 90 s) and transcribed so the code Meta reads out shows up. Steps: 1) prepare_whatsapp; 2) the user opens the WhatsApp connection (get_connect_link with platforms ['whatsapp']), adds this number in Meta's window and chooses **Phone call** (not SMS) to receive the code; 3) poll phone_numbers_read `codes` every few seconds and give the user the code to type in Meta's window. 409 phone_number_not_active, 403 phone_number_suspended. " +
         "These numbers cannot make outbound calls or call emergency services (112 / 911). " +
         PHONE_AVAILABILITY,
-      inputSchema: {
+      inputSchema: z.object({
         action: actionEnum(MANAGE_ROUTES),
         number_id: numberIdField,
         forward_to: z.string().nullable().optional().describe("update_voice: 'tel:+34600111222' (or '+34600111222'); null stops forwarding."),
@@ -527,7 +527,7 @@ export function registerPhoneNumberTools(server: McpServer, client: UploadPostMc
         transcription_enabled: z.boolean().optional().describe("update_voice."),
         transcription_language: languageEnum.optional().describe("update_voice: language of the transcripts."),
         language: languageEnum.optional().describe("prepare_whatsapp: the language Meta's call is expected in (default en)."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Set up an Upload-Post phone number",
@@ -555,13 +555,13 @@ export function registerPhoneNumberTools(server: McpServer, client: UploadPostMc
         "When the subscription is cancelled or ends, numbers are suspended at once and released after a 7-day grace period (the user gets an email warning). " +
         OWNER_ONLY +
         PHONE_AVAILABILITY,
-      inputSchema: {
+      inputSchema: z.object({
         number_id: numberIdField,
         confirm: z
           .boolean()
           .optional()
           .describe("The API's confirmation: must be true, after the user approved releasing this number. Without it nothing is released."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Release an Upload-Post phone number",
@@ -656,7 +656,7 @@ export function registerPhoneNumberTools(server: McpServer, client: UploadPostMc
         OWNER_ONLY +
         PHONE_RULES +
         PHONE_AVAILABILITY,
-      inputSchema: {
+      inputSchema: z.object({
         action: z.enum(["create", "revoke"]),
         profile_username: z.string().min(1).optional().describe("create: Upload-Post profile the number will belong to (from list_users)."),
         country: countryField.optional().describe("create: ISO country code of the number, e.g. 'ES'."),
@@ -677,7 +677,7 @@ export function registerPhoneNumberTools(server: McpServer, client: UploadPostMc
         redirect_url: z.string().optional().describe("create: https URL the end user is sent to after submitting (?kyc=submitted&country=XX is added)."),
         language: z.enum(["en", "es", "pt-BR"]).optional().describe("create: language of the page (default en)."),
         link_id: z.string().min(1).optional().describe("revoke: the link's id (`kl_...`) from create or phone_numbers_read `kyc_links`."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Create or revoke phone number KYC links",
@@ -707,21 +707,21 @@ export function registerPhoneNumberTools(server: McpServer, client: UploadPostMc
       chatgpt = true;
       read.update({
         description: swap(read.description ?? "", READ_SWAPS_CHATGPT),
-        paramsSchema: readShape(
+        paramsSchema: z.object(readShape(
           Object.fromEntries(Object.entries(READ_ROUTES).filter(([name]) => name !== "kyc_fields")),
           "search_available (required): ISO country code, e.g. 'ES'."
-        ),
+        )),
       });
       const { values: _values, documents: _documents, ...purchaseShape } = PURCHASE_SHAPE;
-      purchase.update({ description: swap(purchase.description ?? "", PURCHASE_SWAPS_CHATGPT), paramsSchema: purchaseShape });
+      purchase.update({ description: swap(purchase.description ?? "", PURCHASE_SWAPS_CHATGPT), paramsSchema: z.object(purchaseShape) });
       const { values: _v, documents: _d, attachments: _a, ...fixShape } = FIX_KYC_SHAPE;
       fixKyc.update({
         description: swap(fixKyc.description ?? "", FIX_KYC_SWAPS_CHATGPT),
-        paramsSchema: {
+        paramsSchema: z.object({
           ...fixShape,
           end_user: endUserField.optional().describe("resubmit (required): the end user again, complete, with the corrected details."),
           text: z.string().min(1).max(2000).optional().describe("reply: the message to the reviewer, text only (up to 2000 characters)."),
-        },
+        }),
       });
       kycLinks.update({ description: swap(kycLinks.description ?? "", KYC_LINKS_SWAPS_CHATGPT) });
     },

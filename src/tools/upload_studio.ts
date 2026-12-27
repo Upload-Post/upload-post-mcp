@@ -1,6 +1,5 @@
 import { z } from "zod";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { RegisteredResource, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredResource, RegisteredTool } from "@modelcontextprotocol/server";
 import { PhotoPlatform, REDDIT_ENABLED, REDDIT_UNAVAILABLE, VideoPlatform, schedulingFields } from "../schemas.js";
 import type { UploadPostMcpClient } from "../client.js";
 import { DEFAULT_PROFILE, profilesOf } from "../connect.js";
@@ -158,7 +157,7 @@ export function registerUploadStudio(server: McpServer, client?: UploadPostMcpCl
         STUDIO_MAX_PHOTOS +
         " images) AND PDF documents for LinkedIn. Use this when the file is on the user's device and not in this conversation, or when passing a conversation file to upload_video (`videoFile`), upload_photos (`photoFiles`) or upload_document (`documentFile`) does not work. Do not try upload_video, upload_photos or upload_document with /mnt/data, sandbox, or other mounted local paths first: a hosted MCP server cannot read files on the client's machine. Pass `mediaType: \"photos\"` for images/carousels, `\"document\"` for a PDF (published to LinkedIn as a native document post; a title is required) and `\"video\"` (default) for a video. The Studio lets the user select the file(s) in the browser, stages them unchanged in short-lived Upload-Post storage, and publishes them through Upload-Post; for photos it can also hand the staged media URLs back to you, in order, to pass to upload_photos (for example to set a different caption per platform), and for a document it can hand back the staged URL to pass to upload_document. If the user asked for a publish date or time, pass `scheduledDate` (and `timezone`): the Studio then schedules the post for that date; without it the Studio's publish button publishes right away. " +
         REDDIT_UNAVAILABLE,
-      inputSchema: {
+      inputSchema: z.object({
         mediaType: StudioMediaType.optional().describe(
           "What the user wants to publish: \"video\" (default), \"photos\" (one image or a carousel) or \"document\" (a PDF for LinkedIn)."
         ),
@@ -177,8 +176,8 @@ export function registerUploadStudio(server: McpServer, client?: UploadPostMcpCl
           "ISO 8601 date the user wants the post published, e.g. '2026-12-25T10:00:00Z'. The Studio shows it and schedules the post for that date instead of publishing right away. Omit to publish as soon as the user presses the button."
         ),
         timezone: schedulingFields.timezone,
-      },
-      outputSchema: {
+      }),
+      outputSchema: z.object({
         mediaType: StudioMediaType,
         user: z.string(),
         platforms: z.array(StudioPlatform),
@@ -188,7 +187,7 @@ export function registerUploadStudio(server: McpServer, client?: UploadPostMcpCl
         instagramMediaType: InstagramMediaType,
         scheduledDate: z.string(),
         timezone: z.string(),
-      },
+      }),
       annotations: {
         title: "Open upload studio",
         readOnlyHint: true,

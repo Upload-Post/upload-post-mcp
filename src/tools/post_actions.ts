@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
 import { X_ALLOWANCE_NOTE } from "../plan.js";
@@ -57,7 +57,7 @@ export function registerPostActionTools(server: McpServer, client: UploadPostMcp
         "Google Business: the text plus call to action, event and offer fields in `params` (cta_type, cta_url, event_title, event_start_date, event_start_time, event_end_date, event_end_time, offer_coupon, offer_redeem_url, offer_terms); its media and schedule cannot be changed. Facebook: is_pinned, facebook_page_id. LinkedIn: linkedin_visibility, linkedin_disable_reshare. " +
         "YouTube (post_id = video id), in `params`: title, tags, privacyStatus, categoryId, publishAt, defaultLanguage, localizations {lang: {title, description}}, localizations_remove, brand_partner (a UC… channel id), embeddable, publicStatsViewable, selfDeclaredMadeForKids, containsSyntheticMedia, license, recordingDate, paid_partnership; editing these spends about 51 units of the account's daily YouTube allowance. " +
         "Instagram, TikTok and Threads posts cannot be edited.",
-      inputSchema: {
+      inputSchema: z.object({
         user: z.string().describe("Upload-Post profile name."),
         platform: z.enum(["facebook", "linkedin", "x", "google_business", "telegram", "youtube"]),
         post_id: z
@@ -69,7 +69,7 @@ export function registerPostActionTools(server: McpServer, client: UploadPostMcp
           .optional()
           .describe("Telegram only: an action on the message instead of (or with) a text change."),
         params: paramsField("Per-network fields listed in the description."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Edit a published post",
@@ -105,7 +105,7 @@ export function registerPostActionTools(server: McpServer, client: UploadPostMcp
         " " +
         "Telegram: `mode` forward (shows the source) or copy (no link back), `target_chat_id` (@username or id) or `target_user` (another Upload-Post profile with Telegram), `post_ids` for several messages, `all_messages` true to include the messages a long post was split into (rest of the caption, first comment). " +
         "More Telegram fields in `params`: telegram_message_thread_id, telegram_disable_notification, telegram_protect_content, caption, telegram_remove_caption, telegram_reply_markup.",
-      inputSchema: {
+      inputSchema: z.object({
         user: z.string().describe("Upload-Post profile name that owns the post."),
         platform: z.enum(["linkedin", "x", "threads", "telegram"]),
         post_id: z.string().optional().describe("The post id on the platform. Telegram may use `post_ids` instead."),
@@ -117,7 +117,7 @@ export function registerPostActionTools(server: McpServer, client: UploadPostMcp
         post_ids: z.array(z.string()).min(1).max(100).optional().describe("Telegram only: several message ids (1-100) sent together."),
         all_messages: z.boolean().optional().describe("Telegram only: also send every message the post was split into."),
         params: paramsField("Telegram extras listed in the description."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Repost / forward a post",
@@ -143,7 +143,7 @@ export function registerPostActionTools(server: McpServer, client: UploadPostMcp
         "X: bookmark (optional folder_id, a bookmark folder) / unbookmark (private), unrepost (undo a repost the account made). Each counts toward the daily X write limit shared with replies, edits, reposts and likes (429 x_daily_write_limit); bookmarks need the X bookmark permission, so accounts connected before it get 403 x_reconnect_required (reconnect X); 502 x_write_outcome_unknown means X did not answer: check before retrying. " +
         "Instagram: accept_collaboration / decline_collaboration answer an invite to co-author another account's post (post_id = the invite's media id from instagram_account_read action 'collaboration_invites'); accepting shows the account as co-author of that post, and an answer cannot be taken back here. Instagram allows 50 answers per account and day (429 before calling); needs the newer Instagram connection: an account connected before it answers 400 instagram_reconnect_required with a `connect_url` (ask the user to reconnect Instagram once, get_connect_link). 502 instagram_write_outcome_unknown means Instagram did not answer: check collaboration_invites before retrying. " +
         "Bluesky likes and reposts are not available.",
-      inputSchema: {
+      inputSchema: z.object({
         user: z.string().describe("Upload-Post profile name."),
         platform: z.enum(["bluesky", "telegram", "x", "instagram"]),
         action: z.enum([...BLUESKY_ACTIONS, ...TELEGRAM_ACTIONS, "unrepost", ...INSTAGRAM_ACTIONS]),
@@ -160,7 +160,7 @@ export function registerPostActionTools(server: McpServer, client: UploadPostMcp
         emoji: z.string().optional().describe("Telegram react only: one emoji."),
         confirm: apiConfirmField,
         params: paramsField("Telegram reaction extras."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Act on a published post",
@@ -195,7 +195,7 @@ export function registerPostActionTools(server: McpServer, client: UploadPostMcp
       description:
         "Best hours to publish for one connected account, from its own audience and post history. Answers `best_times` (hour, score), `by_hour`, `by_day` (0 = Monday), `source` (audience_activity, account_posts, upload_post_history or none) and `confidence`; with too little history `source` is none and `best_times` is empty. " +
         "Results are cached for 24 hours (YouTube 7 days). To fill the posting queue with these hours automatically, use update_queue_settings with slots \"auto\".",
-      inputSchema: {
+      inputSchema: z.object({
         profile_username: z.string().describe("Upload-Post profile name."),
         platform: z.enum(["tiktok", "instagram", "facebook", "youtube", "linkedin", "threads", "pinterest", "bluesky"]),
         timezone: z.string().optional().describe("IANA timezone for the hours, e.g. Europe/Madrid. Default: the queue's timezone, else UTC."),
@@ -203,7 +203,7 @@ export function registerPostActionTools(server: McpServer, client: UploadPostMcp
         refresh: z.boolean().optional().describe("Recompute when the cached answer is at least 24 hours old (YouTube 7 days)."),
         page_urn: z.string().optional().describe("LinkedIn only: organization Page id or URN managed by the connection."),
         facebook_page_id: z.string().optional().describe("Facebook only: Page id managed by the connection."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Best times to post",

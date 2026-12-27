@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { X_ALLOWANCE_NOTE } from "./plan.js";
 import { AnalyticsPlatform } from "./schemas.js";
 import { sdkOptionKeys } from "./sdk-options.js";
@@ -19,7 +19,7 @@ function registered(server: McpServer): Record<string, RegisteredTool> {
 }
 
 function shapeOf(tool: RegisteredTool): Shape {
-  return { ...((tool.inputSchema as z.AnyZodObject).shape as Shape) };
+  return { ...((tool.inputSchema as z.ZodObject).shape as Shape) };
 }
 
 /** Add keys to an optional object field (platformOptions), keeping its own description and passthrough. */
@@ -27,10 +27,11 @@ function widenObjectField(shape: Shape, key: string, extra: Shape): void {
   const field = shape[key];
   if (!field) return;
   const optional = field instanceof z.ZodOptional;
-  const inner = (optional ? (field as z.ZodOptional<z.AnyZodObject>).unwrap() : field) as z.AnyZodObject;
+  const inner = (optional ? (field as z.ZodOptional<z.ZodObject>).unwrap() : field) as z.ZodObject;
   let widened: z.ZodTypeAny = inner.extend(extra);
   if (optional) widened = widened.optional();
-  if (field.description) widened = widened.describe(field.description);
+  const description = field.description ?? inner.description;
+  if (description) widened = widened.describe(description);
   shape[key] = widened;
 }
 
@@ -78,7 +79,7 @@ const SPONSORED: Shape = {
 const TELEGRAM_COMMON: Shape = {
   telegramParseMode: z.enum(["HTML", "MarkdownV2"]).optional().describe("Telegram text formatting."),
   telegramReplyMarkup: z
-    .union([z.string(), z.record(z.unknown())])
+    .union([z.string(), z.record(z.string(), z.unknown())])
     .optional()
     .describe('Telegram buttons: InlineKeyboardMarkup JSON, e.g. {"inline_keyboard":[[{"text":"Shop","url":"https://…"}]]}.'),
   telegramDisableNotification: z.boolean().optional().describe("Telegram: send silently."),
@@ -104,19 +105,19 @@ const TELEGRAM_MEDIA: Shape = {
 
 const TELEGRAM_TEXT: Shape = {
   telegramPoll: z
-    .union([z.string(), z.record(z.unknown())])
+    .union([z.string(), z.record(z.string(), z.unknown())])
     .optional()
     .describe('Telegram: send a poll or quiz instead of a text message, e.g. {"options":["Yes","No"],"is_anonymous":false}; the question defaults to the post text.'),
   telegramLocation: z
-    .union([z.string(), z.record(z.unknown())])
+    .union([z.string(), z.record(z.string(), z.unknown())])
     .optional()
     .describe("Telegram: send a location ({latitude, longitude, live_period…})."),
   telegramVenue: z
-    .union([z.string(), z.record(z.unknown())])
+    .union([z.string(), z.record(z.string(), z.unknown())])
     .optional()
     .describe("Telegram: send a venue ({latitude, longitude, title, address…})."),
   telegramContact: z
-    .union([z.string(), z.record(z.unknown())])
+    .union([z.string(), z.record(z.string(), z.unknown())])
     .optional()
     .describe("Telegram: send a contact card ({phone_number, first_name, last_name, vcard})."),
   telegramDice: z.union([z.string(), z.boolean()]).optional().describe("Telegram: send an animated dice (an emoji such as 🎲 🎯 🏀, or true)."),
@@ -138,7 +139,7 @@ const BLUESKY_COMMON: Shape = {
 
 const YOUTUBE_VIDEO: Shape = {
   youtubeLocalizations: z
-    .union([z.string(), z.record(z.record(z.string()))])
+    .union([z.string(), z.record(z.string(), z.record(z.string(), z.string()))])
     .optional()
     .describe('YouTube title and description translations: {"es": {"title": "…", "description": "…"}}. Needs the video\'s default language (youtubeDefaultLanguage or set before).'),
   youtubeBrandPartner: z
@@ -149,7 +150,7 @@ const YOUTUBE_VIDEO: Shape = {
 
 const BLUESKY_VIDEO: Shape = {
   blueskyCaptions: z
-    .union([z.string(), z.array(z.record(z.unknown()))])
+    .union([z.string(), z.array(z.record(z.string(), z.unknown()))])
     .optional()
     .describe('Bluesky video subtitles, one per language: [{"lang":"es","url":"https://…/es.vtt"}] (WebVTT, up to 20).'),
   blueskyVideoPresentation: z.enum(["default", "gif"]).optional().describe("Bluesky: gif plays the video looping, muted, without controls."),
@@ -254,7 +255,7 @@ export function applySecondWaveParameters(server: McpServer): void {
     const shape = shapeOf(tool);
     edit(shape);
     tool.update({
-      paramsSchema: shape,
+      paramsSchema: z.object(shape),
       ...(descriptionSuffix ? { description: `${tool.description ?? ""} ${descriptionSuffix}` } : {}),
     });
   };
@@ -419,7 +420,7 @@ export function applySecondWaveParameters(server: McpServer): void {
   widen(
     "unpublish_post",
     (s) => {
-      retype(s, "platform", z.enum([...(s.platform as z.ZodEnum<[string, ...string[]]>).options, "telegram"]));
+      retype(s, "platform", z.enum([...(s.platform as z.ZodEnum<Record<string, string>>).options, "telegram"]));
       s.delete_all_messages = z
         .boolean()
         .optional()
@@ -432,9 +433,9 @@ export function applySecondWaveParameters(server: McpServer): void {
   const likeComment = tools["like_comment"];
   if (likeComment) {
     const shape = shapeOf(likeComment);
-    retype(shape, "platform", z.enum([...(shape.platform as z.ZodEnum<[string, ...string[]]>).options, "x", "bluesky"]));
+    retype(shape, "platform", z.enum([...(shape.platform as z.ZodEnum<Record<string, string>>).options, "x", "bluesky"]));
     likeComment.update({
-      paramsSchema: shape,
+      paramsSchema: z.object(shape),
       description: (likeComment.description ?? "").replace(
         "Works on TikTok and Facebook.",
         "Works on TikTok, Facebook, X and Bluesky. X: an account connected before likes were available has to reconnect X once (get_connect_link) to grant the like permission."
@@ -466,7 +467,7 @@ export function applySecondWaveParameters(server: McpServer): void {
         s,
         "buttons",
         z
-          .union([(s.buttons as z.ZodOptional<z.ZodTypeAny>).unwrap(), z.array(z.union([z.record(z.unknown()), z.array(z.record(z.unknown()))])).max(100)])
+          .union([(s.buttons as z.ZodOptional<z.ZodTypeAny>).unwrap(), z.array(z.union([z.record(z.string(), z.unknown()), z.array(z.record(z.string(), z.unknown()))])).max(100)])
           .optional()
           .describe(
             "Instagram: up to 3 web_url buttons { title, url }. Telegram: inline buttons, a flat list or rows of { text, url } or { text, callback_data } (up to 100)."
@@ -476,7 +477,7 @@ export function applySecondWaveParameters(server: McpServer): void {
         s,
         "attachments",
         z
-          .union([(s.attachments as z.ZodOptional<z.ZodTypeAny>).unwrap(), z.array(z.record(z.unknown())).max(10)])
+          .union([(s.attachments as z.ZodOptional<z.ZodTypeAny>).unwrap(), z.array(z.record(z.string(), z.unknown())).max(10)])
           .optional()
           .describe(
             INSTAGRAM_ATTACHMENTS_HELP +
@@ -497,9 +498,9 @@ export function applySecondWaveParameters(server: McpServer): void {
       );
       s.business_connection_id = z.string().optional().describe("Telegram: send as the connected Telegram Business account (manage_telegram_business connections).");
       s.parse_mode = z.enum(["MarkdownV2", "HTML", "Markdown"]).optional().describe("Telegram: text formatting.");
-      s.location = z.record(z.unknown()).optional().describe("Telegram: { latitude, longitude } or a venue with title and address.");
-      s.contact = z.record(z.unknown()).optional().describe("Telegram: { phone_number, first_name, last_name?, vcard? }.");
-      s.checklist = z.record(z.unknown()).optional().describe("Telegram Business: an InputChecklist { title, tasks: [{ id, text }] } (1-30 tasks); needs business_connection_id.");
+      s.location = z.record(z.string(), z.unknown()).optional().describe("Telegram: { latitude, longitude } or a venue with title and address.");
+      s.contact = z.record(z.string(), z.unknown()).optional().describe("Telegram: { phone_number, first_name, last_name?, vcard? }.");
+      s.checklist = z.record(z.string(), z.unknown()).optional().describe("Telegram Business: an InputChecklist { title, tasks: [{ id, text }] } (1-30 tasks); needs business_connection_id.");
       s.message_ids = z.array(platformId()).min(1).max(100).optional().describe(`Telegram: sender_action delete for up to 100 messages. ${ID_AS_STRING}`);
     },
     "Telegram (the profile's own bot): `recipient_id` is the person's numeric chat id (sender.id of a dm_received event); only private chats (groups and channels: 403 telegram_private_chats_only, publish there with the upload tools); text up to 4096 characters. 403 telegram_recipient_not_started (the person never started the bot) or telegram_recipient_blocked; 504 telegram_send_unconfirmed means it may have been sent: list the conversation before retrying."
@@ -543,7 +544,7 @@ export function applySecondWaveParameters(server: McpServer): void {
         s,
         "buttons",
         z
-          .union([(s.buttons as z.ZodOptional<z.ZodTypeAny>).unwrap(), z.array(z.union([z.string(), z.record(z.unknown())])).max(3)])
+          .union([(s.buttons as z.ZodOptional<z.ZodTypeAny>).unwrap(), z.array(z.union([z.string(), z.record(z.string(), z.unknown())])).max(3)])
           .optional()
           .describe(
             "Instagram: up to 3 web_url buttons { title, url }. Telegram: inline buttons, a flat list or rows of { text, url } or { text, callback_data } (up to 100). WhatsApp: up to 3 reply buttons { title (max 20 characters), id? }, with `message` as the body; the person's tap arrives as their reply."
@@ -555,8 +556,8 @@ export function applySecondWaveParameters(server: McpServer): void {
         z
           .union([
             (s.attachments as z.ZodOptional<z.ZodTypeAny>).unwrap(),
-            z.record(z.unknown()),
-            z.array(z.record(z.unknown())).max(10),
+            z.record(z.string(), z.unknown()),
+            z.array(z.record(z.string(), z.unknown())).max(10),
           ])
           .optional()
           .describe(
@@ -591,7 +592,7 @@ export function applySecondWaveParameters(server: McpServer): void {
         s,
         "reaction",
         z
-          .union([z.string(), z.record(z.unknown())])
+          .union([z.string(), z.record(z.string(), z.unknown())])
           .optional()
           .describe(
             "One emoji. Bluesky and Telegram: for sender_action react/unreact. WhatsApp: sent on its own with `message_id` (no sender_action), or as { message_id, emoji }; { message_id, emoji: '' } removes it."
@@ -601,28 +602,28 @@ export function applySecondWaveParameters(server: McpServer): void {
         s,
         "location",
         z
-          .record(z.unknown())
+          .record(z.string(), z.unknown())
           .optional()
           .describe("Telegram: { latitude, longitude } or a venue with title and address. WhatsApp: { latitude, longitude, name?, address? } (a `message` goes first as text).")
       );
       s.template = z
-        .record(z.unknown())
+        .record(z.string(), z.unknown())
         .optional()
         .describe(
           "WhatsApp only: an approved message template { name, language (e.g. 'en_US'), components? (Meta's format, with the values of its {{1}} variables) }. The ONLY way to write to someone more than 24 h after their last message (Meta answers meta_error_code 131047 otherwise); list or create them with manage_whatsapp_templates."
         );
       s.contacts = z
-        .union([z.record(z.unknown()), z.array(z.record(z.unknown())).min(1).max(10)])
+        .union([z.record(z.string(), z.unknown()), z.array(z.record(z.string(), z.unknown())).min(1).max(10)])
         .optional()
         .describe("WhatsApp only: 1-10 contact cards, Meta's contact objects; at least { name: { formatted_name } or a string, phones: [{ phone }] or a string }.");
       s.list = z
-        .record(z.unknown())
+        .record(z.string(), z.unknown())
         .optional()
         .describe(
           "WhatsApp only: an interactive list { button (label, max 20 characters), sections: [{ title?, rows: [{ id?, title (max 24), description? (max 72) }] }] } with at most 10 rows in all; `message` is the body."
         );
       s.cta_url = z
-        .record(z.unknown())
+        .record(z.string(), z.unknown())
         .optional()
         .describe("WhatsApp only: one link button { display_text (max 20 characters), url }; `message` is the body.");
       s.header = z.string().max(60).optional().describe("WhatsApp only: text header of a buttons / list / cta_url message (max 60 characters).");
@@ -636,7 +637,7 @@ export function applySecondWaveParameters(server: McpServer): void {
   widen(
     "send_dm",
     (s) => {
-      const platforms = ((s.platform as z.ZodEnum<[string, ...string[]]>).options ?? []).filter((p) => p !== "facebook");
+      const platforms = ((s.platform as z.ZodEnum<Record<string, string>>).options ?? []).filter((p) => p !== "facebook");
       retype(s, "platform", z.enum([...platforms, "facebook"] as unknown as [string, ...string[]]).describe("DM platform: 'instagram', 'bluesky', 'telegram', 'whatsapp' or 'facebook' (Messenger)."));
       describeMore(s, "recipient_id", "Messenger (required): the person's PSID (sender.id of a dm_received event, or the participant id in list_dm_conversations).");
       describeMore(s, "message", "Messenger: up to 2000 characters, up to 640 with buttons; optional with attachments or a sender_action.");
@@ -645,7 +646,7 @@ export function applySecondWaveParameters(server: McpServer): void {
       describeMore(s, "reply_to", "Messenger: the id of the message being replied to, shown quoted.");
       describeMore(s, "sender_action", "Messenger: typing_on, typing_off or mark_seen.");
       s.quick_replies = z
-        .array(z.union([z.string(), z.record(z.unknown())]))
+        .array(z.union([z.string(), z.record(z.string(), z.unknown())]))
         .min(1)
         .max(13)
         .optional()
@@ -721,9 +722,9 @@ function applyXAllowanceNotes(widen: Widen, tools: Record<string, RegisteredTool
 
 type Widen = (name: string, edit: (shape: Shape) => void, descriptionSuffix?: string) => void;
 
-function enumPlus(shape: Shape, key: string, extra: string[]): z.ZodEnum<[string, ...string[]]> {
+function enumPlus(shape: Shape, key: string, extra: string[]): z.ZodEnum<Record<string, string>> {
   const field = shape[key];
-  const base = (field instanceof z.ZodOptional ? field.unwrap() : field instanceof z.ZodDefault ? field.removeDefault() : field) as z.ZodEnum<[string, ...string[]]>;
+  const base = (field instanceof z.ZodOptional ? field.unwrap() : field instanceof z.ZodDefault ? field.removeDefault() : field) as z.ZodEnum<Record<string, string>>;
   const options = [...base.options, ...extra.filter((v) => !base.options.includes(v))] as [string, ...string[]];
   return z.enum(options);
 }
@@ -794,13 +795,13 @@ function applyNetworkExtrasOnExistingTools(widen: Widen, tools: Record<string, R
     "send_dm",
     (s) => {
       s.flow = z
-        .record(z.unknown())
+        .record(z.string(), z.unknown())
         .optional()
         .describe(
           "WhatsApp only: send a WhatsApp Flow (a form in the chat) { flow_id or flow_name, cta (button label, max 30), flow_token?, mode? published|draft, flow_action? navigate|data_exchange, screen?, data? }; `message` is the body. Build Flows with manage_whatsapp_flows."
         );
       s.carousel = z
-        .array(z.record(z.unknown()))
+        .array(z.record(z.string(), z.unknown()))
         .min(2)
         .max(10)
         .optional()
@@ -812,7 +813,7 @@ function applyNetworkExtrasOnExistingTools(widen: Widen, tools: Record<string, R
         .optional()
         .describe("WhatsApp only: true asks the person to share their location (their answer arrives as a location message); `message` is the body.");
       s.call_button = z
-        .record(z.unknown())
+        .record(z.string(), z.unknown())
         .optional()
         .describe(
           "WhatsApp only: a button that calls the number on WhatsApp { display_text? (max 20), ttl_minutes? (1-43200), payload? (max 512) }; needs the Calling API on the number; `message` is the body."

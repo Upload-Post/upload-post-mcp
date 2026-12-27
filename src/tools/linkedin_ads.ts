@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { genericResultOutputSchema, safe, withOthersTextNote } from "../schemas.js";
 import { apiConfirmField, mergeArgs, paramsField, type Route } from "./resource.js";
@@ -312,7 +312,7 @@ export function registerLinkedinAdsTools(server: McpServer, client: UploadPostMc
     {
       title: "Read LinkedIn Ads",
       description: READ_DESCRIPTION,
-      inputSchema: {
+      inputSchema: z.object({
         action: actionEnum(READ_ROUTES),
         ...accountFields(),
         campaign_group_id: z.string().optional().describe("The campaign group (campaign_group, insights), or only the campaigns of it (campaigns; several comma-separated)."),
@@ -322,7 +322,7 @@ export function registerLinkedinAdsTools(server: McpServer, client: UploadPostMc
         form_id: z.string().optional().describe("The lead form (lead_form), or only the leads of it (leads)."),
         grant_id: z.string().optional().describe("The sign-in (grant_accounts), from the return of the connection."),
         params: paramsField("Paging, filters and report fields, as listed for each action."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Read LinkedIn Ads", readOnlyHint: true, openWorldHint: true, destructiveHint: false },
     },
@@ -343,7 +343,7 @@ export function registerLinkedinAdsTools(server: McpServer, client: UploadPostMc
     {
       title: "Manage LinkedIn Ads",
       description: MANAGE_DESCRIPTION,
-      inputSchema: {
+      inputSchema: z.object({
         action: actionEnum(WRITE_ROUTES),
         ...accountFields(" For connect_account the account to add, for disconnect the one to remove."),
         campaign_group_id: z.string().optional().describe("The campaign group (update/pause/resume/archive/delete_campaign_group; create_campaign and boost put the campaign in it)."),
@@ -359,7 +359,7 @@ export function registerLinkedinAdsTools(server: McpServer, client: UploadPostMc
         params: paramsField(
           "See the description for each action's fields. To sponsor a Page post: boost {post_urn, daily_budget or total_budget, unit_cost, targeting_criteria, political_intent POLITICAL or NOT_POLITICAL (ask the user), run_schedule {start, end}}, then resume its campaign group, campaign and creative."
         ),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Manage LinkedIn Ads",

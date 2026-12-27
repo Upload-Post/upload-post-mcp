@@ -1,9 +1,14 @@
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { stripSchemaDialect } from "./schema_dialect.js";
+import type { McpServer } from "@modelcontextprotocol/server";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 
-export async function runStdio(server: McpServer): Promise<void> {
-  const transport = stripSchemaDialect(new StdioServerTransport());
-  await server.connect(transport);
-  // stdio servers are kept alive by the parent process pipe; nothing else to do.
+/**
+ * Serves both the 2026-07-28 revision and the earlier ones: the client's first
+ * message decides, and `build` runs once for the connection (twice when the
+ * client probes with `server/discover` and then goes on with `initialize`).
+ */
+export function runStdio(build: () => McpServer): void {
+  serveStdio(build, {
+    onerror: (err) => process.stderr.write(`[upload-post-mcp] stdio: ${err?.message ?? err}\n`),
+  });
+  // The parent process pipe keeps the server alive; nothing else to do.
 }

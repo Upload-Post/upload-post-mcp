@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer, RegisteredResource, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredResource, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { MCP_APP_MIME_TYPE, type SessionContext } from "../client_profile.js";
 import {
@@ -296,7 +296,7 @@ export function registerNetworksView(
         "After a click the cards re-check on their own for a few minutes and report a new connection back to the conversation, so the user does not have to come back and confirm. " +
         "Use it when the account has no connected social account yet, when the user asks to connect or reconnect a network (for example \"connect my TikTok\"), or to show which networks a profile can publish to. " +
         "Pass `platforms` to put the networks the user asked for first, and `profile` to show a specific profile.",
-      inputSchema: {
+      inputSchema: z.object({
         platforms: z
           .array(z.string())
           .optional()
@@ -305,7 +305,7 @@ export function registerNetworksView(
           .string()
           .optional()
           .describe("Profile to show. Defaults to the only profile, or \"default\"."),
-      },
+      }),
       annotations: {
         title: "Show social accounts",
         readOnlyHint: true,
@@ -338,10 +338,10 @@ export function registerNetworksView(
       title: "Create connection link",
       description:
         "Create the link that opens the connection page for one social network of a profile. Called by the social accounts view when the user clicks a network.",
-      inputSchema: {
+      inputSchema: z.object({
         platform: z.enum(NETWORK_IDS).describe("Network the user clicked."),
         profile: z.string().optional().describe("Profile shown in the view; omitted when the account has none yet."),
-      },
+      }),
       annotations: {
         title: "Create connection link",
         readOnlyHint: false,

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import FormData from "form-data";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { X_ALLOWANCE_NOTE } from "../plan.js";
 import { sdkOptionKeys } from "../sdk-options.js";
@@ -211,7 +211,7 @@ const pinterestReadShapeChatGpt = () => ({
   endpoint: z.enum(PINTEREST_READ_ENDPOINTS).describe("The Pinterest read; fill the ids in its path with the fields of the same name."),
   ...Object.fromEntries(Object.entries(PINTEREST_PATH_IDS).map(([k, text]) => [k, z.string().optional().describe(text)])),
   trend_type: z.enum(["growing", "monthly", "yearly", "seasonal"]).optional().describe("For trends/keywords/{region}/top/{trend_type}."),
-  query: z.record(z.unknown()).optional().describe("Pinterest's query parameters of that read, e.g. { start_date: '2026-11-01', end_date: '2026-11-24', metric_types: 'IMPRESSION,SAVE' }."),
+  query: z.record(z.string(), z.unknown()).optional().describe("Pinterest's query parameters of that read, e.g. { start_date: '2026-11-01', end_date: '2026-11-24', metric_types: 'IMPRESSION,SAVE' }."),
   refresh: z.boolean().optional().describe("true: skip Upload-Post's cache."),
 });
 
@@ -244,13 +244,13 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
         "Lists page with limit (1-100, default 25) and `after` = the previous `next_cursor` while has_more. " +
         "insights: Meta's Insights on demand, metric (required, comma-separated current Meta metric names; an unknown one answers 400 invalid_metric with allowed_metrics), object_id (a post PAGEID_POSTID or a video of the Page; without it the Page), period (day, week, days_28, month, lifetime, total_over_range), since / until (Unix or YYYY-MM-DD), breakdown. " +
         "video_captions (video_id): the caption tracks of a video of the Page; change them with manage_facebook_video_captions. Reads are cached briefly (`cached: true`).",
-      inputSchema: {
+      inputSchema: z.object({
         action: actionEnum(FACEBOOK_READS),
         user: z.string().describe("Upload-Post profile name with Facebook connected."),
         page_id: z.string().optional().describe("The Facebook Page id, when the profile manages several."),
         video_id: z.string().optional().describe("video_captions: id of a video of the Page."),
         params: paramsField("limit, after, include_hidden, metric, object_id, period, since, until, breakdown."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Read a Facebook Page", readOnlyHint: true, openWorldHint: true, destructiveHint: false },
     },
@@ -266,7 +266,7 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
       title: "Manage the captions of a Facebook Page video",
       description:
         "Add, choose or delete the caption tracks of a video of the profile's Facebook Page. Send `srt` (the SubRip text, UTF-8, up to 200 KB) with `locale` (e.g. en_US) to add a track (Facebook refuses a locale the video already has: delete it first), `default_locale` (a locale or 'none') to pick the one shown by default, and/or `delete_locales` with confirm: true to remove tracks. The video must belong to the Page (403 facebook_video_not_owned). Read the tracks with facebook_page_read video_captions.",
-      inputSchema: {
+      inputSchema: z.object({
         user: z.string().describe("Upload-Post profile name with Facebook connected."),
         video_id: z.string().describe("Id of a video of the Page."),
         page_id: z.string().optional().describe("The Facebook Page id, when the profile manages several."),
@@ -275,7 +275,7 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
         default_locale: z.string().optional().describe("Locale shown by default, or 'none'."),
         delete_locales: z.array(z.string()).optional().describe("Locales to delete. Needs confirm: true."),
         confirm: apiConfirmField,
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Manage Facebook video captions", readOnlyHint: false, openWorldHint: true, destructiveHint: true },
     },
@@ -317,12 +317,12 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
         "Pinterest's own API v5 read with the profile's Pinterest connection: `endpoint` is the path of Pinterest's reference without the leading slash (e.g. user_account/analytics, boards/{board_id}/pins, trends/keywords/US/top/growing) and `query` its own query parameters (checked against Pinterest's description: an unknown one answers 400 invalid_parameter). The answer is Pinterest's, in `data`. " +
         PINTEREST_OFFERED +
         " Reads are cached (analytics and trends 1 h, the rest 60 s; refresh: true skips it) and count toward a daily limit (429 pinterest_daily_limit_reached). 403 pinterest_reconnect_required: reconnect Pinterest. To publish, save or delete Pins use the upload tools, save_post and unpublish_post.",
-      inputSchema: {
+      inputSchema: z.object({
         user: z.string().describe("Upload-Post profile name with Pinterest connected."),
         endpoint: z.string().describe("Pinterest API v5 path without the leading slash, e.g. 'user_account/analytics'."),
-        query: z.record(z.unknown()).optional().describe("Pinterest's query parameters, e.g. { start_date: '2026-11-01', end_date: '2026-11-24', metric_types: 'IMPRESSION,SAVE' }."),
+        query: z.record(z.string(), z.unknown()).optional().describe("Pinterest's query parameters, e.g. { start_date: '2026-11-01', end_date: '2026-11-24', metric_types: 'IMPRESSION,SAVE' }."),
         refresh: z.boolean().optional().describe("true: skip Upload-Post's cache."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Read the Pinterest API v5", readOnlyHint: true, openWorldHint: true, destructiveHint: false },
     },
@@ -348,13 +348,13 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
         "Pinterest's own API v5 writes with the profile's Pinterest connection: create, update or delete boards and board sections. `method` POST, PATCH or DELETE; `endpoint` the Pinterest path without the leading slash; `body` Pinterest's JSON (e.g. { name, description, privacy } for a board, { name } for a section), checked against Pinterest's description (400 invalid_body). DELETE needs confirm: true and cannot be undone. " +
         "Offered: POST boards, POST boards/{board_id}/sections, PATCH boards/{board_id}, PATCH boards/{board_id}/sections/{section_id}, DELETE boards/{board_id}, DELETE boards/{board_id}/sections/{section_id}. " +
         "A write that got no answer from Pinterest returns 502 pinterest_write_outcome_unknown and is never retried: read before sending it again.",
-      inputSchema: {
+      inputSchema: z.object({
         user: z.string().describe("Upload-Post profile name with Pinterest connected."),
         method: z.enum(["POST", "PATCH", "DELETE"]),
         endpoint: z.string().describe("Pinterest API v5 path without the leading slash, e.g. 'boards' or 'boards/123/sections'."),
-        body: z.record(z.unknown()).optional().describe("Pinterest's JSON body (POST and PATCH)."),
+        body: z.record(z.string(), z.unknown()).optional().describe("Pinterest's JSON body (POST and PATCH)."),
         confirm: apiConfirmField,
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Change Pinterest boards and sections", readOnlyHint: false, openWorldHint: true, destructiveHint: true },
     },
@@ -388,7 +388,7 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
         "poll (media_id): the options and share of votes of a poll published with platformOptions.instagramPoll; `poll` is null when the post has none. prompt_responses (media_id): the comments answering a post published with platformOptions.instagramCommentPrompt (id, text, timestamp, username; limit 1-50, default 25; `after`). " +
         "copyright (media_id): Meta's copyright check of a video or Reel the account published: `status`, `matches_found` and, when found, `copyright_matches` (owner, policy to block or mute per country, matched segments); cached 5 minutes. A photo or carousel answers 400 instagram_copyright_video_only. " +
         "Lists answer `items` and `next_cursor`. Every read but stories and tagged needs the newer Instagram connection: an account connected before it answers 400 instagram_reconnect_required with a `connect_url` — ask the user to reconnect Instagram once (get_connect_link), then try again. 403 instagram_permission_missing means Instagram has not granted that permission for the account yet; 429 instagram_rate_limited means Instagram's rate limit: try later.",
-      inputSchema: {
+      inputSchema: z.object({
         action: actionEnum(INSTAGRAM_READS),
         user: z.string().describe("Upload-Post profile name with Instagram connected. Sent as `profile`."),
         limit: z
@@ -426,7 +426,7 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
           .regex(/^\d+$/, "media_id is the numeric Instagram media id.")
           .optional()
           .describe("poll, prompt_responses, copyright (required): the numeric Instagram media id of the post (as returned by the upload or get_media). collaborative_media: look up only this post."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Read Instagram", readOnlyHint: true, openWorldHint: true, destructiveHint: false },
     },
@@ -468,7 +468,7 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
         "To reply to a post found by mentions, search or profile_posts, call create_comment with platform threads and postId = its numeric `id`. " +
         "Paging: limit (1-100, default 25; not on pending_replies) and after / before = the next_cursor / previous_cursor of a previous answer (search: after only); since / until (Unix or YYYY-MM-DD) on mentions, search, profile_posts, ghost_posts and pending_replies. " +
         "A Threads account connected before a permission was available answers 403 threads_reconnect_required with `required_permission`: ask the user to reconnect Threads once (get_connect_link), then try again.",
-      inputSchema: {
+      inputSchema: z.object({
         action: actionEnum(THREADS_READS),
         user: z.string().describe("Upload-Post profile name with Threads connected."),
         username: z.string().optional().describe("profile, profile_posts: the exact Threads username, without @."),
@@ -476,7 +476,7 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
         params: paramsField(
           "q, search_type, search_mode, media_type, author_username, latitude, longitude, post_id, approval_status, reverse, limit, after, before, since, until."
         ),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Read Threads", readOnlyHint: true, openWorldHint: true, destructiveHint: false },
     },
@@ -495,11 +495,11 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
         "mentions: posts that @mention the account (not only replies), newest first, each with the author's verified, verified_type (blue, business, government, none) and followers_count; filters verified_only, verified_type (comma-separated), min_followers and replies (include, exclude, only) apply to the `limit` (5-100) mentions scanned, so a page can hold fewer; page with cursor = pagination.next_cursor. " +
         "Every other action is one X read (`data`, `includes`, `meta` are X's): search_recent (query, last 7 days; start_time, end_time, since_id, until_id, sort_order), counts_recent (query, granularity minute|hour|day), liking_users / reposted_by / quote_posts (post_id; quote_posts takes exclude), bookmarks, followers, following, owned_lists, followed_lists, pinned_lists, list / list_posts / list_members / list_followers (list_id), trends (woeid, limit 1-50), trend_locations, personalized_trends, post_analytics (ids, up to 100; start_time, end_time, granularity hourly|daily|weekly|total), media_analytics (media_keys). Page with cursor = pagination.next_cursor. " +
         "liking_users, reposts_of_me (reposts of the account's posts), bookmarks, followers/following and the lists need X permissions Upload-Post asks since 2026-11-25: an X account connected before that answers 403 x_reconnect_required (with `scope`) until the user reconnects X once; mentions, search_recent, counts_recent, reposted_by, quote_posts, trends and the analytics work with the existing connection.",
-      inputSchema: {
+      inputSchema: z.object({
         action: z.enum(["mentions", ...X_READ_KINDS]),
         user: z.string().describe("Upload-Post profile name with X connected."),
         params: paramsField("query, post_id, list_id, woeid, ids, media_keys, limit, cursor, start_time, end_time, granularity, verified_only, verified_type, min_followers, replies..."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Read X", readOnlyHint: true, openWorldHint: true, destructiveHint: false },
     },
@@ -518,7 +518,7 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
       title: "Manage X lists",
       description:
         "Create, update and delete the X account's lists and their members (needs X connected or reconnected on or after 2026-11-25). create (name 1-25 characters, description up to 100, private), update (list_id, name, description, private), delete (list_id, confirm: true; cannot be undone), add_member / remove_member (list_id, user_id = numeric X user id). Read lists with x_read owned_lists and list_members. Needs the X list.write permission (403 x_reconnect_required for accounts connected before it: reconnect X). Each call counts toward the daily X write limit shared with replies, edits, reposts and likes (429 x_daily_write_limit); 502 x_write_outcome_unknown means X did not answer: check before retrying.",
-      inputSchema: {
+      inputSchema: z.object({
         action: z.enum(["create", "update", "delete", "add_member", "remove_member"]),
         user: z.string().describe("Upload-Post profile name with X connected."),
         list_id: z.string().optional().describe("Every action but create."),
@@ -527,7 +527,7 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
         private: z.boolean().optional(),
         user_id: z.string().optional().describe("add_member / remove_member: numeric X user id."),
         confirm: apiConfirmField,
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Manage X lists", readOnlyHint: false, openWorldHint: true, destructiveHint: true },
     },
@@ -541,14 +541,14 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
       description:
         "The ice breakers (questions offered when someone opens a chat with the Instagram account for the first time) and the persistent menu of its inbox. Only accounts connected with Instagram Login; one connected through a Facebook Page answers 400 instagram_connection_unsupported. " +
         "get (fields: ice_breakers and/or persistent_menu, default both). set: each field sent replaces what Instagram had for it, the other stays; ice_breakers = up to 4 { question, payload } (the default locale) or [{ locale, call_to_actions: [{ question, payload }] }] with a `default` entry; persistent_menu = [{ locale (default 'default'), call_to_actions: [{ type: 'postback', title, payload } | { type: 'web_url', title, url }] }] with one `default` entry (Meta recommends at most 5 items). delete (fields, confirm: true). Tapping an ice breaker or a postback item arrives as a dm_received webhook with its payload.",
-      inputSchema: {
+      inputSchema: z.object({
         action: z.enum(["get", "set", "delete"]),
         user: z.string().describe("Upload-Post profile name with Instagram connected."),
         fields: z.array(z.enum(["ice_breakers", "persistent_menu"])).optional().describe("get / delete: which ones."),
-        ice_breakers: z.array(z.record(z.unknown())).optional().describe("set: see the description."),
-        persistent_menu: z.array(z.record(z.unknown())).optional().describe("set: see the description."),
+        ice_breakers: z.array(z.record(z.string(), z.unknown())).optional().describe("set: see the description."),
+        persistent_menu: z.array(z.record(z.string(), z.unknown())).optional().describe("set: see the description."),
         confirm: apiConfirmField,
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Instagram ice breakers and persistent menu", readOnlyHint: false, openWorldHint: true, destructiveHint: true },
     },
@@ -570,7 +570,7 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
     applyClientProfile(ctx) {
       if (!isChatGpt(ctx)) return;
       pinterestTemplated = true;
-      pinterestRead.update({ description: PINTEREST_READ_DESCRIPTION_CHATGPT, paramsSchema: pinterestReadShapeChatGpt() });
+      pinterestRead.update({ description: PINTEREST_READ_DESCRIPTION_CHATGPT, paramsSchema: z.object(pinterestReadShapeChatGpt()) });
     },
   };
 }

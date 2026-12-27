@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { isChatGpt, type SessionContext } from "../client_profile.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
@@ -574,8 +574,8 @@ export function registerTiktokAdsTools(server: McpServer, client: UploadPostMcpC
     applyClientProfile(ctx) {
       if (!isChatGpt(ctx)) return;
       offered = [...CORE_READS, ...CORE_WRITES];
-      read.update({ description: readDescription(true), paramsSchema: readShape(true) });
-      manage.update({ description: manageDescription(true), paramsSchema: manageShape(true) });
+      read.update({ description: readDescription(true), paramsSchema: z.object(readShape(true)) });
+      manage.update({ description: manageDescription(true), paramsSchema: z.object(manageShape(true)) });
     },
   };
 }

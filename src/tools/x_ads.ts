@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
 import { apiConfirmField, mergeArgs, paramsField, type Route } from "./resource.js";
@@ -206,7 +206,7 @@ export function registerXAdsTools(server: McpServer, client: UploadPostMcpClient
     {
       title: "Read X Ads",
       description: READ_DESCRIPTION,
-      inputSchema: {
+      inputSchema: z.object({
         action: actionEnum(READ_ROUTES),
         ...accountFields(),
         campaign_id: z.string().optional().describe("The campaign (campaign), or only the line items of it (line_items; several comma-separated)."),
@@ -218,7 +218,7 @@ export function registerXAdsTools(server: McpServer, client: UploadPostMcpClient
         grant_id: z.string().optional().describe("The sign-in (grant_accounts), from the return of the connection."),
         kind: z.enum(OPTION_KINDS).optional().describe("The catalog to search (targeting_options)."),
         params: paramsField("Paging, filters and report fields, as listed for each action."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Read X Ads", readOnlyHint: true, openWorldHint: true, destructiveHint: false },
     },
@@ -235,7 +235,7 @@ export function registerXAdsTools(server: McpServer, client: UploadPostMcpClient
     {
       title: "Manage X Ads",
       description: MANAGE_DESCRIPTION,
-      inputSchema: {
+      inputSchema: z.object({
         action: actionEnum(WRITE_ROUTES),
         ...accountFields(" For connect_account the account to add, for disconnect the one to remove."),
         campaign_id: z.string().optional().describe("The campaign (update/pause/resume/delete_campaign; create_line_item puts the line item in it)."),
@@ -250,7 +250,7 @@ export function registerXAdsTools(server: McpServer, client: UploadPostMcpClient
         params: paramsField(
           "See the description for each action's fields. An ad with a website card: upload_media {media_url}, x_ads_read media until ready, create_card {media_key, title, url}, create_post {text, card_uri}, promote_posts {post_id}."
         ),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Manage X Ads",

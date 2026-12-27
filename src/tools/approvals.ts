@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
 import { genericResultOutputSchema, safe } from "../schemas.js";
@@ -70,7 +70,7 @@ export function registerApprovalTools(server: McpServer, client: UploadPostMcpCl
         "Page with `before` = the previous `next_before`. " +
         "With `count_only: true` it lists nothing and answers only `counts` {status: n} and `total` for the same filters (status, profile_username, author), e.g. how many posts wait for review. " +
         DISABLED_NOTE,
-      inputSchema: {
+      inputSchema: z.object({
         approval_id: approvalIdField.optional(),
         status: z
           .array(z.enum(["pending_approval", "draft", "approving", "approved", "rejected", "withdrawn", "expired"]))
@@ -84,7 +84,7 @@ export function registerApprovalTools(server: McpServer, client: UploadPostMcpCl
           .boolean()
           .optional()
           .describe("Only the number of posts per status (`counts`, `total`), no items; limit and before are ignored."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "List posts awaiting approval",
@@ -121,14 +121,14 @@ export function registerApprovalTools(server: McpServer, client: UploadPostMcpCl
         "When it publishes: `scheduled_date` (+ `timezone`) if sent; now for immediate posts or with `publish_now`; the next free queue slot for queued posts; otherwise the post's own date. " +
         "409 approval_expired (an Editor's post whose date has passed), scheduled_date_in_past (a draft whose proposed date passed: send a date or publish_now), approval_closed; 429 when the monthly upload allowance is used up. " +
         DISABLED_NOTE,
-      inputSchema: {
+      inputSchema: z.object({
         approval_id: approvalIdField,
         version: z.number().int().min(0).describe("The item's `version` that was reviewed."),
         comment: z.string().max(2000).optional().describe("Note for the author."),
         scheduled_date: z.string().optional().describe("ISO 8601 date to publish at instead of the post's own."),
         timezone: z.string().optional().describe("IANA timezone for scheduled_date."),
         publish_now: z.boolean().optional().describe("Publish right away."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Approve a post",
@@ -151,15 +151,15 @@ export function registerApprovalTools(server: McpServer, client: UploadPostMcpCl
       description:
         "Reject a team member's post waiting for approval: it will not be published and the author is notified with the comment. Owner and Admin only. A rejected post cannot be reopened. 409 approval_closed when it was already decided. " +
         DISABLED_NOTE,
-      inputSchema: {
+      inputSchema: z.object({
         approval_id: approvalIdField,
         comment: z
-          .string({ required_error: REJECT_COMMENT_REQUIRED })
+          .string({ error: (issue) => (issue.input === undefined ? REJECT_COMMENT_REQUIRED : undefined) })
           .trim()
           .min(1, REJECT_COMMENT_REQUIRED)
           .max(2000)
           .describe("Why it is rejected; shown to the author."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Reject a post",
@@ -183,17 +183,17 @@ export function registerApprovalTools(server: McpServer, client: UploadPostMcpCl
         "Change a post while it waits for approval (its author or a reviewer). Same fields as editing a scheduled post: title and caption apply to every platform, platform_content {platform: {title, caption}} to some, fields holds other upload options by their form names, scheduled_date + timezone, cover_image_base64 / remove_cover (Instagram/Facebook Reels cover). Only what is sent changes. Every edit raises `version` by one. " +
         "409 approval_closed or approval_state_changed. " +
         DISABLED_NOTE,
-      inputSchema: {
+      inputSchema: z.object({
         approval_id: approvalIdField,
         title: z.string().optional(),
         caption: z.string().optional(),
-        platform_content: z.record(z.record(z.unknown())).optional().describe("Per-platform text, e.g. {\"instagram\": {\"caption\": \"...\"}}."),
-        fields: z.record(z.unknown()).optional().describe("Other upload options by their form field names."),
+        platform_content: z.record(z.string(), z.record(z.string(), z.unknown())).optional().describe("Per-platform text, e.g. {\"instagram\": {\"caption\": \"...\"}}."),
+        fields: z.record(z.string(), z.unknown()).optional().describe("Other upload options by their form field names."),
         scheduled_date: z.string().optional().describe("New ISO 8601 date."),
         timezone: z.string().optional().describe("IANA timezone for scheduled_date."),
         cover_image_base64: z.string().optional().describe("New Reels cover image, base64 or data URL."),
         remove_cover: z.boolean().optional(),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Edit a post awaiting approval",
@@ -216,7 +216,7 @@ export function registerApprovalTools(server: McpServer, client: UploadPostMcpCl
       description:
         "Withdraw (its author) or discard (a reviewer) a post waiting for approval: it becomes withdrawn, will not be published and its media is deleted. It cannot be undone. 409 approval_closed when it was already decided. " +
         DISABLED_NOTE,
-      inputSchema: { approval_id: approvalIdField },
+      inputSchema: z.object({ approval_id: approvalIdField }),
       outputSchema: genericResultOutputSchema,
       annotations: {
         title: "Withdraw a post awaiting approval",
@@ -242,7 +242,7 @@ export function registerApprovalTools(server: McpServer, client: UploadPostMcpCl
         "shared_with_me: accounts whose team the caller belongs to, with the caller's role there. " +
         "audit: what members did (post_created, published, scheduled_edited, scheduled_cancelled, approval_requested, draft_created, approval_edited, approved, rejected, approval_withdrawn, approval_expired, member_access_changed), newest first, owner and Admin only; filters actor, action, profile_username, target_id, since, until (ISO 8601), limit (1-200), cursor (= next_cursor). " +
         "Roles and member access are changed by the account owner in the dashboard.",
-      inputSchema: {
+      inputSchema: z.object({
         action: z.enum(["roles", "members", "shared_with_me", "audit"]),
         actor: z.string().optional().describe("audit: only this member email."),
         audit_action: z
@@ -268,7 +268,7 @@ export function registerApprovalTools(server: McpServer, client: UploadPostMcpCl
         until: z.string().optional().describe("audit: ISO 8601, exclusive."),
         limit: z.number().int().min(1).max(200).optional().describe("audit: rows per page, 1-200. Default 50."),
         cursor: z.string().optional().describe("audit: `next_cursor` of the previous page."),
-      },
+      }),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Get team info", readOnlyHint: true, openWorldHint: false, destructiveHint: false },
     },

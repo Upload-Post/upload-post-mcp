@@ -157,7 +157,7 @@ export const LINKEDIN_TARGETING: Record<string, z.ZodTypeAny> = {
     .optional()
     .describe('LinkedIn targeting by interface language, as locales like ["en_US", "es_ES"]. This is the language of LinkedIn\'s interface, not a country filter.'),
   linkedinTargetEntities: z
-    .union([z.record(z.unknown()), z.string()])
+    .union([z.record(z.string(), z.unknown()), z.string()])
     .optional()
     .describe(
       "LinkedIn raw targetEntities object (geoLocations, industries, seniorities, jobFunctions, degrees, fieldsOfStudy, organizations, staffCountRanges, interfaceLocales). The linkedinTarget* keys are merged on top. Only for facets the other keys do not cover."
