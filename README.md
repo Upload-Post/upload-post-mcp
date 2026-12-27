@@ -84,7 +84,7 @@ The server speaks MCP `2026-07-28` and the earlier revisions on the same URL (an
 - **`2026-07-28`**: stateless. Every request says who the client is and is answered on its own, so a tool call is a single `POST`: no `initialize`, no session. `server/discover` lists what the server supports, and tool and resource lists say how long they can be reused.
 - **Earlier revisions**: `initialize` opens a session, as described below.
 
-Tools and answers are the same in both. `UPLOAD_POST_MCP_STATELESS=off` serves only the earlier revisions over HTTP.
+Tools and answers are the same in both. Over HTTP, ChatGPT is sent to the earlier revisions: it downloads the whole tool list before each stateless call, which takes longer than opening a session. `UPLOAD_POST_MCP_STATELESS=all` serves it `2026-07-28` too, and `off` serves it to nobody.
 
 ### Sessions never expire
 
@@ -350,7 +350,7 @@ npx @modelcontextprotocol/inspector node dist/index.js
 | `UPLOAD_POST_BASE_URL`    | both    | `https://api.upload-post.com/api`  | Override for self-hosted / staging.      |
 | `UPLOAD_POST_ACT_AS_USER` | stdio   | —                                  | Team members: the account owner's email, sent as `X-Act-As-User` so the server acts on the owner's account with the member's role. Never applied in `--http` mode. |
 | `UPLOAD_POST_MCP_PORT`    | http    | `8080`                             | Port for `--http` mode.                  |
-| `UPLOAD_POST_MCP_STATELESS` | http | on                                | `off` stops serving MCP `2026-07-28`; clients fall back to `initialize`. |
+| `UPLOAD_POST_MCP_STATELESS` | http | on                                | Who is served MCP `2026-07-28`: `on` = every client but ChatGPT, `all` = every client, `off` = none. The rest fall back to `initialize`. |
 | `UPLOAD_POST_MCP_MAX_BODY_MB` | http | `10`                            | Largest `/mcp` request body accepted; bigger ones get `413`. |
 | `UPLOAD_POST_MCP_VALIDATE_API_KEYS` | http | `true`                    | Check a pasted API key once against `GET /uploadposts/me` (cached) before opening a session for it; a rejected key gets `401`. |
 | `UPLOAD_POST_MCP_KEY_CHECK_TTL_MS` | http | `600000`                   | How long an accepted key is trusted before it is checked again. |

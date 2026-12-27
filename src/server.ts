@@ -132,8 +132,7 @@ const SERVER_OPTIONS = { instructions: serverInstructions(UPGRADE_LINK_SENTENCE)
 // OpenAI approved; the rest reaches it in the tool descriptions and answers
 // (next_step when an upload is refused, the X allowance notes).
 const CHATGPT_SERVER_OPTIONS = {
-  // Every user of ChatGPT gets the same lists, and it reads the tool list before
-  // each call unless one copy may serve them all.
+  // Every user of ChatGPT gets the same lists, so one copy may serve them all.
   cacheHints: cacheHints("public"),
   instructions:
     "Tools for publishing, scheduling, analyzing and managing social media posts via Upload-Post (TikTok, Instagram, YouTube, LinkedIn, Facebook, Pinterest, Threads, Reddit, Bluesky, X, Google Business, Discord, Telegram). Async uploads return a request_id — poll get_status until success. " +

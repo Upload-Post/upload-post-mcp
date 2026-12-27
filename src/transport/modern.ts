@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { toNodeHandler, toWebRequest } from "@modelcontextprotocol/node";
 import { createMcpHandler, isLegacyRequest, type McpServer } from "@modelcontextprotocol/server";
-import type { ClientInfoLike } from "../client_profile.js";
+import { detectClientProfile, type ClientInfoLike } from "../client_profile.js";
 
 /**
  * MCP 2026-07-28 over HTTP: no `initialize` and no session. Every request says
@@ -18,9 +18,18 @@ function metaOf(body: unknown): Record<string, unknown> {
   return meta && typeof meta === "object" && !Array.isArray(meta) ? (meta as Record<string, unknown>) : {};
 }
 
-/** `UPLOAD_POST_MCP_STATELESS=off` serves only the session-based revisions. */
-export function modernEnabled(): boolean {
-  return !/^(0|false|no|off)$/i.test(process.env.UPLOAD_POST_MCP_STATELESS?.trim() ?? "");
+/**
+ * Whether this client is served the stateless revision. `UPLOAD_POST_MCP_STATELESS`:
+ * `off` for nobody, `all` for everybody, anything else for everybody but ChatGPT.
+ * ChatGPT downloads the whole tool list before each stateless call, whatever its
+ * cache hints say, and that takes longer than opening a session. It asks with
+ * `server/discover` first, so only that is refused: it then goes on with
+ * `initialize`, and a stateless request it does send is still served.
+ */
+export function modernEnabled(client: ClientInfoLike, rpcMethod: string): boolean {
+  const mode = process.env.UPLOAD_POST_MCP_STATELESS?.trim().toLowerCase() ?? "";
+  if (/^(0|false|no|off)$/.test(mode)) return false;
+  return mode === "all" || rpcMethod !== "server/discover" || detectClientProfile(client).kind !== "chatgpt";
 }
 
 /**

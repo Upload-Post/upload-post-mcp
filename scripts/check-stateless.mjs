@@ -8,8 +8,8 @@
  *   - no credential or a bad one is a 401 before anything else, and one caller's
  *     key never serves another's request;
  *   - headers that contradict the body are refused; clients of earlier revisions
- *     get their sessions as before; UPLOAD_POST_MCP_STATELESS=off brings back the
- *     400 that sends a client to `initialize`;
+ *     get their sessions as before; ChatGPT, and everybody with
+ *     UPLOAD_POST_MCP_STATELESS=off, gets the 400 that sends it to `initialize`;
  *   - stdio serves both too.
  * Runs the real server against a fake API on localhost. Run after `npm run build`.
  */
@@ -120,7 +120,10 @@ for (const [name, caps] of [["openai-mcp", {}], ["openai-mcp", APPS], ["claude-a
     const read = await rpc("resources/read", { uri }, { name, caps });
     assert.ok(read.body.result.contents[0].text.length > 1000, uri);
   }
+  process.env.UPLOAD_POST_MCP_STATELESS = "all";
   assert.equal((await rpc("server/discover", {}, { name, caps })).body.result.instructions, before.instructions);
+  delete process.env.UPLOAD_POST_MCP_STATELESS;
+  assert.equal((await rpc("server/discover", {}, { name, caps })).status, name === "openai-mcp" ? 400 : 200, name);
 }
 const studio = async (name) =>
   (await rpc("tools/list", {}, { name })).body.result.tools.some((t) => t.name === "open_upload_studio");

@@ -659,8 +659,9 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
       if (!(await readBody())) return;
 
       // MCP 2026-07-28: the request stands on its own. No session is opened.
-      if (method === "POST" && !sessionId && modernEnabled() && (await isModernRequest(req, body))) {
-        const clientInfo = clientInfoFromMeta(body, req.headers["user-agent"]);
+      const clientInfo = clientInfoFromMeta(body, req.headers["user-agent"]);
+      const rpcMethod = jsonRpcMethods(body);
+      if (method === "POST" && !sessionId && modernEnabled(clientInfo, rpcMethod) && (await isModernRequest(req, body))) {
         const classified = classifyClient(clientInfo.name, clientInfo.userAgent);
         const usage = {
           keyId: keyId.slice(0, 32),
@@ -668,7 +669,6 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
           clientRaw: classified.raw,
           authType: normalizeAuthType(resolution.source),
         };
-        const rpcMethod = jsonRpcMethods(body);
         const counted = STATELESS_METHODS.has(rpcMethod) ? rpcMethod : "other";
         statelessRequests.set(counted, (statelessRequests.get(counted) ?? 0) + 1);
         if (rpcMethod === "server/discover") telemetry.recordSession(usage);
@@ -690,12 +690,11 @@ export async function runHttp(opts: HttpOptions): Promise<void> {
       // uninitialized server, here, without building one for it.
       if (!sessionId && answersNotInitialized(req, body)) {
         // Which calls arrive without a session (method names only, never params).
-        // `server/discover` only gets here with the stateless revision switched off:
-        // this 400 tells the client to fall back to `initialize`, and is not logged
-        // (hundreds a minute).
-        const methods = jsonRpcMethods(body);
-        if (methods !== "server/discover") process.stderr.write(
-          `[upload-post-mcp] not-initialized ${req.method ?? "?"} methods=${methods} ` +
+        // `server/discover` gets here from the clients that are not served the stateless
+        // revision (modernEnabled): this 400 tells them to fall back to `initialize`,
+        // and is not logged (hundreds a minute).
+        if (rpcMethod !== "server/discover") process.stderr.write(
+          `[upload-post-mcp] not-initialized ${req.method ?? "?"} methods=${rpcMethod} ` +
             `ua="${String(req.headers["user-agent"] ?? "-").slice(0, 120)}"\n`
         );
         return sendNotInitialized(res);
