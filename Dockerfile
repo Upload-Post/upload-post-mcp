@@ -7,17 +7,24 @@ FROM node:22-alpine@sha256:0e1754758c2df4cfa3e68d59e2e1b7374bb7fd9ea6328eaaacf15
 
 WORKDIR /app
 
+# Bun installs and type checks; the server runs on node.
+COPY --from=oven/bun:1.5.0-alpine@sha256:7e147893b5d516a55e86dddb9e2613c9ff255533f43d88ae870f5fc86e897645 /usr/local/bin/bun /usr/local/bin/bun
+RUN ln -s bun /usr/local/bin/bunx
+
 # Install all deps (including dev) exactly as pinned in the lockfile.
 # No fallback to `npm install`: without a lockfile the build must fail.
 COPY package.json package-lock.json ./
-RUN npm ci
+# bun reads package-lock.json as is, so npm stays the only lockfile to maintain.
+RUN --mount=type=cache,target=/root/.bun/install/cache,sharing=locked \
+    bun install --frozen-lockfile
 
 COPY tsconfig.json ./
 COPY src ./src
-RUN npm run build
+RUN bun check --no-script && node_modules/.bin/tsc --noCheck
 
 # Drop dev deps so we can copy a slim node_modules into the runtime image.
-RUN npm prune --omit=dev
+RUN --mount=type=cache,target=/root/.bun/install/cache,sharing=locked \
+    rm -rf node_modules && bun install --frozen-lockfile --production
 
 
 # ---- Stage 2: runtime ----
