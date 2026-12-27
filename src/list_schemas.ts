@@ -37,6 +37,38 @@ export function compactSchema(schema: unknown): unknown {
   return out;
 }
 
+/**
+ * Arguments written as a reference to another one of the same shape: path of the
+ * argument and path of the one it points to, both from the root of the schema.
+ */
+const REFERENCES: [string[], string[]][] = [
+  [
+    ["properties", "platformOptions", "properties", "facebookFeedTargeting"],
+    ["properties", "platformOptions", "properties", "facebookTargeting"],
+  ],
+  [
+    ["properties", "language"],
+    ["properties", "transcription_language"],
+  ],
+];
+
+const at = (schema: unknown, path: string[]): unknown =>
+  path.reduce<unknown>((node, key) => (isObject(node) ? node[key] : undefined), schema);
+const shapeOf = (schema: Json): string => JSON.stringify({ ...schema, description: undefined });
+
+/** Compacts an input schema and puts its references back. */
+function compactInputSchema(schema: unknown): unknown {
+  const out = compactSchema(schema);
+  for (const [path, target] of REFERENCES) {
+    const field = at(out, path);
+    const original = at(out, target);
+    if (!isObject(field) || !isObject(original) || shapeOf(field) !== shapeOf(original)) continue;
+    const parent = at(out, path.slice(0, -1)) as Json;
+    parent[path[path.length - 1]] = { $ref: `#/${target.join("/")}`, description: field.description };
+  }
+  return out;
+}
+
 /** A `tools/list` result with every schema compacted. */
 export function compactToolSchemas<T>(result: T): T {
   const tools = (result as { tools?: unknown } | null)?.tools;
@@ -45,7 +77,7 @@ export function compactToolSchemas<T>(result: T): T {
     ...result,
     tools: tools.map((tool: Json) => ({
       ...tool,
-      ...(tool.inputSchema ? { inputSchema: compactSchema(tool.inputSchema) } : {}),
+      ...(tool.inputSchema ? { inputSchema: compactInputSchema(tool.inputSchema) } : {}),
       ...(tool.outputSchema ? { outputSchema: compactSchema(tool.outputSchema) } : {}),
     })),
   };

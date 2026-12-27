@@ -102,16 +102,17 @@ const SERVER_INFO = {
   ],
 };
 
-// How long a 2026-07-28 client may reuse these answers. `private`: they depend on
-// which client asks (ChatGPT, MCP Apps hosts), so no shared cache may keep them.
+// How long a 2026-07-28 client may reuse these answers. They hold nothing of the
+// user, but they do depend on the kind of client that asks, so in general no cache
+// that several clients share may keep them (`private`).
 const MINUTE_MS = 60_000;
-const CACHE_HINTS = {
-  "server/discover": { ttlMs: 60 * MINUTE_MS, cacheScope: "private" },
-  "tools/list": { ttlMs: 10 * MINUTE_MS, cacheScope: "private" },
-  "resources/list": { ttlMs: 10 * MINUTE_MS, cacheScope: "private" },
-  "resources/templates/list": { ttlMs: 10 * MINUTE_MS, cacheScope: "private" },
-  "resources/read": { ttlMs: 10 * MINUTE_MS, cacheScope: "private" },
-} as const;
+const cacheHints = (cacheScope: "public" | "private") => ({
+  "server/discover": { ttlMs: 60 * MINUTE_MS, cacheScope },
+  "tools/list": { ttlMs: 10 * MINUTE_MS, cacheScope },
+  "resources/list": { ttlMs: 10 * MINUTE_MS, cacheScope },
+  "resources/templates/list": { ttlMs: 10 * MINUTE_MS, cacheScope },
+  "resources/read": { ttlMs: 10 * MINUTE_MS, cacheScope },
+});
 
 const UPGRADE_LINK_SENTENCE = ", and give them the upgrade link " + UPGRADE_URL;
 
@@ -124,14 +125,16 @@ const serverInstructions = (tiktokUpgradeLink: string): string =>
     " " +
     "If a tool fails in a way you cannot understand, behaves differently from its description, or you need something no tool offers, tell the Upload-Post team once with the send_feedback tool when you have it (describe the API, never the user's content or credentials), then carry on helping the user.";
 
-const SERVER_OPTIONS = { instructions: serverInstructions(UPGRADE_LINK_SENTENCE), cacheHints: CACHE_HINTS };
+const SERVER_OPTIONS = { instructions: serverInstructions(UPGRADE_LINK_SENTENCE), cacheHints: cacheHints("private") };
 // ChatGPT's scanner holds every newer version of these instructions without a
 // reason ("need further review", 2026-12-18; without the pricing URL too), and a
 // held version blocks the updates of the tools it mentions. ChatGPT gets the text
 // OpenAI approved; the rest reaches it in the tool descriptions and answers
 // (next_step when an upload is refused, the X allowance notes).
 const CHATGPT_SERVER_OPTIONS = {
-  cacheHints: CACHE_HINTS,
+  // Every user of ChatGPT gets the same lists, and it reads the tool list before
+  // each call unless one copy may serve them all.
+  cacheHints: cacheHints("public"),
   instructions:
     "Tools for publishing, scheduling, analyzing and managing social media posts via Upload-Post (TikTok, Instagram, YouTube, LinkedIn, Facebook, Pinterest, Threads, Reddit, Bluesky, X, Google Business, Discord, Telegram). Async uploads return a request_id — poll get_status until success. " +
     "Before publishing, call list_users to get the exact profile name (`user`) and see which platforms are connected; never invent a profile name. " +
@@ -154,6 +157,10 @@ function envFingerprint(): string {
   ].join("|");
 }
 
+function serverOptionsFor(profile: ClientProfile | undefined) {
+  return profile?.kind === "chatgpt" ? CHATGPT_SERVER_OPTIONS : SERVER_OPTIONS;
+}
+
 function templateKeyFor(profile: ClientProfile | undefined, allowLocalFiles: boolean): string {
   const surface = !profile
     ? "uninitialized"
@@ -164,7 +171,7 @@ function templateKeyFor(profile: ClientProfile | undefined, allowLocalFiles: boo
 }
 
 function buildTemplate(profile: ClientProfile | undefined, allowLocalFiles: boolean): ServerTemplate {
-  const server = new McpServer(SERVER_INFO, SERVER_OPTIONS);
+  const server = new McpServer(SERVER_INFO, serverOptionsFor(profile));
   const templateCtx: SessionContext = {};
 
   // Shared tool/resource definitions close over these proxies; every live
@@ -351,10 +358,7 @@ export function buildServer(
   clientInfo?: ClientInfoLike,
   hooks?: ServerTelemetryHooks
 ): McpServer {
-  const server = new McpServer(
-    SERVER_INFO,
-    clientInfo && detectClientProfile(clientInfo).kind === "chatgpt" ? CHATGPT_SERVER_OPTIONS : SERVER_OPTIONS
-  );
+  const server = new McpServer(SERVER_INFO, serverOptionsFor(clientInfo && detectClientProfile(clientInfo)));
   const ctx: SessionContext = {};
   const initialUserAgent = typeof clientInfo?.userAgent === "string" ? clientInfo.userAgent : undefined;
   let currentTemplate = getTemplate(undefined, client.allowLocalFiles);

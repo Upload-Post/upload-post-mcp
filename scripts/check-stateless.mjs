@@ -42,6 +42,8 @@ const { runHttp } = await import("../dist/transport/http.js");
 const { buildServer } = await import("../dist/server.js");
 await runHttp({ port: mcpPort, baseUrl, buildServer });
 const url = `http://127.0.0.1:${mcpPort}/mcp`;
+// The server logs what nobody caught and lives on; here that is a failed check.
+process.on("uncaughtException", () => process.exit(1));
 
 const REVISION = "2026-07-28";
 const APPS = { extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } } };
@@ -109,7 +111,7 @@ for (const [name, caps] of [["openai-mcp", {}], ["openai-mcp", APPS], ["claude-a
   for (let i = 0; i < 2; i++) {
     const { result } = (await rpc("tools/list", {}, { name, caps })).body;
     assert.deepEqual(result.tools, before.tools, `${name}: same tools`);
-    assert.equal(result.cacheScope, "private");
+    assert.equal(result.cacheScope, name === "openai-mcp" ? "public" : "private", name);
     assert.ok(result.ttlMs > 0);
   }
   const { result } = (await rpc("resources/list", {}, { name, caps })).body;
