@@ -621,6 +621,8 @@ function previewArgs(args: Args): Args {
 
 /** Nested file bytes (e.g. identity documents) are summarised too. */
 function summariseBase64(value: unknown, depth = 0): unknown {
+  // An image sent inside the call (upload_photos takes data: URIs).
+  if (typeof value === "string" && /^\s*data:[^;,]*;base64,/i.test(value)) return `<${value.length} base64 characters>`;
   if (depth > 4 || value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) return value.map((v) => summariseBase64(v, depth + 1));
   const out: Args = {};

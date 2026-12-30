@@ -667,6 +667,66 @@ async function writeInlineVideo(
   return tmpPath;
 }
 
+const DATA_URI = /^\s*data:/i;
+
+/** Extension of an image from its first bytes; undefined when it is not one we publish. */
+function imageExtension(buf: Buffer): string | undefined {
+  if (buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return ".png";
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return ".jpg";
+  if (/^GIF8[79]a/.test(buf.toString("latin1", 0, 6))) return ".gif";
+  if (buf.toString("latin1", 0, 4) === "RIFF" && buf.toString("latin1", 8, 12) === "WEBP") return ".webp";
+  return undefined;
+}
+
+/**
+ * Photos sent inside the call as `data:image/...;base64,` items are written to
+ * temp files the SDK can read, in the same order; URLs and paths stay as they
+ * are. An agent that made the image itself, with nobody there to pick a file,
+ * has no URL to give. The size is bounded by the body limit of the HTTP server.
+ * The caller runs `release` once the upload has been sent.
+ */
+export async function inlinePhotosToFiles(
+  items: string[]
+): Promise<{ photos: string[]; release: () => Promise<void> }> {
+  const written: string[] = [];
+  const release = async () => {
+    for (const path of written) {
+      releaseOwnFile(path);
+      await unlink(path).catch(() => {});
+    }
+  };
+  try {
+    const photos: string[] = [];
+    let total = 0;
+    for (const [i, item] of items.entries()) {
+      if (typeof item !== "string" || !DATA_URI.test(item)) {
+        photos.push(item);
+        continue;
+      }
+      const buf = Buffer.from(stripDataUri(item.trim()), "base64");
+      const ext = imageExtension(buf);
+      if (!ext) {
+        throw new Error(
+          `photosPathsOrUrls[${i}] is not a complete image: send data:image/png;base64,... with the bytes of a PNG, JPEG, WebP or GIF file.`
+        );
+      }
+      total += buf.length;
+      if (total > MAX_INLINE_MB * 1024 * 1024) {
+        throw new Error(`The inline photos add up to more than ${MAX_INLINE_MB} MB. Pass public URLs instead.`);
+      }
+      const path = join(tmpdir(), `uppost-${randomUUID()}${ext}`);
+      written.push(path);
+      await writeFile(path, buf);
+      registerOwnFile(path);
+      photos.push(path);
+    }
+    return { photos, release };
+  } catch (err) {
+    await release();
+    throw err;
+  }
+}
+
 /**
  * platformOptions plus the tool's own arguments. The arguments win, so the
  * profile, text and date that go out are the ones the user was shown; an empty
@@ -814,7 +874,8 @@ const UPLOAD_DOCUMENT_DESCRIPTION_CHATGPT =
   " `documentPathOrUrl` must be a public or signed HTTPS URL (a Google Drive link shared with anyone with the link works). For a document that is in this conversation (attached or generated here), pass the file itself in `documentFile`. For a PDF the user keeps on their device, or if `documentFile` does not work, call open_upload_studio with mediaType \"document\". Never pass /mnt/data or another mounted path: a hosted MCP server cannot read those files.";
 
 const HOSTED_PATH_STUDIO_PHOTOS =
-  "The MCP server cannot read mounted paths such as /mnt/data, so pass images of this conversation in `photoFiles`. If that does not work, call open_upload_studio with mediaType \"photos\" so the user can select the image(s) in the browser (several for a carousel). The Studio stages them through Upload-Post and publishes them, or returns the staged media URLs in order; pass those URLs to upload_photos.";
+  "The MCP server cannot read mounted paths such as /mnt/data, so pass images of this conversation in `photoFiles`. If that does not work, call open_upload_studio with mediaType \"photos\" so the user can select the image(s) in the browser (several for a carousel). The Studio stages them through Upload-Post and publishes them, or returns the staged media URLs in order; pass those URLs to upload_photos. " +
+  "With nobody there to select a file (a scheduled task), read the image and pass its bytes as a data:image/png;base64,... item of photosPathsOrUrls, up to about 7 MB per call.";
 
 // ChatGPT only: files of the conversation (see chatgpt_files.ts).
 const VIDEO_FILE_FIELDS = ["videoFile", "coverFile", "subtitleFile", "youtubeThumbnailFile", "youtubeSubtitleFiles"];
@@ -1167,10 +1228,19 @@ export function registerUploadTools(
         asyncUpload: asyncUploadDefault(rest.asyncUpload),
         idempotencyKey: uploadIdempotencyKey("upload_photos", args),
       } as never;
-      assertNoServerPaths(client, { photosPathsOrUrls }, options as unknown as Record<string, unknown>);
+      assertNoServerPaths(
+        client,
+        { photosPathsOrUrls: photosPathsOrUrls.filter((item) => !DATA_URI.test(item)) },
+        options as unknown as Record<string, unknown>
+      );
       await resolveFirstCommentMedia(options as unknown as Record<string, unknown>);
       const ignored = ignoredPlatformOptions(platformOptions);
-      return withIgnoredOptionsWarning(await client.sdk.uploadPhotos(photosPathsOrUrls, options), ignored);
+      const { photos, release } = await inlinePhotosToFiles(photosPathsOrUrls);
+      try {
+        return withIgnoredOptionsWarning(await client.sdk.uploadPhotos(photos, options), ignored);
+      } finally {
+        await release();
+      }
     })
   );
 
