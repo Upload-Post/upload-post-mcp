@@ -108,9 +108,6 @@ for (const [tool, code] of [
   ["create_webhook_subscription", "webhook_subscriptions_disabled"],
   ["approve_post", "post_approvals_disabled"],
   ["list_pending_approvals", "post_approvals_disabled"],
-  ["youtube_read", "youtube_feature_disabled"],
-  ["manage_youtube_live", "youtube_feature_disabled"],
-  ["manage_youtube_videos", "youtube_feature_disabled"],
 ]) {
   assert.match(s.tools.get(tool).description, new RegExp(`Not generally available yet[^]*${code}`), `${tool} says it is not generally available (${code})`);
 }
@@ -120,8 +117,10 @@ for (const [tool, code] of [
 for (const tool of ["manage_telegram_business", "manage_telegram_payments", "manage_telegram_bot", "manage_telegram_chat"]) {
   assert.doesNotMatch(s.tools.get(tool).description, /Not generally available|telegram_business_unavailable|telegram_stars_spend_disabled|telegram_updates_unavailable/, `${tool} does not call Telegram features unavailable`);
 }
-assert.match(s.tools.get("youtube_read").description, /except videos and quota/);
-assert.match(s.tools.get("manage_youtube_videos").description, /except set_thumbnail/);
+// The YouTube management routes are on in the API for every account.
+for (const [name, tool] of s.tools) {
+  if (/youtube/.test(name)) assert.doesNotMatch(tool.description, /Not generally available|youtube_feature_disabled/, `${name} does not call YouTube features unavailable`);
+}
 assert.doesNotMatch(s.tools.get("test_webhook_subscription").description, /2xx/, "a redirect counts as delivered: no 2xx promise");
 
 // --- ChatGPT Ads ----------------------------------------------------------------
