@@ -108,7 +108,7 @@ export function registerPostActionTools(server: McpServer, client: UploadPostMcp
       inputSchema: z.object({
         user: z.string().describe("Upload-Post profile name that owns the post."),
         platform: z.enum(["linkedin", "x", "threads", "telegram"]),
-        post_id: z.string().optional().describe("The post id on the platform. Telegram may use `post_ids` instead."),
+        post_id: z.string().optional().describe("The post id on the platform. LinkedIn: urn:li:share:… or urn:li:ugcPost:… (get_media returns it for Page posts); urn:li:activity:… only works for the account's own posts and Pages it manages. Telegram may use `post_ids` instead."),
         commentary: z.string().optional().describe("LinkedIn only: text added on top of the reshare."),
         target_linkedin_page_id: z.string().optional().describe("LinkedIn only: reshare as this organization Page."),
         mode: z.enum(["forward", "copy"]).optional().describe("Telegram only. Default forward."),

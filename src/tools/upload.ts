@@ -247,7 +247,7 @@ const VideoPlatformOptions = z
     instagramMediaType: z
       .enum(["REELS", "STORIES"])
       .optional()
-      .describe("Instagram video placement. Use REELS for Reels, STORIES for Stories."),
+      .describe("Instagram video placement. Use REELS for Reels, STORIES for Stories. A Story longer than 60 seconds is trimmed to its first 60 seconds: tell the user before publishing."),
     instagramShareToFeed: z.boolean().optional().describe("Also show the Reel in the feed."),
     instagramCoverUrl: z.string().optional().describe("Custom cover image URL for the Reel."),
     instagramThumbOffset: z.string().optional().describe("Frame offset for the auto-generated thumbnail."),
