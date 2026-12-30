@@ -8,7 +8,7 @@ import { mergeArgs, paramsField, type Method } from "./resource.js";
 /**
  * WhatsApp Business (the customer's own number, Cloud API) beyond send_dm and
  * list_dm_conversations: message templates (the only way to write after the
- * 24 h window), the public business profile and the chat QR codes / links.
+ * 24 h window; Messenger utility templates share the tool and the API route), the public business profile and the chat QR codes / links.
  * The API reads `user` / `platform` from the JSON body on POST and from the
  * query string on GET and DELETE.
  */
@@ -21,12 +21,29 @@ interface WaRoute {
 }
 
 const TEMPLATE_ROUTES: Record<string, WaRoute> = {
-  list: { method: "GET", path: "/uploadposts/dms/templates", fixed: { platform: "whatsapp" } },
-  create: { method: "POST", path: "/uploadposts/dms/templates", fixed: { platform: "whatsapp" } },
-  delete: { method: "DELETE", path: "/uploadposts/dms/templates", fixed: { platform: "whatsapp" } },
+  list: { method: "GET", path: "/uploadposts/dms/templates" },
+  create: { method: "POST", path: "/uploadposts/dms/templates" },
+  delete: { method: "DELETE", path: "/uploadposts/dms/templates" },
   edit: { method: "PATCH", path: "/uploadposts/dms/templates", fixed: { platform: "whatsapp" } },
   library: { method: "GET", path: "/uploadposts/dms/whatsapp/templates/library" },
 };
+
+/** What a Messenger template does not have: Meta takes only utility ones, written as components or body + examples. */
+const NOT_ON_MESSENGER = ["header", "footer", "buttons", "message_send_ttl_seconds", "library_template_name"];
+
+function templateArgs(args: Record<string, unknown>): Record<string, unknown> {
+  const platform = args.platform ?? "whatsapp";
+  if (platform === "facebook") {
+    if (args.action === "edit" || args.action === "library") throw new Error(`${args.action} is WhatsApp only: a Messenger template is deleted and created again.`);
+    const refused = NOT_ON_MESSENGER.filter((k) => args[k] !== undefined);
+    if (refused.length) throw new Error(`${refused.join(", ")}: WhatsApp only. On Messenger send \`components\`, or \`body\` with \`examples\`.`);
+    if (args.category !== undefined && args.category !== "UTILITY") throw new Error("Messenger templates are always UTILITY.");
+  } else if (args.page_id !== undefined) {
+    throw new Error("page_id: Messenger (platform 'facebook') only.");
+  }
+  // The library route is WhatsApp's own and takes no platform.
+  return args.action === "library" ? { ...args, platform: undefined } : { ...args, platform };
+}
 
 const W = "/uploadposts/dms/whatsapp";
 const NUMBER_ROUTES: Record<string, WaRoute> = {
@@ -81,9 +98,13 @@ function toQuery(fields: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
-function runWa(client: UploadPostMcpClient, routes: Record<string, WaRoute>) {
+function runWa(
+  client: UploadPostMcpClient,
+  routes: Record<string, WaRoute>,
+  prepare: (args: Record<string, unknown>) => Record<string, unknown> = (args) => args
+) {
   return safe(async (args) => {
-    const { confirmed: _confirmed, ...rest } = args as Record<string, unknown>;
+    const { confirmed: _confirmed, ...rest } = prepare(args as Record<string, unknown>);
     const action = (args as { action: string }).action;
     const route = Object.prototype.hasOwnProperty.call(routes, action) ? routes[action] : undefined;
     if (!route) throw new Error(`Unknown action ${action}.`);
@@ -151,18 +172,24 @@ export function registerWhatsappTools(server: McpServer, client: UploadPostMcpCl
   const templates = server.registerTool(
     "manage_whatsapp_templates",
     {
-      title: "Manage WhatsApp message templates",
+      title: "Manage WhatsApp and Messenger message templates",
       description:
-        "Message templates of the profile's WhatsApp Business account. A template approved by Meta is the ONLY way to write to someone more than 24 h after their last message: send it with send_dm (platform 'whatsapp', `template` { name, language, components }). " +
+        "Message templates of the profile's WhatsApp Business account (default), or of its Facebook Page with `platform` facebook. A template approved by Meta is the ONLY way to write to someone more than 24 h after their last message: send it with send_dm (platform 'whatsapp', `template` { name, language, components }). " +
         "list (optional status APPROVED|PENDING|REJECTED|PAUSED|DISABLED, name, limit 1-200): each with id, name, status, category, language, components, quality_score, rejected_reason. " +
         "create (name: lowercase letters, numbers and underscores; category UTILITY (default) | MARKETING | AUTHENTICATION; language, default 'en_US'; and either Meta's `components` list or the shorthand `body` text with {{1}}, {{2}}… variables plus `examples` (sample values Meta requires for them), `header` (text), `footer` and `buttons` [{ text, url? | phone_number? }], a button with neither is a quick reply): Meta reviews it, status PENDING until it is APPROVED or REJECTED (minutes to a day); MARKETING templates are billed higher by Meta, to the customer's own WhatsApp Business account. " +
         "delete (name; every language of that template goes, cannot be undone). " +
         "edit (template_id; an APPROVED, REJECTED or PAUSED template): category, components (they replace all of them) and/or message_send_ttl_seconds (how long WhatsApp keeps trying to deliver it: UTILITY 30-43200, AUTHENTICATION 30-900, -1 = 30 days; with only the TTL also send current_category); Meta allows 10 edits per 30 days and 1 per 24 h for an approved one. " +
+        "Messenger (`platform` facebook, optional page_id): list, create and delete the Page's utility templates, the ones send_dm can use at any time (platform 'facebook', `template` { name, language, components }). They are about something the person already did (an order, an appointment, their account), never promotions; category is always UTILITY; create takes Meta's `components`, or `body` with `examples`. 403 messenger_reconnect_required: give the user the `reconnect_url` to reconnect Facebook once. " +
         "library (search, topic, usecase, industry, language, after): Meta's pre-written UTILITY templates; create one with create + library_template_name (and library_template_button_inputs / library_template_body_inputs in Meta's format). create also takes message_send_ttl_seconds. " +
         WHATSAPP_AVAILABILITY,
       inputSchema: z.object({
         action: actionEnum(TEMPLATE_ROUTES),
         user: userField,
+        platform: z
+          .enum(["whatsapp", "facebook"])
+          .optional()
+          .describe("whatsapp (default) or facebook (Messenger utility templates of the Page: list, create and delete)."),
+        page_id: z.string().optional().describe("Messenger only: the Facebook Page id, when the profile manages several."),
         name: z.string().optional().describe("Template name. Required for create and delete; a filter for list."),
         status: z.string().optional().describe("list: only templates in this status (APPROVED, PENDING, REJECTED, PAUSED, DISABLED)."),
         limit: numeric(z.number().int().min(1).max(200)).optional().describe("list: templates per call (default 100)."),
@@ -191,9 +218,9 @@ export function registerWhatsappTools(server: McpServer, client: UploadPostMcpCl
         params: paramsField("Any other field of /api/uploadposts/dms/templates."),
       }),
       outputSchema: genericResultOutputSchema,
-      annotations: { title: "Manage WhatsApp message templates", readOnlyHint: false, openWorldHint: true, destructiveHint: true },
+      annotations: { title: "Manage WhatsApp and Messenger message templates", readOnlyHint: false, openWorldHint: true, destructiveHint: true },
     },
-    runWa(client, TEMPLATE_ROUTES)
+    runWa(client, TEMPLATE_ROUTES, templateArgs)
   );
 
   const business = server.registerTool(

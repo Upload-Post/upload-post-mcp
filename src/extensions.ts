@@ -437,8 +437,8 @@ export function applySecondWaveParameters(server: McpServer): void {
     likeComment.update({
       paramsSchema: z.object(shape),
       description: (likeComment.description ?? "").replace(
-        "Works on TikTok and Facebook.",
-        "Works on TikTok, Facebook, X and Bluesky. X: an account connected before likes were available has to reconnect X once (get_connect_link) to grant the like permission."
+        "Works on TikTok, Facebook and Instagram.",
+        "Works on TikTok, Facebook, Instagram, X and Bluesky. X: an account connected before likes were available has to reconnect X once (get_connect_link) to grant the like permission."
       ),
     });
   }
@@ -610,7 +610,7 @@ export function applySecondWaveParameters(server: McpServer): void {
         .record(z.string(), z.unknown())
         .optional()
         .describe(
-          "WhatsApp only: an approved message template { name, language (e.g. 'en_US'), components? (Meta's format, with the values of its {{1}} variables) }. The ONLY way to write to someone more than 24 h after their last message (Meta answers meta_error_code 131047 otherwise); list or create them with manage_whatsapp_templates."
+          "WhatsApp: an approved message template { name, language (e.g. 'en_US'), components? (Meta's format, with the values of its {{1}} variables) }. The ONLY way to write to someone more than 24 h after their last message (Meta answers meta_error_code 131047 otherwise); list or create them with manage_whatsapp_templates. Messenger: an approved utility template of the Page { name, language (default en_US), components? }, on its own; it reaches the person at any time, about something they already did (an order, an appointment, their account), never a promotion."
         );
       s.contacts = z
         .union([z.record(z.string(), z.unknown()), z.array(z.record(z.string(), z.unknown())).min(1).max(10)])
@@ -655,8 +655,14 @@ export function applySecondWaveParameters(server: McpServer): void {
         .string()
         .optional()
         .describe("Messenger only: send from this connected Facebook Page instead of the profile's (when the account manages several).");
+      s.tag = z
+        .enum(["HUMAN_AGENT"])
+        .optional()
+        .describe(
+          "Messenger only: HUMAN_AGENT answers a customer up to 7 days after their last message. Meta allows it only for a reply a person wrote: use it when the user dictated or approved this exact text, never for automated or promotional messages."
+        );
     },
-    "Facebook Messenger (`platform: \"facebook\"`, available to every account): sent from the Facebook Page connected to the profile (or `page_id`). `recipient_id` is the person's PSID; they must have written to the Page first. Text up to 2000 characters, attachments, up to 3 buttons, up to 13 quick_replies, reply_to, and sender_action typing_on / typing_off / mark_seen. Messages only reach someone within 24 h of their last message to the Page; outside that window the call fails with 400 dm_window_blocked until they write again. " +
+    "Facebook Messenger (`platform: \"facebook\"`, available to every account): sent from the Facebook Page connected to the profile (or `page_id`). `recipient_id` is the person's PSID; they must have written to the Page first. Text up to 2000 characters, attachments, up to 3 buttons, up to 13 quick_replies, reply_to, and sender_action typing_on / typing_off / mark_seen. Messages only reach someone within 24 h of their last message to the Page; outside that window the call fails with 400 dm_window_blocked, unless it is a reply written by a person within 7 days (`tag` HUMAN_AGENT) or an approved utility `template` (list and create them with manage_whatsapp_templates, `platform` facebook). " +
       MESSENGER_RECONNECT_HELP +
       " 401 messenger_reauth_required: the Page has to be reconnected. Incoming messages show up in list_dm_conversations (`platform: \"facebook\"`) and in the dm_received webhook."
   );
@@ -942,9 +948,9 @@ function applyThreadsExtras(widen: Widen, tools: Record<string, RegisteredTool>)
   const unpublish = tools["unpublish_post"];
   if (unpublish) {
     widen("unpublish_post", (s) => retype(s, "platform", enumPlus(s, "platform", ["threads"])));
-    const stale = "Instagram, TikTok, Threads and Reddit posts cannot be deleted";
+    const stale = "TikTok, Threads and Reddit posts cannot be deleted";
     if (unpublish.description?.includes(stale)) {
-      unpublish.update({ description: unpublish.description.replace(stale, "Instagram, TikTok and Reddit posts cannot be deleted") });
+      unpublish.update({ description: unpublish.description.replace(stale, "TikTok and Reddit posts cannot be deleted") });
     }
     widen(
       "unpublish_post",

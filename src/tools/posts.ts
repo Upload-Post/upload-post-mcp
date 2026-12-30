@@ -45,11 +45,12 @@ export function registerPostTools(server: McpServer, client: UploadPostMcpClient
     {
       title: "Delete a published post",
       description:
-        "Delete a post already published to a platform. Supported: facebook, youtube, x, linkedin, pinterest, bluesky, google_business. Instagram, TikTok, Threads and Reddit posts cannot be deleted through Upload-Post; they have to be removed in the platform's own app.",
+        "Delete a post already published to a platform. Supported: facebook, instagram, youtube, x, linkedin, pinterest, bluesky, google_business. TikTok, Threads and Reddit posts cannot be deleted through Upload-Post; they have to be removed in the platform's own app. " +
+        "Instagram: posts, Reels, Stories and whole carousels, by their numeric media id (one item of a carousel or a post running as an ad answers 400 instagram_media_not_deletable). It needs the newer Instagram connection: an account connected before it answers 400 instagram_reconnect_required with a `connect_url` (ask the user to reconnect Instagram once); 502 instagram_write_outcome_unknown means Instagram did not answer: check the post before sending it again.",
       inputSchema: z.object({
         user: z.string().describe("Upload-Post profile name."),
         platform: z
-          .enum(["facebook", "youtube", "x", "linkedin", "pinterest", "bluesky", "google_business"])
+          .enum(["facebook", "instagram", "youtube", "x", "linkedin", "pinterest", "bluesky", "google_business"])
           .describe("Social platform the post lives on."),
         postId: z.string().describe("Platform post ID to delete (Bluesky: the post AT-URI; Google Business: the full accounts/.../locations/.../localPosts/... name returned on upload)."),
       }),

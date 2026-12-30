@@ -7,7 +7,7 @@
  *     (no confirmation step);
  *   - descriptions explain the PSID, the 24-hour window (dm_window_blocked) and
  *     messenger_reconnect_required with its reconnect_url, with no rollout or
- *     allowlist wording, and offer neither templates nor message tags;
+ *     rollout wording, and offer the HUMAN_AGENT tag and utility templates;
  *   - every Messenger field reaches POST /uploadposts/dms/send as given; what
  *     the API would refuse never reaches it;
  *   - sends preview first; typing and read receipts do not.
@@ -43,7 +43,7 @@ async function connect(name) {
 }
 
 const isPreview = (r) => r.structuredContent?.result?.status === "confirmation_required";
-const FB_FIELDS = ["quick_replies", "page_id"];
+const FB_FIELDS = ["quick_replies", "page_id", "tag"];
 
 {
   const s = await connect("openai-mcp");
@@ -75,8 +75,10 @@ assert.match(list.inputSchema.properties.platform.description, /'facebook' \(Mes
 assert.ok(list.inputSchema.properties.page_id, "list_dm_conversations takes page_id");
 assert.match(list.description, /messenger_reconnect_required/);
 const fbText = [send, list].map((t) => JSON.stringify(t)).join(" ");
-assert.doesNotMatch(fbText, /messenger_not_enabled|limited rollout|HUMAN_AGENT|utility/i, "no rollout wording, templates or tags");
-assert.doesNotMatch(fbText, /Messenger[^.]*template/i, "Messenger templates are not offered");
+assert.doesNotMatch(fbText, /messenger_not_enabled|limited rollout/i, "no rollout wording");
+assert.deepEqual(send.inputSchema.properties.tag.enum, ["HUMAN_AGENT"]);
+assert.match(send.inputSchema.properties.tag.description, /7 days.*person wrote.*never for automated or promotional/);
+assert.match(send.inputSchema.properties.template.description, /Messenger: an approved utility template/);
 
 // Every Messenger field reaches /dms/send as given.
 const dm = {
@@ -134,7 +136,7 @@ const refused = [
   [{ recipient_id: "1", message: "x".repeat(641), buttons: [{ title: "Shop", url: "https://example.com" }] }, "640 with buttons"],
   [{ recipient_id: "1", message: "x".repeat(2001) }, "2000 characters"],
   [{ recipient_id: "1", message: "hi", quick_replies: Array.from({ length: 14 }, (_, i) => `q${i}`) }, "13 quick replies"],
-  [{ recipient_id: "1", template: { name: "t" } }, "template is WhatsApp only"],
+  [{ recipient_id: "1", template: { language: "en_US" } }, "a template needs its name"],
   [{ recipient_id: "1", message: "hi", parse_mode: "HTML" }, "parse_mode is Telegram only"],
 ];
 for (const [extra, why] of refused) {

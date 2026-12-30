@@ -2,6 +2,7 @@ import { z } from "zod";
 import FormData from "form-data";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
+import { compact } from "../client.js";
 import { X_ALLOWANCE_NOTE } from "../plan.js";
 import { sdkOptionKeys } from "../sdk-options.js";
 import { isChatGpt, type SessionContext } from "../client_profile.js";
@@ -10,7 +11,8 @@ import { apiConfirmField, callRoute, mergeArgs, paramsField, type Route } from "
 
 /**
  * Network reads and actions beyond publishing, switched on in the API on
- * 2026-11-25: Facebook Page reviews, tags, Insights and video captions; the
+ * 2026-11-25: Facebook Page reviews, tags, Insights and video captions (plus
+ * live videos and lead forms since 2026-12-30); the
  * Pinterest API v5 gateway; Instagram stories and tagged posts (plus Reel
  * music and, since 2026-12-20, other accounts, collaborations, poll and prompt
  * results and copyright checks); Threads reads
@@ -30,7 +32,47 @@ const FACEBOOK_READS: Record<string, Route> = {
   visitor_posts: { method: "GET", path: `${FB}/visitor-posts`, othersText: true },
   insights: { method: "GET", path: `${FB}/insights` },
   video_captions: { method: "GET", path: `${FB}/videos/{video_id}/captions` },
+  live_videos: { method: "GET", path: `${FB}/live-videos` },
+  live_video: { method: "GET", path: `${FB}/live-videos/{video_id}` },
+  lead_forms: { method: "GET", path: `${FB}/lead-forms` },
+  leads: { method: "GET", path: `${FB}/leads`, othersText: true },
 };
+
+const LIVE = `${FB}/live-videos`;
+const FACEBOOK_WRITES: Record<string, Route> = {
+  create_live_video: { method: "POST", path: LIVE },
+  update_live_video: { method: "POST", path: `${LIVE}/{video_id}` },
+  end_live_video: { method: "POST", path: `${LIVE}/{video_id}`, fixed: { end_live_video: true } },
+  delete_live_video: { method: "DELETE", path: `${LIVE}/{video_id}` },
+  create_lead_form: { method: "POST", path: `${FB}/lead-forms` },
+  leads_connect_link: { method: "POST", path: "/uploadposts/oauth/facebook/start", fixed: { facebook_leads: true } },
+};
+/** The fields each action takes; another one is refused by name, not dropped. */
+const FACEBOOK_WRITE_FIELDS: Record<string, string[]> = {
+  create_live_video: ["page_id", "status", "title", "description", "planned_start_time"],
+  update_live_video: ["page_id", "video_id", "title", "description"],
+  end_live_video: ["page_id", "video_id"],
+  delete_live_video: ["page_id", "video_id"],
+  create_lead_form: ["page_id", "name", "privacy_policy_url", "questions", "follow_up_action_url", "locale"],
+  leads_connect_link: ["redirect_url"],
+};
+const LEAD_QUESTIONS = [
+  "FULL_NAME",
+  "EMAIL",
+  "PHONE",
+  "CITY",
+  "COUNTRY",
+  "ZIP",
+  "COMPANY_NAME",
+  "JOB_TITLE",
+  "FIRST_NAME",
+  "LAST_NAME",
+] as const;
+
+const FACEBOOK_LIVE_LIMITS =
+  "Facebook asks for a Page with at least 100 followers and an account older than 60 days (403 facebook_live_not_eligible); Pages only, not personal profiles or groups. ";
+const FACEBOOK_LEADS_ACCESS =
+  "Leads need Facebook connected with leads access: until then 403 leads_reconnect_required, and manage_facebook_page leads_connect_link gives the link the user has to open once. ";
 
 // ---- Pinterest API v5 gateway -----------------------------------------------------
 
@@ -236,20 +278,24 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
   const facebookRead = server.registerTool(
     "facebook_page_read",
     {
-      title: "Read a Facebook Page: reviews, tags, Insights, captions",
+      title: "Read a Facebook Page: reviews, tags, Insights, captions, live videos, leads",
       description:
         "Live reads of the Facebook Page connected to a profile. The Page is `page_id`, else the Page pinned to the profile, the account's default Page or its only Page (400 facebook_page_required when it cannot tell). " +
         "ratings: reviews and recommendations (created_time, recommendation_type, review_text, rating, reviewer) plus `summary` {overall_star_rating, rating_count} on the first page; read only. " +
         "tagged: posts in which others tagged the Page. visitor_posts (include_hidden): posts visitors left on the Page; Pages of Meta's New Pages Experience (most Pages today) have none and answer 410 facebook_feature_unavailable. " +
         "Lists page with limit (1-100, default 25) and `after` = the previous `next_cursor` while has_more. " +
         "insights: Meta's Insights on demand, metric (required, comma-separated current Meta metric names; an unknown one answers 400 invalid_metric with allowed_metrics), object_id (a post PAGEID_POSTID or a video of the Page; without it the Page), period (day, week, days_28, month, lifetime, total_over_range), since / until (Unix or YYYY-MM-DD), breakdown. " +
-        "video_captions (video_id): the caption tracks of a video of the Page; change them with manage_facebook_video_captions. Reads are cached briefly (`cached: true`).",
+        "video_captions (video_id): the caption tracks of a video of the Page; change them with manage_facebook_video_captions. Reads are cached briefly (`cached: true`). " +
+        "live_videos (limit 1-50, broadcast_status: comma-separated, e.g. LIVE,SCHEDULED_UNPUBLISHED,VOD): the Page's live videos, newest first. live_video (video_id): one of them with its status, viewers and the encoder's stream_server and stream_key (the key is a secret: show it only to the user). Create, end or delete them with manage_facebook_page. " +
+        FACEBOOK_LIVE_LIMITS +
+        "lead_forms (default 50): the Page's instant forms; reading them also turns on the lead_received webhook for that Page. leads (form_id, limit 1-100): the people who filled in a form; with form_id read live from Facebook, without it the ones Upload-Post received by webhook, newest first. They are personal data: show them only to the user. " +
+        FACEBOOK_LEADS_ACCESS,
       inputSchema: z.object({
         action: actionEnum(FACEBOOK_READS),
         user: z.string().describe("Upload-Post profile name with Facebook connected."),
         page_id: z.string().optional().describe("The Facebook Page id, when the profile manages several."),
-        video_id: z.string().optional().describe("video_captions: id of a video of the Page."),
-        params: paramsField("limit, after, include_hidden, metric, object_id, period, since, until, breakdown."),
+        video_id: z.string().optional().describe("video_captions: id of a video of the Page. live_video: id of the live video."),
+        params: paramsField("limit, after, include_hidden, metric, object_id, period, since, until, breakdown, broadcast_status, form_id."),
       }),
       outputSchema: genericResultOutputSchema,
       annotations: { title: "Read a Facebook Page", readOnlyHint: true, openWorldHint: true, destructiveHint: false },
@@ -306,6 +352,76 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
       if (a.delete_locales?.length) form.append("delete_locales", JSON.stringify(a.delete_locales));
       if (a.confirm !== undefined) form.append("confirm", String(a.confirm));
       return client.request("POST", `${FB}/videos/${encodeURIComponent(a.video_id)}/captions`, { body: form });
+    })
+  );
+
+  const facebookPage = server.registerTool(
+    "manage_facebook_page",
+    {
+      title: "Facebook Page: go live and collect leads",
+      description:
+        "Live videos and lead forms of the Facebook Page connected to a profile (`page_id`, else the profile's Page; 400 messenger_page_unresolved when it cannot tell). Read them with facebook_page_read. " +
+        "create_live_video: Upload-Post does not send video, it returns stream_server and stream_key for the user's encoder (OBS or any RTMPS encoder; the key is a secret, share it only with the user). status LIVE_NOW (public as soon as the encoder sends video), UNPUBLISHED (only the Page sees it, for a test) or SCHEDULED_UNPUBLISHED (announced for planned_start_time, 10 minutes to 7 days ahead); title, description. " +
+        "update_live_video (video_id, title and/or description). end_live_video (video_id): stops it for everyone; it cannot be resumed. delete_live_video (video_id): cannot be undone. " +
+        FACEBOOK_LIVE_LIMITS +
+        "create_lead_form (name, privacy_policy_url https, questions, follow_up_action_url, locale): an instant form for Facebook lead ads; Facebook does not let a form be edited afterwards. New leads arrive in the lead_received webhook and in facebook_page_read leads. " +
+        "leads_connect_link (redirect_url optional): the link that connects Facebook with leads access; give it to the user. " +
+        FACEBOOK_LEADS_ACCESS +
+        "403 facebook_live_permission: the connection lacks a permission or a role on the Page.",
+      inputSchema: z.object({
+        action: actionEnum(FACEBOOK_WRITES),
+        user: z.string().describe("Upload-Post profile name with Facebook connected."),
+        page_id: z.string().optional().describe("The Facebook Page id, when the profile manages several."),
+        video_id: z.string().optional().describe("update_live_video / end_live_video / delete_live_video: id of the live video."),
+        status: z
+          .enum(["LIVE_NOW", "UNPUBLISHED", "SCHEDULED_UNPUBLISHED"])
+          .optional()
+          .describe("create_live_video (required): what happens when video arrives."),
+        title: z.string().max(255).optional().describe("create_live_video / update_live_video."),
+        description: z.string().max(5000).optional().describe("create_live_video / update_live_video."),
+        planned_start_time: z
+          .string()
+          .optional()
+          .describe("create_live_video with SCHEDULED_UNPUBLISHED (required): ISO 8601 date with its offset, or unix seconds."),
+        name: z.string().max(200).optional().describe("create_lead_form (required): internal name of the form."),
+        privacy_policy_url: z.string().optional().describe("create_lead_form (required): https link to the user's privacy policy. Ask for it; never make one up."),
+        questions: z
+          .array(z.enum(LEAD_QUESTIONS))
+          .min(1)
+          .max(10)
+          .optional()
+          .describe("create_lead_form: what the form asks. Default FULL_NAME and EMAIL."),
+        follow_up_action_url: z.string().optional().describe("create_lead_form: link shown after the form is sent."),
+        locale: z.string().optional().describe("create_lead_form: language of the form, e.g. en_US or es_ES."),
+        redirect_url: z.string().optional().describe("leads_connect_link: where the user lands after connecting."),
+      }),
+      outputSchema: genericResultOutputSchema,
+      annotations: { title: "Manage a Facebook Page", readOnlyHint: false, openWorldHint: true, destructiveHint: true },
+    },
+    safe(async (args) => {
+      const { action, user, confirmed: _confirmed, ...rest } = args as { action: string; user: string } & Record<string, unknown>;
+      const a = compact(rest);
+      const extra = Object.keys(a).filter((k) => !FACEBOOK_WRITE_FIELDS[action].includes(k));
+      if (extra.length) throw new Error(`${extra.join(", ")}: not a field of ${action}.`);
+      if (action === "create_live_video") {
+        if (!a.status) throw new Error("`status` is required: LIVE_NOW, UNPUBLISHED or SCHEDULED_UNPUBLISHED.");
+        if ((a.status === "SCHEDULED_UNPUBLISHED") !== (a.planned_start_time !== undefined)) {
+          throw new Error("`planned_start_time` goes with status SCHEDULED_UNPUBLISHED, which needs it.");
+        }
+      }
+      if (action === "update_live_video" && a.title === undefined && a.description === undefined) {
+        throw new Error("Send `title` and/or `description`.");
+      }
+      if (action === "create_lead_form" && (!a.name || !a.privacy_policy_url)) {
+        throw new Error("`name` and `privacy_policy_url` are required to create a lead form.");
+      }
+      if (action === "delete_live_video") {
+        if (!a.video_id) throw new Error("`video_id` is required for this action.");
+        const query = compact({ user, page_id: a.page_id });
+        return client.request("DELETE", `${LIVE}/${encodeURIComponent(String(a.video_id))}`, { query });
+      }
+      // The connect link names the profile `profile`; every other route, `user`.
+      return callRoute(client, FACEBOOK_WRITES[action], { ...a, [action === "leads_connect_link" ? "profile" : "user"]: user });
     })
   );
 
@@ -558,7 +674,7 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
   );
 
   return {
-    tools: [facebookRead, facebookCaptions, pinterestRead, pinterestWrite, instagramRead, xRead, xLists, instagramMessaging],
+    tools: [facebookRead, facebookCaptions, facebookPage, pinterestRead, pinterestWrite, instagramRead, xRead, xLists, instagramMessaging],
     applyClientProfile(ctx) {
       if (!isChatGpt(ctx)) return;
       pinterestTemplated = true;

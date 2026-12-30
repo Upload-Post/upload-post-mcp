@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { INSTAGRAM_LIKES_HELP, likeInstagram } from "./instagram_likes.js";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
@@ -445,11 +446,13 @@ function registerCommentOperationTools(server: McpServer, client: UploadPostMcpC
     {
       title: "Like or unlike a comment",
       description:
-        "Like a comment as the profile's account, or remove that like with `liked: false`. Works on TikTok and Facebook. TikTok: " +
+        "Like a comment as the profile's account, or remove that like with `liked: false`. Works on TikTok, Facebook and Instagram. " +
+        INSTAGRAM_LIKES_HELP +
+        " To like the post itself use post_action. TikTok: " +
         requiresTiktokCapability("comments", true),
       inputSchema: z.object({
         user: userField,
-        platform: z.enum(["tiktok", "facebook"]).describe("Social platform the comment lives on."),
+        platform: z.enum(["tiktok", "facebook", "instagram"]).describe("Social platform the comment lives on."),
         commentId: commentIdField,
         liked: z
           .boolean()
@@ -466,6 +469,7 @@ function registerCommentOperationTools(server: McpServer, client: UploadPostMcpC
     },
     safe(async (args) => {
       const a = args as { user: string; platform: string; commentId: string; liked?: boolean };
+      if (a.platform === "instagram") return likeInstagram(client, a.user, { comment_id: a.commentId }, a.liked !== false);
       return runCommentAction(client, {
         user: a.user,
         platform: a.platform,

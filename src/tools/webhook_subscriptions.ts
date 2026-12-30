@@ -27,6 +27,7 @@ export const SUBSCRIPTION_EVENTS = [
   "social_account_reauth_required",
   "dm_received",
   "comment_received",
+  "lead_received",
   "telegram_update",
   "review_received",
   "review_updated",
@@ -179,7 +180,7 @@ export function registerWebhookSubscriptionTools(
         "remove_account: clears webhook_url, webhook_events and the secret and turns the webhook channel off (webhook subscriptions keep working). " +
         "test_account: sends a sample upload_completed through the configured channels (params: platform, media_type, title, caption, profile_username), logged as a test delivery. " +
         "get_profile / set_profile (webhook_url; webhook_events {event: true|false}, omitted = every event, null = back to every event) / remove_profile (its events go back to the account webhook): need `profile_username`. " +
-        "webhook_events names: upload_completed, social_account_connected, social_account_disconnected, social_account_reauth_required, dm_received, comment_received and the others listed in create_webhook_subscription; the phone number events (sms_received, call_received, voicemail_received, phone_number_activated, phone_number_declined, phone_number_released, phone_number_port_out, phone_number_kyc_comment, phone_number_kyc_resubmitted) are sent only when listed by name. " +
+        "webhook_events names: upload_completed, social_account_connected, social_account_disconnected, social_account_reauth_required, dm_received, comment_received and the others listed in create_webhook_subscription; the phone number events (sms_received, call_received, voicemail_received, phone_number_activated, phone_number_declined, phone_number_released, phone_number_port_out, phone_number_kyc_comment, phone_number_kyc_resubmitted) and lead_received (someone filled in a Facebook lead form; reading the Page's forms once with facebook_page_read lead_forms turns it on for that Page) are sent only when listed by name. " +
         "Team members cannot change where the owner's events go (403).",
       inputSchema: z.object({
         action: z.enum([

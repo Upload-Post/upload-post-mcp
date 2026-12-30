@@ -138,6 +138,9 @@ export function registerDmTools(
       if (whatsappOnly.length) {
         throw new Error(`${whatsappOnly.join(", ")}: WhatsApp only in this tool.`);
       }
+      if (a.template !== undefined && a.platform !== "whatsapp" && a.platform !== "facebook") {
+        throw new Error("template: WhatsApp and Messenger (platform 'facebook') only in this tool.");
+      }
       const messengerOnly = a.platform === "facebook" ? [] : MESSENGER_ONLY_DM_FIELDS.filter((k) => a[k] !== undefined);
       if (messengerOnly.length) {
         throw new Error(`${messengerOnly.join(", ")}: Messenger (platform 'facebook') only in this tool.`);
@@ -359,9 +362,11 @@ export function registerDmTools(
 /** Fields only Bluesky takes among Instagram's options (`attachments` is on both, with other types). */
 const BLUESKY_ONLY_DM_FIELDS = ["conversation_id", "reply_to", "sender_action", "message_id", "reaction"];
 const TELEGRAM_ONLY_DM_FIELDS = ["business_connection_id", "parse_mode", "location", "contact", "checklist", "message_ids"];
-const WHATSAPP_ONLY_DM_FIELDS = ["template", "contacts", "list", "cta_url", "header", "footer", "typing", "flow", "carousel", "location_request", "call_button"];
+const WHATSAPP_ONLY_DM_FIELDS = ["contacts", "list", "cta_url", "header", "footer", "typing", "flow", "carousel", "location_request", "call_button"];
 const WHATSAPP_SENDER_ACTIONS = ["mark_read", "typing_on"];
-const MESSENGER_ONLY_DM_FIELDS = ["quick_replies", "page_id"];
+const MESSENGER_ONLY_DM_FIELDS = ["quick_replies", "page_id", "tag"];
+/** What the API would leave out of a Messenger template send without a word. */
+const NOT_WITH_MESSENGER_TEMPLATE = ["message", "attachments", "buttons", "quick_replies", "reply_to", "sender_action", "tag"];
 const MESSENGER_SENDER_ACTIONS = ["typing_on", "typing_off", "mark_seen"];
 
 /** The API drops an attachment it cannot use without a word: say why here instead. */
@@ -404,6 +409,14 @@ function validateMessengerDm(a: Record<string, unknown>): void {
   if (a.sender_action !== undefined && !MESSENGER_SENDER_ACTIONS.includes(String(a.sender_action))) {
     throw new Error("sender_action on Messenger is typing_on, typing_off or mark_seen.");
   }
+  if (a.template !== undefined) {
+    if (!(a.template as { name?: unknown } | null)?.name) {
+      throw new Error("Messenger `template` needs the `name` of an approved utility template (manage_whatsapp_templates with platform 'facebook' lists them).");
+    }
+    const together = NOT_WITH_MESSENGER_TEMPLATE.filter((k) => a[k] !== undefined);
+    if (together.length) throw new Error(`A Messenger template is sent on its own, without ${together.join(", ")}.`);
+    return;
+  }
   const text = typeof a.message === "string" ? a.message : "";
   if (a.buttons !== undefined && !text) {
     throw new Error("Messenger buttons need `message`: the text shown above them (up to 640 characters).");
@@ -415,7 +428,7 @@ function validateMessengerDm(a: Record<string, unknown>): void {
     throw new Error("Messenger text is limited to 2000 characters: split it into several messages.");
   }
   if (!text && a.attachments === undefined && a.sender_action === undefined) {
-    throw new Error("Messenger DMs need `message`, `attachments` or a `sender_action`.");
+    throw new Error("Messenger DMs need `message`, `attachments`, a `template` or a `sender_action`.");
   }
 }
 

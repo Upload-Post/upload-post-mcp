@@ -180,7 +180,12 @@ const sendDm = (a: Args): string | undefined => {
     const t = (typeof a.template === "object" && a.template ? a.template : {}) as Args;
     return `Sends the WhatsApp template "${str(t.name ?? "")}" as profile "${str(a.user)}" to ${to}; Meta bills the conversation to the user's WhatsApp Business account.`;
   }
-  return `Sends a ${network} DM as profile "${str(a.user)}" to ${to}.`;
+  if (platform === "facebook" && a.template !== undefined) {
+    const t = (typeof a.template === "object" && a.template ? a.template : {}) as Args;
+    return `Sends the Messenger utility template "${str(t.name ?? "")}" as the Facebook Page of profile "${str(a.user)}" to ${to}.`;
+  }
+  const byPerson = platform === "facebook" && a.tag === "HUMAN_AGENT" ? ", marked as a reply written by a person (Meta forbids it for automated or promotional messages)" : "";
+  return `Sends a ${network} DM as profile "${str(a.user)}" to ${to}${byPerson}.`;
 };
 
 const autodmRule = (a: Args): string => {
@@ -224,6 +229,7 @@ export const GATES: Record<string, Gate> = {
   manage_whatsapp_templates: {
     only: "`delete` and `edit`",
     describe: (a) => {
+      if (a.action === "delete" && a.platform === "facebook") return `Deletes the Messenger template "${str(a.name)}" (every language) of the Facebook Page of profile "${str(a.user)}". It cannot be restored.`;
       if (a.action === "delete") return `Deletes the WhatsApp template "${str(a.name)}" (every language) of profile "${str(a.user)}". It cannot be restored; Meta blocks the name for a while.`;
       if (a.action === "edit") return `Changes WhatsApp template ${str(a.template_id)} of profile "${str(a.user)}" (it goes back to Meta's review; Meta allows 10 edits per 30 days).`;
       return undefined;
@@ -259,6 +265,23 @@ export const GATES: Record<string, Gate> = {
       ]
         .filter(Boolean)
         .join(", ")}. Viewers see the change.`,
+  },
+  manage_facebook_page: {
+    only: "`create_live_video` with status LIVE_NOW or SCHEDULED_UNPUBLISHED, `update_live_video`, `end_live_video`, `delete_live_video` and `create_lead_form`",
+    // A call the tool refuses anyway (something required is missing) gets no preview.
+    describe: (a) => {
+      const page = `the Facebook Page of profile "${str(a.user)}"${a.page_id ? ` (${str(a.page_id)})` : ""}`;
+      if (a.action === "create_live_video" && a.status === "LIVE_NOW") return `Creates the live video "${str(a.title ?? "")}" on ${page}; it goes PUBLIC as soon as the encoder sends video.`;
+      if (a.action === "create_live_video" && a.status === "SCHEDULED_UNPUBLISHED" && a.planned_start_time !== undefined) return `Announces the live video "${str(a.title ?? "")}" on ${page} for ${str(a.planned_start_time)}; its followers see it.`;
+      if (a.action === "update_live_video" && (a.title !== undefined || a.description !== undefined)) {
+        const changes = [a.title !== undefined ? `title "${str(a.title)}"` : "", a.description !== undefined ? `description "${str(a.description)}"` : ""].filter(Boolean).join(" and ");
+        return `Changes live video ${str(a.video_id)} of ${page}: ${changes}. Viewers see the change.`;
+      }
+      if (a.action === "end_live_video") return `Ends live video ${str(a.video_id)} of ${page} for everyone watching. It cannot be resumed.`;
+      if (a.action === "delete_live_video") return `Deletes live video ${str(a.video_id)} of ${page}. It cannot be restored.`;
+      if (a.action === "create_lead_form" && a.name && a.privacy_policy_url) return `Creates the lead form "${str(a.name)}" on ${page}, asking for ${list(a.questions ?? ["FULL_NAME", "EMAIL"])}, with the privacy policy ${str(a.privacy_policy_url)}. Facebook does not let it be edited afterwards.`;
+      return undefined;
+    },
   },
   manage_pinterest_api: {
     only: "`DELETE`",
@@ -450,6 +473,7 @@ export const GATES: Record<string, Gate> = {
       if (a.action === "react") return `Reacts ${str(a.emoji ?? "")} to message ${str(a.post_id)} on Telegram as profile "${str(a.user)}"; the chat sees it.`;
       if (a.action === "accept_collaboration") return `Accepts the Instagram collaboration invite on post ${str(a.post_id)} as profile "${str(a.user)}": the account shows as co-author of that post.`;
       if (a.action === "decline_collaboration") return `Declines the Instagram collaboration invite on post ${str(a.post_id)} as profile "${str(a.user)}".`;
+      if (a.action === "like" || a.action === "unlike") return `${a.action === "like" ? "Likes" : "Removes the like from"} Instagram post ${str(a.post_id)} as profile "${str(a.user)}"; its author and others can see it.`;
       if (a.platform === "x") return `Runs ${str(a.action)} on X post ${str(a.post_id)} as profile "${str(a.user)}"; it changes what others see.`;
       return `Runs ${str(a.action)} on Bluesky post ${str(a.post_id ?? "(pinned)")} as profile "${str(a.user)}"; it changes what others see on the post or profile.`;
     },

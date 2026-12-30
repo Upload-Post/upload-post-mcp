@@ -24,6 +24,7 @@ import { sdkOptionKeys } from "../dist/sdk-options.js";
 const NEW_TOOLS = [
   "facebook_page_read",
   "manage_facebook_video_captions",
+  "manage_facebook_page",
   "pinterest_api_read",
   "manage_pinterest_api",
   "instagram_account_read",
