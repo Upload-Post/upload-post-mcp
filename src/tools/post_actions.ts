@@ -3,7 +3,7 @@ import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
 import { X_ALLOWANCE_NOTE } from "../plan.js";
-import { genericResultOutputSchema, safe } from "../schemas.js";
+import { genericResultOutputSchema, numeric, safe } from "../schemas.js";
 import { apiConfirmField, callRoute, paramsField } from "./resource.js";
 
 /**
@@ -199,7 +199,7 @@ export function registerPostActionTools(server: McpServer, client: UploadPostMcp
         profile_username: z.string().describe("Upload-Post profile name."),
         platform: z.enum(["tiktok", "instagram", "facebook", "youtube", "linkedin", "threads", "pinterest", "bluesky"]),
         timezone: z.string().optional().describe("IANA timezone for the hours, e.g. Europe/Madrid. Default: the queue's timezone, else UTC."),
-        top: z.number().int().min(1).max(24).optional().describe("How many best hours to return. Default 5."),
+        top: numeric(z.number().int().min(1).max(24)).optional().describe("How many best hours to return. Default 5."),
         refresh: z.boolean().optional().describe("Recompute when the cached answer is at least 24 hours old (YouTube 7 days)."),
         page_urn: z.string().optional().describe("LinkedIn only: organization Page id or URN managed by the connection."),
         facebook_page_id: z.string().optional().describe("Facebook only: Page id managed by the connection."),

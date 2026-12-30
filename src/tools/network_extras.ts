@@ -5,7 +5,7 @@ import type { UploadPostMcpClient } from "../client.js";
 import { X_ALLOWANCE_NOTE } from "../plan.js";
 import { sdkOptionKeys } from "../sdk-options.js";
 import { isChatGpt, type SessionContext } from "../client_profile.js";
-import { genericResultOutputSchema, safe } from "../schemas.js";
+import { genericResultOutputSchema, numeric, safe } from "../schemas.js";
 import { apiConfirmField, callRoute, mergeArgs, paramsField, type Route } from "./resource.js";
 
 /**
@@ -391,11 +391,7 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
       inputSchema: z.object({
         action: actionEnum(INSTAGRAM_READS),
         user: z.string().describe("Upload-Post profile name with Instagram connected. Sent as `profile`."),
-        limit: z
-          .number()
-          .int()
-          .min(1)
-          .max(50)
+        limit: numeric(z.number().int().min(1).max(50))
           .optional()
           .describe("tagged, collaboration_invites, collaborative_media, prompt_responses: items per page (1-50)."),
         after: z.string().optional().describe("tagged, business_discovery, collaboration_invites, collaborative_media, prompt_responses: next_cursor of the previous page."),
@@ -414,11 +410,7 @@ export function registerNetworkExtraTools(server: McpServer, client: UploadPostM
           .regex(/^@?[A-Za-z0-9._]{1,30}$/, "username is an Instagram username (letters, numbers, . and _).")
           .optional()
           .describe("business_discovery (required): the other account's Instagram username, with or without @."),
-        media_limit: z
-          .number()
-          .int()
-          .min(0)
-          .max(50)
+        media_limit: numeric(z.number().int().min(0).max(50))
           .optional()
           .describe("business_discovery: how many recent posts to include, 0-50 (default 12)."),
         media_id: z

@@ -18,6 +18,7 @@ import {
   TextPlatform,
   VideoPlatform,
   genericResultOutputSchema,
+  numeric,
   schedulingFields,
 } from "../schemas.js";
 
@@ -193,7 +194,7 @@ const VideoPlatformOptions = z
     tiktokDisableDuet: z.boolean().optional().describe("Disable duets on TikTok."),
     tiktokDisableComment: z.boolean().optional().describe("Disable comments on TikTok."),
     tiktokDisableStitch: z.boolean().optional().describe("Disable stitch on TikTok."),
-    tiktokCoverTimestamp: z.number().optional().describe("Cover frame timestamp in ms."),
+    tiktokCoverTimestamp: numeric(z.number()).optional().describe("Cover frame timestamp in ms."),
     tiktokIsAigc: z.boolean().optional().describe("TikTok AI-generated content flag."),
     tiktokPostMode: z
       .enum(["DIRECT_POST", "MEDIA_UPLOAD"])
@@ -213,30 +214,16 @@ const VideoPlatformOptions = z
       .describe(
         "Commercial Music Library track to add to the video — pass a track `id` from tiktok_music_trending (the `id` field, not `commercial_music_id`). Available on connections that declare the `music` capability (see `capabilities` on the TikTok account in list_users); otherwise the field is ignored, the post still publishes and the response includes a per-field warning — reconnect the TikTok account to enable it."
       ),
-    tiktokMusicVolume: z
-      .number()
-      .int()
-      .min(0)
-      .max(100)
+    tiktokMusicVolume: numeric(z.number().int().min(0).max(100))
       .optional()
       .describe("Volume of the added music track, 0-100. Defaults to 50 when music is set."),
-    tiktokMusicStart: z
-      .number()
-      .int()
-      .min(0)
+    tiktokMusicStart: numeric(z.number().int().min(0))
       .optional()
       .describe("Start offset of the music track, in milliseconds."),
-    tiktokMusicEnd: z
-      .number()
-      .int()
-      .min(0)
+    tiktokMusicEnd: numeric(z.number().int().min(0))
       .optional()
       .describe("End offset of the music track, in milliseconds."),
-    tiktokOriginalSoundVolume: z
-      .number()
-      .int()
-      .min(0)
-      .max(100)
+    tiktokOriginalSoundVolume: numeric(z.number().int().min(0).max(100))
       .optional()
       .describe(
         "Volume of the video's own audio when music is added, 0-100. Defaults to 50 so the original audio is not muted."
@@ -282,18 +269,10 @@ const VideoPlatformOptions = z
       .describe(
         "Music from Instagram's library to add to the Reel — pass the numeric `audio_id` of a result of instagram_account_read with action 'audio' (trending tracks, a search by song or artist, or original sounds). Reels only (instagramMediaType REELS, the default for videos); on a Story Instagram's part fails with instagram_audio_reels_only. Needs the `audio` capability on the Instagram account (see `capabilities` in list_users): an account connected before the current Instagram connection lacks it and Instagram's part of the upload fails with 400 instagram_reconnect_required and a `connect_url` — ask the user to reconnect Instagram once (get_connect_link), then publish again."
       ),
-    instagramAudioVolume: z
-      .number()
-      .int()
-      .min(1)
-      .max(100)
+    instagramAudioVolume: numeric(z.number().int().min(1).max(100))
       .optional()
       .describe("Volume of the instagramAudioId track, 1-100 (Instagram's default: 100). Only with instagramAudioId."),
-    instagramVideoVolume: z
-      .number()
-      .int()
-      .min(1)
-      .max(100)
+    instagramVideoVolume: numeric(z.number().int().min(1).max(100))
       .optional()
       .describe(
         "Volume of the video's own sound while the instagramAudioId track plays, 1-100 (Instagram's default: 100). Lower it to let the music lead. Only with instagramAudioId."
@@ -374,7 +353,7 @@ const VideoPlatformOptions = z
     pinterestBoardId: z.string().optional().describe("Pinterest board ID to publish to (see get_pinterest_boards)."),
     pinterestLink: z.string().optional().describe("Destination link for the pin."),
     pinterestCoverImageUrl: z.string().optional().describe("Cover image URL for the video pin."),
-    pinterestCoverImageKeyFrameTime: z.number().optional().describe("Key frame time in ms for the cover."),
+    pinterestCoverImageKeyFrameTime: numeric(z.number()).optional().describe("Key frame time in ms for the cover."),
     // X
     xTaggedUserIds: z.union([z.string(), z.array(z.string())]).optional().describe("X user IDs to tag in the media."),
     xPlaceId: z.string().optional().describe("X location place ID."),
@@ -395,10 +374,7 @@ const PhotoPlatformOptions = z
       .describe(
         "TikTok privacy value: PUBLIC_TO_EVERYONE, MUTUAL_FOLLOW_FRIENDS, FOLLOWER_OF_CREATOR, SELF_ONLY. TikTok requires one on photo posts (defaults to PUBLIC_TO_EVERYONE) and decides per account which values are available."
       ),
-    tiktokPhotoCoverIndex: z
-      .number()
-      .int()
-      .min(0)
+    tiktokPhotoCoverIndex: numeric(z.number().int().min(0))
       .optional()
       .describe("Index of the cover photo, 0-based. Sent as `photo_cover_index`; picks the cover of a TikTok photo post."),
     tiktokPostMode: z
@@ -483,7 +459,7 @@ const TextPlatformOptions = z
       .union([z.string(), z.array(z.string())])
       .optional()
       .describe("X poll options (2-4)."),
-    xPollDuration: z.number().int().optional().describe("X poll duration in minutes (5-10080)."),
+    xPollDuration: numeric(z.number().int()).optional().describe("X poll duration in minutes (5-10080)."),
     xPollReplySettings: z
       .enum(["everyone", "following", "mentionedUsers", "subscribers", "verified"])
       .optional()

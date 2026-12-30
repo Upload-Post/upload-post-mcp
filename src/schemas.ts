@@ -2,6 +2,16 @@ import { z } from "zod";
 import { engagementCap, engagementCapResult, rateLimitedResult, rateLimitWait } from "./rate_limit.js";
 import { accountHint, accountHintStep } from "./error_details.js";
 
+/**
+ * A number argument that also takes its text form ("1024", "-2.5"): some clients
+ * send every value as a string. Anything else ("", null, true, "12px") reaches the
+ * schema untouched and is refused, which `z.coerce` would turn into 0 or 1. The
+ * published schema stays the one of the number.
+ */
+export function numeric<T extends z.ZodTypeAny>(schema: T) {
+  return z.preprocess((v) => (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v), schema);
+}
+
 /** Agents must not treat Reddit as a working publish target until the app is restored. */
 export const REDDIT_UNAVAILABLE =
   "Reddit posting is currently unavailable (error_code=reddit_unavailable) until the Reddit app is restored. Do not use reddit as a publish target.";
@@ -110,7 +120,7 @@ export const schedulingFields = {
     .boolean()
     .optional()
     .describe("Insert into the user's posting queue instead of publishing now."),
-  maxPostsPerSlot: z.number().int().positive().optional(),
+  maxPostsPerSlot: numeric(z.number().int().positive()).optional(),
   asyncUpload: z
     .boolean()
     .optional()

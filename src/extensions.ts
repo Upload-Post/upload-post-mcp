@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { X_ALLOWANCE_NOTE } from "./plan.js";
-import { AnalyticsPlatform } from "./schemas.js";
+import { AnalyticsPlatform, numeric } from "./schemas.js";
 import { sdkOptionKeys } from "./sdk-options.js";
 import { FACEBOOK_TARGETING, LINKEDIN_TARGETING } from "./targeting.js";
 import { INSTAGRAM_ATTACHMENTS_HELP } from "./tools/dms.js";
@@ -85,8 +85,8 @@ const TELEGRAM_COMMON: Shape = {
   telegramDisableNotification: z.boolean().optional().describe("Telegram: send silently."),
   telegramProtectContent: z.boolean().optional().describe("Telegram: members cannot forward or save it."),
   telegramPin: z.boolean().optional().describe("Telegram: pin the post after publishing."),
-  telegramMessageThreadId: z.number().int().optional().describe("Telegram: forum topic to post in."),
-  telegramReplyToMessageId: z.number().int().optional().describe("Telegram: reply to this message of the chat."),
+  telegramMessageThreadId: numeric(z.number().int()).optional().describe("Telegram: forum topic to post in."),
+  telegramReplyToMessageId: numeric(z.number().int()).optional().describe("Telegram: reply to this message of the chat."),
   telegramFirstCommentAsReply: z
     .boolean()
     .optional()
@@ -177,7 +177,7 @@ const GBP_COMMON: Shape = {
     .union([z.string(), z.array(z.string())])
     .optional()
     .describe("Google Business WEEKLY recurrence: days (MONDAY…SUNDAY)."),
-  gbpRecurrenceDayOfMonth: z.number().int().min(1).max(31).optional().describe("Google Business MONTHLY recurrence: day of the month."),
+  gbpRecurrenceDayOfMonth: numeric(z.number().int().min(1).max(31)).optional().describe("Google Business MONTHLY recurrence: day of the month."),
   gbpRecurrenceWeekOccurrence: z
     .enum(["FIRST", "SECOND", "THIRD", "FOURTH", "LAST"])
     .optional()
@@ -406,7 +406,7 @@ export function applySecondWaveParameters(server: McpServer): void {
           )
       );
       s.slots_mode = z.enum(["auto", "fixed"]).optional().describe('Same as slots "auto"; "fixed" goes back to the fixed slots.');
-      s.auto_slots_count = z.number().int().min(1).max(12).optional().describe("Auto mode: hours per day. Default: the number of fixed slots, or 3.");
+      s.auto_slots_count = numeric(z.number().int().min(1).max(12)).optional().describe("Auto mode: hours per day. Default: the number of fixed slots, or 3.");
       s.auto_platforms = z
         .array(z.string())
         .max(6)
@@ -884,7 +884,7 @@ const THREADS_UPLOAD_COMMON: Shape = {
     .optional()
     .describe("Threads: true = add the \"AI info\" label to the post, for AI-generated content (text, image, video and carousel posts). It wins over instagramIsAiGenerated, which labels the Threads post too when Instagram is in the same upload."),
   threadsTextSpoilers: z
-    .array(z.object({ offset: z.number().int().min(0), length: z.number().int().min(1) }))
+    .array(z.object({ offset: numeric(z.number().int().min(0)), length: numeric(z.number().int().min(1)) }))
     .max(10)
     .optional()
     .describe("Threads: hide up to 10 ranges of the first post's text behind spoilers, as { offset, length } in characters; a range past the end of the text fails the Threads result."),

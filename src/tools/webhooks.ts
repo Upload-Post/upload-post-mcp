@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
-import { genericResultOutputSchema, safe, withOthersTextNote } from "../schemas.js";
+import { genericResultOutputSchema, numeric, safe, withOthersTextNote } from "../schemas.js";
 
 /**
  * Outgoing webhook deliveries: the 7-day log of every event Upload-Post sent
@@ -57,18 +57,10 @@ export function registerWebhookTools(
           .boolean()
           .optional()
           .describe("Include each delivery's exact JSON body in `payload`. Default false."),
-        limit: z
-          .number()
-          .int()
-          .min(1)
-          .max(100)
+        limit: numeric(z.number().int().min(1).max(100))
           .optional()
           .describe("Deliveries per page, 1-100. Default 20."),
-        page: z
-          .number()
-          .int()
-          .min(1)
-          .max(50)
+        page: numeric(z.number().int().min(1).max(50))
           .optional()
           .describe("Page number, 1-50. Default 1. To look further back, narrow the list with status, event or request_id."),
       }),

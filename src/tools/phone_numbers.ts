@@ -5,7 +5,7 @@ import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { isChatGpt, type SessionContext } from "../client_profile.js";
 import { assertLocalFileType, IDENTITY_DOCUMENTS } from "../local_files.js";
-import { genericResultOutputSchema, safe } from "../schemas.js";
+import { genericResultOutputSchema, numeric, safe } from "../schemas.js";
 import { callRoute, mergeArgs, type Route } from "./resource.js";
 
 /**
@@ -271,7 +271,7 @@ const readShape = (routes: Record<string, Route>, countryText: string) => ({
     .optional()
     .describe("list: only numbers in this status."),
   profile_username: z.string().optional().describe("list: only numbers of this Upload-Post profile."),
-  limit: z.number().int().min(1).max(200).optional().describe("search_available: 1-50 (default 20). messages / calls: 1-200 (default 50)."),
+  limit: numeric(z.number().int().min(1).max(200)).optional().describe("search_available: 1-50 (default 20). messages / calls: 1-200 (default 50)."),
   before: z.string().optional().describe("messages / calls: ISO date, only older items (pagination)."),
   since: z.string().optional().describe("codes: ISO date, only codes received after it."),
   from: z.string().optional().describe("usage: ISO date (default: start of the month)."),

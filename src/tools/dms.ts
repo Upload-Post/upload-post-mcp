@@ -4,7 +4,7 @@ import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
 import { isChatGpt, type SessionContext } from "../client_profile.js";
 import { withFileSlot } from "../hosted_guard.js";
-import { genericResultOutputSchema, safe, withOthersTextNote } from "../schemas.js";
+import { genericResultOutputSchema, numeric, safe, withOthersTextNote } from "../schemas.js";
 import { chatGptFileSchema, stageChatGptImage, type ChatGptFile } from "./chatgpt_files.js";
 
 /** Defaults of list_dm_conversations when the caller sets none. */
@@ -211,11 +211,7 @@ export function registerDmTools(
           .string()
           .optional()
           .describe("'instagram', 'whatsapp', 'facebook' (Messenger) or 'bluesky'. Required by the Upload-Post API. Messenger is in a limited rollout: an account without access gets 403 `messenger_not_enabled`, and no plan, setting or reconnect changes that (the user can ask Upload-Post support for access)."),
-        limit: z
-          .number()
-          .int()
-          .positive()
-          .max(200)
+        limit: numeric(z.number().int().positive().max(200))
           .optional()
           .describe("Conversations per page. Default 10; the API returns at most 50 per page (25 on Bluesky)."),
         cursor: z
@@ -236,11 +232,7 @@ export function registerDmTools(
               "(on Instagram, the same id send_dm takes as recipient_id; on WhatsApp, their phone number; on Bluesky, their handle or DID). " +
               "On Bluesky this never opens a new conversation."
           ),
-        messages_limit: z
-          .number()
-          .int()
-          .positive()
-          .max(25)
+        messages_limit: numeric(z.number().int().positive().max(25))
           .optional()
           .describe(
             "Latest messages returned per conversation, 1-25. Default 5 (10 with participant_id or conversation_id). When raising it, lower `limit` (10-20 conversations): " +
@@ -315,10 +307,7 @@ export function registerDmTools(
           .max(3)
           .optional()
           .describe("Instagram only, for action='start': up to 3 web_url buttons ({ title, url }) added to each auto-DM."),
-        monitoring_interval: z
-          .number()
-          .int()
-          .min(15)
+        monitoring_interval: numeric(z.number().int().min(15))
           .optional()
           .describe("Minutes between comment checks for action='start'. Minimum is 15. Instagram and TikTok answer within seconds, so there it only paces a backup check."),
         trigger_keywords: z
@@ -536,10 +525,7 @@ function registerAutodmOperationTools(server: McpServer, client: UploadPostMcpCl
           .max(3)
           .optional()
           .describe("Instagram only: up to 3 web_url buttons ({ title, url }) added to each DM."),
-        monitoring_interval: z
-          .number()
-          .int()
-          .min(15)
+        monitoring_interval: numeric(z.number().int().min(15))
           .optional()
           .describe("Minutes between comment checks. Minimum is 15. Instagram and TikTok answer within seconds, so there it only paces a backup check."),
         trigger_keywords: z
@@ -719,11 +705,7 @@ function registerAutodmRuleTools(server: McpServer, client: UploadPostMcpClient)
           .max(5)
           .optional()
           .describe("TikTok, YouTube, Threads, Bluesky: extra public reply texts; each comment gets one of `reply_message` + `reply_messages` (up to 5 in total), rotated so the account does not repeat the same text."),
-        monitoring_interval: z
-          .number()
-          .int()
-          .min(1)
-          .max(1440)
+        monitoring_interval: numeric(z.number().int().min(1).max(1440))
           .optional()
           .describe("TikTok, YouTube, Threads, Bluesky: minutes between two checks of the account, up to 1440. Default and minimum 15 (YouTube 30); lower values are raised to the minimum."),
         reply_mode: z
@@ -753,11 +735,7 @@ function registerAutodmRuleTools(server: McpServer, client: UploadPostMcpClient)
           .max(3)
           .optional()
           .describe("Up to 3 web_url buttons ({ title, url }) added to each DM (Facebook: private messages only; not on TikTok, YouTube, Threads or Bluesky)."),
-        per_user_cooldown_hours: z
-          .number()
-          .int()
-          .min(0)
-          .max(720)
+        per_user_cooldown_hours: numeric(z.number().int().min(0).max(720))
           .optional()
           .describe("Whole hours before the same person can get this rule's DM again, 0-720. Default 24. Story and DM triggers always wait at least 24."),
       }),
