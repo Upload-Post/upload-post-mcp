@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
-import { AnalyticsPlatform, genericResultOutputSchema, safe } from "../schemas.js";
+import { AnalyticsPlatform, genericResultOutputSchema, numeric, safe } from "../schemas.js";
 
 export function registerAnalyticsTools(server: McpServer, client: UploadPostMcpClient): void {
   server.registerTool(
@@ -142,11 +142,7 @@ export function registerAnalyticsTools(server: McpServer, client: UploadPostMcpC
           .enum(["instagram", "tiktok", "youtube", "facebook", "linkedin", "threads", "pinterest", "reddit"])
           .optional()
           .describe("Restrict to one platform. Omit for all platforms."),
-        limit: z
-          .number()
-          .int()
-          .positive()
-          .max(200)
+        limit: numeric(z.number().int().positive().max(200))
           .optional()
           .describe("Posts per page. Defaults to 50, max 200."),
         cursor: z.string().optional().describe("Opaque cursor from a previous response's `next_cursor`."),

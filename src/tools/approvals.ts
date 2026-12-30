@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
-import { genericResultOutputSchema, safe } from "../schemas.js";
+import { genericResultOutputSchema, numeric, safe } from "../schemas.js";
 
 /**
  * Team posts waiting for approval (posts by Editors and Contributors), the
@@ -78,7 +78,7 @@ export function registerApprovalTools(server: McpServer, client: UploadPostMcpCl
           .describe("Statuses to list. Default: the open ones (pending_approval, draft)."),
         profile_username: z.string().optional().describe("Only this Upload-Post profile."),
         author: z.string().optional().describe("Only posts by this team member email."),
-        limit: z.number().int().min(1).max(200).optional().describe("Items per page, 1-200. Default 50."),
+        limit: numeric(z.number().int().min(1).max(200)).optional().describe("Items per page, 1-200. Default 50."),
         before: z.string().optional().describe("`next_before` of the previous page."),
         count_only: z
           .boolean()
@@ -123,7 +123,7 @@ export function registerApprovalTools(server: McpServer, client: UploadPostMcpCl
         DISABLED_NOTE,
       inputSchema: z.object({
         approval_id: approvalIdField,
-        version: z.number().int().min(0).describe("The item's `version` that was reviewed."),
+        version: numeric(z.number().int().min(0)).describe("The item's `version` that was reviewed."),
         comment: z.string().max(2000).optional().describe("Note for the author."),
         scheduled_date: z.string().optional().describe("ISO 8601 date to publish at instead of the post's own."),
         timezone: z.string().optional().describe("IANA timezone for scheduled_date."),
@@ -266,7 +266,7 @@ export function registerApprovalTools(server: McpServer, client: UploadPostMcpCl
         target_id: z.string().optional().describe("audit: only this approval or job id."),
         since: z.string().optional().describe("audit: ISO 8601, inclusive."),
         until: z.string().optional().describe("audit: ISO 8601, exclusive."),
-        limit: z.number().int().min(1).max(200).optional().describe("audit: rows per page, 1-200. Default 50."),
+        limit: numeric(z.number().int().min(1).max(200)).optional().describe("audit: rows per page, 1-200. Default 50."),
         cursor: z.string().optional().describe("audit: `next_cursor` of the previous page."),
       }),
       outputSchema: genericResultOutputSchema,

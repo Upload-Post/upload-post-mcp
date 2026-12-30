@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { isChatGpt, type SessionContext } from "../client_profile.js";
-import { genericResultOutputSchema, safe } from "../schemas.js";
+import { genericResultOutputSchema, numeric, safe } from "../schemas.js";
 import { mergeArgs, paramsField, type Method } from "./resource.js";
 
 /**
@@ -131,8 +131,8 @@ const numberShape = (chatgpt: boolean) => ({
   display_name: z.string().optional().describe("request_display_name."),
   ...(chatgpt ? {} : { pin: z.string().regex(/^\d{6}$/).optional().describe("change_pin: the new 6-digit PIN.") }),
   type: z.enum(["messaging", "pricing", "templates"]).optional().describe("analytics."),
-  start: z.number().int().optional().describe("analytics: Unix seconds."),
-  end: z.number().int().optional().describe("analytics: Unix seconds."),
+  start: numeric(z.number().int()).optional().describe("analytics: Unix seconds."),
+  end: numeric(z.number().int()).optional().describe("analytics: Unix seconds."),
   granularity: z.string().optional().describe("analytics: see the description."),
   confirm: z
     .boolean()
@@ -165,7 +165,7 @@ export function registerWhatsappTools(server: McpServer, client: UploadPostMcpCl
         user: userField,
         name: z.string().optional().describe("Template name. Required for create and delete; a filter for list."),
         status: z.string().optional().describe("list: only templates in this status (APPROVED, PENDING, REJECTED, PAUSED, DISABLED)."),
-        limit: z.number().int().min(1).max(200).optional().describe("list: templates per call (default 100)."),
+        limit: numeric(z.number().int().min(1).max(200)).optional().describe("list: templates per call (default 100)."),
         category: z.enum(["UTILITY", "MARKETING", "AUTHENTICATION"]).optional().describe("create: default UTILITY. edit: the new category."),
         language: z.string().optional().describe("create: template language code, e.g. 'en_US', 'es_ES' (default en_US)."),
         body: z.string().optional().describe("create shorthand: the body text, with {{1}}, {{2}}… for variables."),
@@ -183,10 +183,7 @@ export function registerWhatsappTools(server: McpServer, client: UploadPostMcpCl
           .describe("create / edit: Meta's components list (HEADER, BODY, FOOTER, BUTTONS) instead of the shorthand; on edit they replace all of them."),
         template_id: z.string().optional().describe("edit: the template id (from list)."),
         current_category: z.string().optional().describe("edit: the template's category, when only message_send_ttl_seconds changes."),
-        message_send_ttl_seconds: z
-          .number()
-          .int()
-          .min(-1)
+        message_send_ttl_seconds: numeric(z.number().int().min(-1))
           .optional()
           .describe("create / edit: delivery time-to-live in seconds (UTILITY 30-43200, AUTHENTICATION 30-900, -1 = 30 days)."),
         library_template_name: z.string().optional().describe("create: build it from Meta's template library (see library)."),

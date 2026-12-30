@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
-import { genericResultOutputSchema, requiresTiktokCapability, safe, withOthersTextNote } from "../schemas.js";
+import { genericResultOutputSchema, numeric, requiresTiktokCapability, safe, withOthersTextNote } from "../schemas.js";
 
 /** reply_to_comment sends a DM; models reach for it to answer in public. */
 export const PRIVATE_REPLY_NOTE =
@@ -50,11 +50,7 @@ export function registerCommentTools(server: McpServer, client: UploadPostMcpCli
           .string()
           .optional()
           .describe("Pagination cursor returned by a previous call (`next_cursor`). For LinkedIn replies it is a numeric offset."),
-        limit: z
-          .number()
-          .int()
-          .min(1)
-          .max(50)
+        limit: numeric(z.number().int().min(1).max(50))
           .optional()
           .describe("Comments to return (1-50; that ceiling is both Meta's and TikTok's)."),
       }),
@@ -152,7 +148,7 @@ export function registerCommentTools(server: McpServer, client: UploadPostMcpCli
     "public_reply_to_comment",
     {
       title: "Public reply to comment",
-      description: "Post a public reply visible under the original Instagram comment.",
+      description: "Post a public reply visible under the original Instagram comment. Error code 10 means the account was connected without the comments permission: ask the user to reconnect Instagram, do not retry.",
       inputSchema: z.object({
         user: z.string(),
         commentId: z.string(),

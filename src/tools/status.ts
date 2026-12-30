@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
-import { genericResultOutputSchema, safe } from "../schemas.js";
+import { genericResultOutputSchema, numeric, safe } from "../schemas.js";
 import { withApprovalNote } from "./approvals.js";
 import { resolveProfileArg } from "../connect.js";
 import { isChatGpt, type SessionContext } from "../client_profile.js";
@@ -115,12 +115,8 @@ export function registerStatusTools(
       title: "Get upload history",
       description: "Paginated history of uploads across all profiles.",
       inputSchema: z.object({
-        page: z.number().int().positive().optional(),
-        limit: z
-          .number()
-          .int()
-          .positive()
-          .max(100)
+        page: numeric(z.number().int().positive()).optional(),
+        limit: numeric(z.number().int().positive().max(100))
           .optional()
           .describe("Items per page. The API pages in 10, 20, 50 or 100, so other values are rounded up to the next of those. Defaults to 10."),
       }),
@@ -155,11 +151,7 @@ export function registerStatusTools(
           .describe(
             "LinkedIn only. Numeric organization ID (e.g. '12345'), full URN ('urn:li:organization:12345'), or 'me' to force the personal profile. When omitted, accounts linked as an organization admin auto-resolve to the first administered organization; otherwise the personal profile is used.",
           ),
-        limit: z
-          .number()
-          .int()
-          .positive()
-          .max(100)
+        limit: numeric(z.number().int().positive().max(100))
           .optional()
           .describe(
             "Items per page. Defaults to 25 and is clamped to 1-100. Per-platform caps: TikTok 20, YouTube 50, everything else 100.",

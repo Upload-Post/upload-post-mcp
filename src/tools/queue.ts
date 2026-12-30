@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
-import { genericResultOutputSchema, safe } from "../schemas.js";
+import { genericResultOutputSchema, numeric, safe } from "../schemas.js";
 import { resolveProfileArg } from "../connect.js";
 
 export function registerQueueTools(server: McpServer, client: UploadPostMcpClient): void {
@@ -46,22 +46,18 @@ export function registerQueueTools(server: McpServer, client: UploadPostMcpClien
         slots: z
           .array(
             z.object({
-              hour: z.number().int().min(0).max(23).describe("Hour in 24-hour local time."),
-              minute: z.number().int().min(0).max(59).optional().describe("Minute. Defaults to 0."),
+              hour: numeric(z.number().int().min(0).max(23)).describe("Hour in 24-hour local time."),
+              minute: numeric(z.number().int().min(0).max(59)).optional().describe("Minute. Defaults to 0."),
             })
           )
           .max(24)
           .optional()
           .describe("Posting slots sorted by local time, e.g. [{hour: 10, minute: 0}, {hour: 16, minute: 0}]."),
         days_of_week: z
-          .array(z.number().int().min(0).max(6))
+          .array(numeric(z.number().int().min(0).max(6)))
           .optional()
           .describe("Allowed posting days where 0=Monday and 6=Sunday."),
-        max_posts_per_slot: z
-          .number()
-          .int()
-          .min(1)
-          .max(100)
+        max_posts_per_slot: numeric(z.number().int().min(1).max(100))
           .optional()
           .describe("Maximum posts allowed in the same queue slot."),
       }),

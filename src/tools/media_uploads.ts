@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
-import { genericResultOutputSchema, safe } from "../schemas.js";
+import { genericResultOutputSchema, numeric, safe } from "../schemas.js";
 import { showsMcpAppsViews, type SessionContext } from "../client_profile.js";
 
 const MediaType = z.enum(["video", "image", "document"]);
@@ -35,7 +35,7 @@ function createShape(mediaType: z.ZodTypeAny) {
   return {
     filename: z.string().describe("Original filename, e.g. clip.mp4."),
     contentType: z.string().describe("MIME type, e.g. video/mp4."),
-    contentLength: z.number().int().positive().describe("File size in bytes."),
+    contentLength: numeric(z.number().int().positive()).describe("File size in bytes."),
     mediaType,
     source: z.string().optional().describe("Optional source label identifying the calling client, e.g. mcp_studio."),
   };
@@ -223,7 +223,7 @@ export function registerMediaUploadTools(server: McpServer, client: UploadPostMc
       description: LIST_DESCRIPTION,
       inputSchema: z.object({
         mediaType: MediaTypeWithSubtitle.optional().describe("Only this kind of media. Omit for every kind."),
-        limit: z.number().int().min(1).max(50).optional().describe("How many to return, newest first (default 20, at most 50)."),
+        limit: numeric(z.number().int().min(1).max(50)).optional().describe("How many to return, newest first (default 20, at most 50)."),
       }),
       outputSchema: genericResultOutputSchema,
       annotations: {

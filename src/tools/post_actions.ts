@@ -3,7 +3,7 @@ import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
 import { X_ALLOWANCE_NOTE } from "../plan.js";
-import { genericResultOutputSchema, safe } from "../schemas.js";
+import { genericResultOutputSchema, numeric, safe } from "../schemas.js";
 import { apiConfirmField, callRoute, paramsField } from "./resource.js";
 
 /**
@@ -108,7 +108,7 @@ export function registerPostActionTools(server: McpServer, client: UploadPostMcp
       inputSchema: z.object({
         user: z.string().describe("Upload-Post profile name that owns the post."),
         platform: z.enum(["linkedin", "x", "threads", "telegram"]),
-        post_id: z.string().optional().describe("The post id on the platform. Telegram may use `post_ids` instead."),
+        post_id: z.string().optional().describe("The post id on the platform. LinkedIn: urn:li:share:… or urn:li:ugcPost:… (get_media returns it for Page posts); urn:li:activity:… only works for the account's own posts and Pages it manages. Telegram may use `post_ids` instead."),
         commentary: z.string().optional().describe("LinkedIn only: text added on top of the reshare."),
         target_linkedin_page_id: z.string().optional().describe("LinkedIn only: reshare as this organization Page."),
         mode: z.enum(["forward", "copy"]).optional().describe("Telegram only. Default forward."),
@@ -199,7 +199,7 @@ export function registerPostActionTools(server: McpServer, client: UploadPostMcp
         profile_username: z.string().describe("Upload-Post profile name."),
         platform: z.enum(["tiktok", "instagram", "facebook", "youtube", "linkedin", "threads", "pinterest", "bluesky"]),
         timezone: z.string().optional().describe("IANA timezone for the hours, e.g. Europe/Madrid. Default: the queue's timezone, else UTC."),
-        top: z.number().int().min(1).max(24).optional().describe("How many best hours to return. Default 5."),
+        top: numeric(z.number().int().min(1).max(24)).optional().describe("How many best hours to return. Default 5."),
         refresh: z.boolean().optional().describe("Recompute when the cached answer is at least 24 hours old (YouTube 7 days)."),
         page_urn: z.string().optional().describe("LinkedIn only: organization Page id or URN managed by the connection."),
         facebook_page_id: z.string().optional().describe("Facebook only: Page id managed by the connection."),

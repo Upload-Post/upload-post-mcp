@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { apiError, compact } from "../client.js";
-import { genericResultOutputSchema, REDDIT_UNAVAILABLE, safe, withOthersTextNote } from "../schemas.js";
+import { genericResultOutputSchema, REDDIT_UNAVAILABLE, numeric, safe, withOthersTextNote } from "../schemas.js";
 import { accountHint } from "../error_details.js";
 
 /**
@@ -232,11 +232,7 @@ export function registerPagesTools(
           .optional()
           .describe("ISO country code choosing WHICH country's chart is searched, e.g. 'US' or 'ES'. Defaults to US."),
         dateRange: musicDateRange,
-        limit: z
-          .number()
-          .int()
-          .min(1)
-          .max(100)
+        limit: numeric(z.number().int().min(1).max(100))
           .optional()
           .describe("Maximum tracks to return. Defaults to 50."),
       }),
@@ -332,7 +328,7 @@ export function registerPagesTools(
           .string()
           .optional()
           .describe("Location, e.g. 'locations/123' or a full 'accounts/.../locations/...'. Defaults to the account's location."),
-        pageSize: z.number().int().positive().max(50).optional(),
+        pageSize: numeric(z.number().int().positive().max(50)).optional(),
         pageToken: z.string().optional(),
         orderBy: z.string().optional().describe("e.g. 'updateTime desc' or 'rating desc'."),
       }),
@@ -394,7 +390,7 @@ export function registerPagesTools(
         profile: z
           .string()
           .describe("Upload-Post profile name. Required by the API."),
-        limit: z.number().int().positive().max(200).optional(),
+        limit: numeric(z.number().int().positive().max(200)).optional(),
       }),
       outputSchema: genericResultOutputSchema,
       annotations: {

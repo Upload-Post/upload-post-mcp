@@ -201,7 +201,7 @@ export function registerAccountExtraTools(server: McpServer, client: UploadPostM
     {
       title: "Save a Pin or bookmark a post",
       description:
-        "Pinterest: save an existing Pin (`post_id`) to one of the profile's boards (`pinterest_board_id`, optionally a section); it shows on that board. Bluesky and X: bookmark a post (private). X bookmarks need the X bookmark permission (403 x_reconnect_required for accounts connected before it: reconnect X) and count toward the daily X write limit.",
+        "Pinterest: save an existing Pin (`post_id`) to one of the profile's boards (`pinterest_board_id`, optionally a section); it shows on that board. Secret boards are not supported (403 pinterest_secret_board): pick a public or protected board. Bluesky and X: bookmark a post (private). X bookmarks need the X bookmark permission (403 x_reconnect_required for accounts connected before it: reconnect X) and count toward the daily X write limit.",
       inputSchema: z.object({
         platform: z.enum(["pinterest", "bluesky", "x"]),
         user: z.string().min(1).describe("Upload-Post profile name."),
