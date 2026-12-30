@@ -148,7 +148,7 @@ export function registerCommentTools(server: McpServer, client: UploadPostMcpCli
     "public_reply_to_comment",
     {
       title: "Public reply to comment",
-      description: "Post a public reply visible under the original Instagram comment.",
+      description: "Post a public reply visible under the original Instagram comment. Error code 10 means the account was connected without the comments permission: ask the user to reconnect Instagram, do not retry.",
       inputSchema: z.object({
         user: z.string(),
         commentId: z.string(),
