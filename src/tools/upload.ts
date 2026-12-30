@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ignoredPlatformOptions, withIgnoredOptionsWarning } from "../sdk-options.js";
+import { ignoredPlatformOptions, withIgnoredOptionsWarning, withSdkKeys } from "../sdk-options.js";
 import { createHash, randomUUID } from "node:crypto";
 import { writeFile, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -673,6 +673,7 @@ async function writeInlineVideo(
  * one says nothing, so it does not erase the same field of platformOptions.
  */
 function withOwnArguments(options: Record<string, unknown> | undefined, args: Record<string, unknown>): Record<string, unknown> {
+  options = withSdkKeys(options);
   const isGiven = (value: unknown) => value !== undefined && !(typeof value === "string" && value.trim() === "");
   return { ...args, ...options, ...Object.fromEntries(Object.entries(args).filter(([, value]) => isGiven(value))) };
 }

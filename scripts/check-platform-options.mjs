@@ -124,6 +124,28 @@ assert.equal(p.instagram_paid_partnership, "true", "the Paid partnership label r
 assert.deepEqual(JSON.parse(p.instagram_sponsor_ids), ["111", "222"]);
 assert.equal(photo.ignored_platform_options, undefined, "no warning when all keys are known");
 
+// Google Business button, events and offers (send_feedback, 2026-12): agents send the field
+// names of the REST docs, which the SDK does not read; they reach the form anyway.
+const gbpPost = async (title, platformOptions) => {
+  const answer = parse(
+    await client.callTool({ name: "upload_text", arguments: { user: "demo", platforms: ["google_business"], title, platformOptions, confirmed: true } })
+  );
+  return { answer, fields: sent.pop().fields };
+};
+const cta = await gbpPost("button", { gbpCtaType: "BOOK", gbpCtaUrl: "https://example.com", gbpLanguageCode: "es" });
+assert.equal(cta.fields.gbp_cta_type, "BOOK");
+assert.equal(cta.fields.gbp_cta_url, "https://example.com");
+assert.equal(cta.fields.gbp_language_code, "es");
+// The names of the REST docs work too, and the SDK's own name wins when both come.
+const event = await gbpPost("event", { gbp_topic_type: "EVENT", gbp_event_title: "Open day", gbp_event_start_date: "2027-01-10", gbpEventEndDate: "2027-01-11", gbp_event_end_date: "2030-01-01" });
+assert.equal(event.fields.gbp_topic_type, "EVENT");
+assert.equal(event.fields.gbp_event_title, "Open day");
+assert.equal(event.fields.gbp_event_start_date, "2027-01-10");
+assert.equal(event.fields.gbp_event_end_date, "2027-01-11");
+assert.equal(event.answer.ignored_platform_options, undefined, "a REST name the SDK can send is not reported as dropped");
+const madeUp = await gbpPost("made up", { gbp_button_colour: "red" });
+assert.deepEqual(madeUp.answer.ignored_platform_options, ["gbp_button_colour"]);
+
 // Facebook AI label: declared on upload_video only (the API reads it on Reels and
 // video Stories, not on photos or text), and sent under its own field name.
 const { tools } = await client.listTools();

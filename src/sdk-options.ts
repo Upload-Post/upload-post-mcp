@@ -50,13 +50,35 @@ export function sdkOptionKeys(): Set<string> {
   return keys;
 }
 
+/** 'gbp_cta_type' -> 'gbpCtaType' when the SDK only reads the second; any other key comes back as it is. */
+function sdkKey(key: string, known: Set<string>): string {
+  if (known.has(key) || !key.includes("_")) return key;
+  const camel = key.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase());
+  return known.has(camel) ? camel : key;
+}
+
+/**
+ * platformOptions with the REST field names of the public docs turned into the
+ * SDK's keys. An option given under both names keeps the SDK's one.
+ */
+export function withSdkKeys(platformOptions: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  if (!platformOptions) return platformOptions;
+  const known = sdkOptionKeys();
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(platformOptions)) {
+    const name = sdkKey(key, known);
+    if (name === key || platformOptions[name] === undefined) out[name] = value;
+  }
+  return out;
+}
+
 /** platformOptions keys the SDK will not send. Empty when the SDK source could not be read. */
 export function ignoredPlatformOptions(platformOptions: Record<string, unknown> | undefined): string[] {
   if (!platformOptions) return [];
   const known = sdkOptionKeys();
   if (known.size === 0) return [];
   return Object.keys(platformOptions).filter(
-    (k) => platformOptions[k] !== undefined && !known.has(k)
+    (k) => platformOptions[k] !== undefined && !known.has(sdkKey(k, known))
   );
 }
 
