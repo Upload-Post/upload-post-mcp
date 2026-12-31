@@ -9,10 +9,21 @@ import { NETWORKS_TOOL } from "./networks.js";
 import {
   DEFAULT_PROFILE,
   connectInstruction,
+  connectablePlatforms,
   connectLinkInTest,
   listUsersGuidance,
   resolveConnectLink,
 } from "../connect.js";
+
+/** Guidance with the note about a network that is off in front of its next step. */
+function withUnavailable(
+  guidance: Record<string, unknown> | undefined,
+  unavailable: { unavailable_platforms: string[]; next_step: string } | undefined
+): Record<string, unknown> {
+  if (!unavailable) return { ...guidance };
+  const steps = [unavailable.next_step, guidance?.next_step].filter(Boolean).join(" ");
+  return { ...guidance, ...unavailable, next_step: steps };
+}
 
 export function registerUserTools(server: McpServer, client: UploadPostMcpClient, ctx: SessionContext = {}): void {
   const connectLinkArm = () => accountArm(client, CONNECT_LINK_TEST);
@@ -59,15 +70,16 @@ export function registerUserTools(server: McpServer, client: UploadPostMcpClient
     },
     safe(async (args) => {
       const result = await client.sdk.listUsers();
-      const { platforms } = args as { platforms?: string[] };
+      const { platforms: asked } = args as { platforms?: string[] };
+      const { platforms, unavailable } = connectablePlatforms(asked);
       const connectView = ctx.profile?.mcpApps === true ? NETWORKS_TOOL : undefined;
       let guidance = listUsersGuidance(result, platforms, { connectView });
-      if (!guidance || !result || typeof result !== "object") return result;
-      if (guidance.connect_url && isChatGpt(ctx)) {
+      if ((!guidance && !unavailable) || !result || typeof result !== "object") return result;
+      if (guidance?.connect_url && isChatGpt(ctx)) {
         const link = await connectLinkInTest(client, result, platforms, connectLinkArm);
         if (link !== undefined) guidance = listUsersGuidance(result, platforms, { connectView, link });
       }
-      return { ...(result as Record<string, unknown>), ...guidance };
+      return { ...(result as Record<string, unknown>), ...withUnavailable(guidance, unavailable) };
     })
   );
 
@@ -98,9 +110,12 @@ export function registerUserTools(server: McpServer, client: UploadPostMcpClient
       },
     },
     safe(async (args) => {
-      const { platforms, profile } = args as { platforms?: string[]; profile?: string };
+      const { platforms: asked, profile } = args as { platforms?: string[]; profile?: string };
+      const { platforms, unavailable } = connectablePlatforms(asked);
+      // Only Reddit was asked for: there is no link to give, nor a reason to create a profile.
+      if (unavailable && !platforms?.length) return unavailable;
       const link = await resolveConnectLink(client, { platforms, profile, arm: isChatGpt(ctx) ? connectLinkArm : undefined });
-      return { ...link, next_step: connectInstruction(link, platforms) };
+      return withUnavailable({ ...link, next_step: connectInstruction(link, platforms) }, unavailable);
     })
   );
 

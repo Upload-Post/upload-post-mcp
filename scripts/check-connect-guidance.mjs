@@ -1100,4 +1100,33 @@ const called = (account, method) => account.calls.filter((c) => c[0] === method)
   await s.close();
 }
 
+// --- Reddit is off: no link that leads to an "Unavailable" button -------------
+{
+  const account = fakeAccount();
+  const s = await connect(account);
+  const only = await s.call("get_connect_link", { platforms: ["Reddit"] });
+  assert.equal(only.isError, false);
+  assert.equal(only.result.connect_url, undefined, "no link when only Reddit was asked for");
+  assert.deepEqual(only.result.unavailable_platforms, ["reddit"]);
+  assert.match(only.result.next_step, /Reddit cannot be connected.*on any plan/);
+  assert.equal(account.calls.length, 0, "and no profile is created for it");
+
+  const mixed = await s.call("get_connect_link", { platforms: ["reddit", "instagram"] });
+  assert.ok(mixed.result.connect_url, "the other networks still get their link");
+  assert.match(mixed.result.next_step, /^Reddit cannot be connected.*connect instagram to Upload-Post/);
+  assert.deepEqual(called(account, "generateJwt")[0][2].platforms, ["instagram"]);
+  await s.close();
+
+  const live = fakeAccount({ profiles: [{ username: "marca", social_accounts: { instagram: { username: "marca" } } }] });
+  const t = await connect(live);
+  const listed = await t.call("list_users", { platforms: ["reddit"] });
+  assert.equal(listed.result.connect_url, undefined);
+  assert.equal(listed.result.profiles.length, 1, "the profiles are still there");
+  assert.match(listed.result.next_step, /Reddit cannot be connected/);
+  assert.doesNotMatch(listed.result.next_step, /get_connect_link/);
+  const without = await t.call("list_users", { platforms: ["instagram"] });
+  assert.equal(without.result.unavailable_platforms, undefined);
+  await t.close();
+}
+
 console.log("connect guidance OK");

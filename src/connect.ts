@@ -1,6 +1,6 @@
 import type { UploadPostMcpClient } from "./client.js";
 import type { Arm } from "./experiments.js";
-import { fail, ok, type ToolResult } from "./schemas.js";
+import { fail, ok, REDDIT_ENABLED, type ToolResult } from "./schemas.js";
 import { networksNeedingPlan, planErrorGuidance, planFields, withXPlanRefusal, type PaidNetwork } from "./plan.js";
 import { accountHint } from "./error_details.js";
 import { withFileSlot } from "./hosted_guard.js";
@@ -47,6 +47,24 @@ const PLATFORM_ALIASES: Record<string, string> = { twitter: "x" };
 export function normalizePlatform(p: string): string {
   const key = p.trim().toLowerCase();
   return PLATFORM_ALIASES[key] ?? key;
+}
+
+/**
+ * The platforms a user can connect, and what to say about Reddit when it was
+ * asked for while it is off: its page offers no way to connect it.
+ */
+export function connectablePlatforms(
+  platforms: string[] | undefined
+): { platforms: string[] | undefined; unavailable?: { unavailable_platforms: string[]; next_step: string } } {
+  if (REDDIT_ENABLED || !platforms?.some((p) => normalizePlatform(p) === "reddit")) return { platforms };
+  return {
+    platforms: platforms.filter((p) => normalizePlatform(p) !== "reddit"),
+    unavailable: {
+      unavailable_platforms: ["reddit"],
+      next_step:
+        "Reddit cannot be connected or published to right now, on any plan (reddit_unavailable): tell the user so, and do not give them a link for it.",
+    },
+  };
 }
 
 export function profilesOf(listUsersResult: unknown): Array<Record<string, unknown>> {
