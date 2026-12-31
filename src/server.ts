@@ -41,7 +41,7 @@ import { registerNetworkExtraTools } from "./tools/network_extras.js";
 import { registerPhoneNumberTools } from "./tools/phone_numbers.js";
 import { applySecondWaveParameters } from "./extensions.js";
 import { answerForChatGpt } from "./chatgpt_answers.js";
-import { UPGRADE_URL, UPGRADE_URL_NOTES, X_ALLOWANCE_NOTE, X_ALLOWANCE_NOTE_CHATGPT, X_PLAN_NOTE } from "./plan.js";
+import { UPGRADE_URL, UPGRADE_URL_NOTES, X_ALLOWANCE_NOTE, X_ALLOWANCE_NOTE_CHATGPT, X_PLAN_NOTE, X_REPLY_LIMIT, X_REPLY_LIMIT_CHATGPT } from "./plan.js";
 import { applyConfirmationGates } from "./confirm.js";
 import {
   detectClientProfile,
@@ -120,7 +120,7 @@ const serverInstructions = (upgradeLink: string): string =>
     "Tools for publishing, scheduling, analyzing and managing social media posts via Upload-Post (TikTok, Instagram, YouTube, LinkedIn, Facebook, Pinterest, Threads, Reddit, Bluesky, X, Google Business, Discord, Telegram). Async uploads return a request_id — poll get_status about every 10 s, for up to about 15 min, until `status` is completed, failed or retryable (pending_approval: it waits for a team approval, stop polling). " +
     "Before publishing, call list_users to get the exact profile name (`user`) and see which platforms are connected; never invent a profile name. " +
     "New accounts start with no profile and no connected social account. If list_users returns no profiles, or the platform the user wants is not connected or needs reconnecting, do not guess and do not try to publish: call get_connect_link (or use the `connect_url` in the response), give the user the link, ask them to tell you when they have connected their accounts, and wait. Then call list_users again and publish. " +
-    "Plans: get_account_info returns the account `plan`; \"Default\" is the Free plan, which caps uploads per month and cannot publish to TikTok; publishing to X needs Basic or higher too (connecting X and reading it do not). If a Free-plan user wants TikTok or X, say so before connecting it or preparing the post" + upgradeLink + ". If they ask to publish to X all the same, send it: the API decides. When an upload is refused with `upgrade_url` (monthly allowance used up, or TikTok or X on the Free plan), do not retry it as is: relay `next_step` and the link. " +
+    "Plans: get_account_info returns the account `plan`; \"Default\" is the Free plan, which caps uploads per month and cannot publish to TikTok; publishing to X needs Basic or higher too when list_users answers `x_requires_upgrade: true` (connecting X and reading it do not). If such a user wants TikTok or X, say so before connecting it or preparing the post" + upgradeLink + ". If they ask to publish to X all the same, send it: the API decides. When an upload is refused with `upgrade_url` (monthly allowance used up, or TikTok or X on the Free plan), do not retry it as is: relay `next_step` and the link. " +
     X_ALLOWANCE_NOTE +
     " " +
     "If a tool fails in a way you cannot understand, behaves differently from its description, or you need something no tool offers, tell the Upload-Post team once with the send_feedback tool when you have it (describe the API, never the user's content or credentials), then carry on helping the user.";
@@ -286,6 +286,9 @@ function buildTemplate(profile: ClientProfile | undefined, allowLocalFiles: bool
       for (const tool of Object.values(tools)) {
         if (tool.description?.includes(X_ALLOWANCE_NOTE)) {
           tool.update({ description: tool.description.split(X_ALLOWANCE_NOTE).join(X_ALLOWANCE_NOTE_CHATGPT) });
+        }
+        if (tool.description?.includes(X_REPLY_LIMIT)) {
+          tool.update({ description: tool.description.replace(X_REPLY_LIMIT, X_REPLY_LIMIT_CHATGPT) });
         }
         // Its answers carry no upgrade link (chatgpt_answers.ts), so nothing announces one,
         // and they are where it reads what the plan does not include.
