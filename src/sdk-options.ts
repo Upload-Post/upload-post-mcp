@@ -16,7 +16,44 @@ import { createRequire } from "node:module";
 /** Keys this server consumes itself before calling the SDK (resolvePlatformRouting). */
 const ROUTING_KEYS = ["linkedinPageId", "googleBusinessLocationId", "post_mode", "tiktok_upload_to_draft"];
 
+/**
+ * Fields the REST docs list on the publish endpoints and the SDK has no option
+ * for. They are added to its form as they are (UploadPostMcpClient.withFormFields).
+ * Text only: a field that takes a file has a URL option of its own.
+ */
+const REST_ONLY_FIELDS = new Set([
+  "external_id",
+  "disable_inbox_fallback",
+  "youtube_subtitle_url",
+  "youtube_subtitle_language",
+  "youtube_subtitle_name",
+  "discord_title",
+  "wordpress_format",
+  "wordpress_comment_status",
+  "wordpress_post_type",
+  "lemmy_custom_thumbnail",
+  "linkedin_poll_question",
+  "linkedin_poll_options",
+  "linkedin_poll_duration",
+  "whop_experience_id",
+]);
+
+/** REST names of the lists the SDK appends one by one, which restNames() cannot read. */
+const LIST_NAMES = { tags: "youtubeTags", poll_options: "xPollOptions", tagged_user_ids: "xTaggedUserIds" };
+
 let cached: Set<string> | null = null;
+let aliases = new Map<string, string>();
+
+/** REST field -> SDK option, for the fields the SDK names otherwise (privacy_level -> tiktokPrivacyLevel). */
+function restNames(source: string): Map<string, string> {
+  const found = new Map<string, Set<string>>();
+  const add = (field: string, option: string) => found.set(field, (found.get(field) ?? new Set<string>()).add(option));
+  for (const m of source.matchAll(/form\.append\('([A-Za-z_]+)',\s*(?:String\()?options\.([A-Za-z]+)\)/g)) add(m[1], m[2]);
+  for (const m of source.matchAll(/\[\s*'([a-z_]+)'\s*,\s*'([A-Za-z]+)'\s*,\s*'(?:flag|text)'\s*\]/g)) add(m[1], m[2]);
+  // A field that two options write is left out: it does not say which one is meant.
+  const single = [...found].filter(([, options]) => options.size === 1).map(([field, [option]]) => [field, option] as const);
+  return new Map([...single, ...Object.entries(LIST_NAMES)]);
+}
 
 export function sdkOptionKeys(): Set<string> {
   if (cached) return cached;
@@ -47,14 +84,39 @@ export function sdkOptionKeys(): Set<string> {
     keys.add(m[2]);
   }
   cached = keys;
+  aliases = restNames(source);
   return keys;
 }
 
 /** 'gbp_cta_type' -> 'gbpCtaType' when the SDK only reads the second; any other key comes back as it is. */
 function sdkKey(key: string, known: Set<string>): string {
-  if (known.has(key) || !key.includes("_")) return key;
+  if (known.has(key)) return key;
   const camel = key.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase());
-  return known.has(camel) ? camel : key;
+  if (known.has(camel)) return camel;
+  const alias = aliases.get(key);
+  return alias && known.has(alias) ? alias : key;
+}
+
+/** 'externalId' or 'external_id' -> 'external_id' when it is one of REST_ONLY_FIELDS. */
+function restOnlyField(key: string, options: Record<string, unknown>): string | undefined {
+  const field = key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+  if (!REST_ONLY_FIELDS.has(field)) return undefined;
+  // The SDK writes these same fields from its own list of tracks.
+  if (field.startsWith("youtube_subtitle_") && options.youtubeSubtitles !== undefined) return undefined;
+  return field;
+}
+
+/** Form fields for the platformOptions the SDK has no option for. */
+export function restOnlyFields(platformOptions: Record<string, unknown> | undefined): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (!platformOptions) return out;
+  const known = sdkOptionKeys();
+  for (const [key, value] of Object.entries(platformOptions)) {
+    if (value === undefined || value === null || known.has(sdkKey(key, known))) continue;
+    const field = restOnlyField(key, platformOptions);
+    if (field) out[field] = value;
+  }
+  return out;
 }
 
 /**
@@ -72,13 +134,13 @@ export function withSdkKeys(platformOptions: Record<string, unknown> | undefined
   return out;
 }
 
-/** platformOptions keys the SDK will not send. Empty when the SDK source could not be read. */
+/** platformOptions keys that will not be sent. Empty when the SDK source could not be read. */
 export function ignoredPlatformOptions(platformOptions: Record<string, unknown> | undefined): string[] {
   if (!platformOptions) return [];
   const known = sdkOptionKeys();
   if (known.size === 0) return [];
   return Object.keys(platformOptions).filter(
-    (k) => platformOptions[k] !== undefined && !known.has(sdkKey(k, known))
+    (k) => platformOptions[k] !== undefined && !known.has(sdkKey(k, known)) && !restOnlyField(k, platformOptions)
   );
 }
 

@@ -1,6 +1,8 @@
 import axios, { AxiosInstance, AxiosRequestConfig } from "axios";
 import UploadPost from "upload-post";
 
+import type FormData from "form-data";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { createRequire } from "module";
 import { assertApiPath, redactSecrets } from "./api_guard.js";
@@ -90,6 +92,7 @@ export class UploadPostMcpClient {
   readonly http: AxiosInstance;
   readonly baseUrl: string;
   readonly allowLocalFiles: boolean;
+  private readonly extraFields = new AsyncLocalStorage<Record<string, unknown>>();
   /** Short hash of the API key: names this caller in in-memory state, never the key itself. */
   readonly keyId: string;
 
@@ -112,7 +115,10 @@ export class UploadPostMcpClient {
     raw._request = async (endpoint, method, data, isForm, headers, config) => {
       assertApiPath(String(endpoint));
       try {
-        if (isForm) assertLocalFilesInForm(data);
+        if (isForm) {
+          this.appendExtraFields(data as FormData);
+          assertLocalFilesInForm(data);
+        }
         return redactSecrets(
           await send(endpoint, method, data, isForm, { ...source, ...((headers as object | undefined) ?? {}) }, config)
         );
@@ -139,6 +145,25 @@ export class UploadPostMcpClient {
       timeout: 120_000,
       validateStatus: () => true,
     });
+  }
+
+  /**
+   * Run an SDK upload with extra text fields in its form: the ones the REST API
+   * takes and the SDK has no option for. Scoped to this call, so two uploads at
+   * the same time do not mix.
+   */
+  withFormFields<T>(fields: Record<string, unknown>, run: () => Promise<T>): Promise<T> {
+    return this.extraFields.run(fields, run);
+  }
+
+  private appendExtraFields(form: FormData): void {
+    for (const [field, value] of Object.entries(this.extraFields.getStore() ?? {})) {
+      if (field === "linkedin_poll_options" && Array.isArray(value)) {
+        for (const option of value) form.append("linkedin_poll_options[]", String(option));
+      } else {
+        form.append(field, typeof value === "object" ? JSON.stringify(value) : String(value));
+      }
+    }
   }
 
   /** Thin wrapper that surfaces non-2xx as Errors carrying the API payload. */

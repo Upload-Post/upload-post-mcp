@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ignoredPlatformOptions, withIgnoredOptionsWarning, withSdkKeys } from "../sdk-options.js";
+import { ignoredPlatformOptions, restOnlyFields, withIgnoredOptionsWarning, withSdkKeys } from "../sdk-options.js";
 import { createHash, randomUUID } from "node:crypto";
 import { writeFile, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -1153,6 +1153,7 @@ export function registerUploadTools(
         idempotencyKey: uploadIdempotencyKey("upload_video", args),
       } as never;
       const ignored = ignoredPlatformOptions(platformOptions);
+      const extraFields = restOnlyFields(platformOptions);
 
       assertNoServerPaths(
         client,
@@ -1164,13 +1165,13 @@ export function registerUploadTools(
       if (videoBase64) {
         const tmpPath = await writeInlineVideo(videoBase64, videoFilename);
         try {
-          return withNotes(withIgnoredOptionsWarning(await client.sdk.upload(tmpPath, options), ignored), notes);
+          return withNotes(withIgnoredOptionsWarning(await client.withFormFields(extraFields, () => client.sdk.upload(tmpPath, options)), ignored), notes);
         } finally {
           releaseOwnFile(tmpPath);
           await unlink(tmpPath).catch(() => {});
         }
       }
-      return withNotes(withIgnoredOptionsWarning(await client.sdk.upload(videoPathOrUrl as string, options), ignored), notes);
+      return withNotes(withIgnoredOptionsWarning(await client.withFormFields(extraFields, () => client.sdk.upload(videoPathOrUrl as string, options)), ignored), notes);
     })
   );
 
@@ -1235,9 +1236,10 @@ export function registerUploadTools(
       );
       await resolveFirstCommentMedia(options as unknown as Record<string, unknown>);
       const ignored = ignoredPlatformOptions(platformOptions);
+      const extraFields = restOnlyFields(platformOptions);
       const { photos, release } = await inlinePhotosToFiles(photosPathsOrUrls);
       try {
-        return withIgnoredOptionsWarning(await client.sdk.uploadPhotos(photos, options), ignored);
+        return withIgnoredOptionsWarning(await client.withFormFields(extraFields, () => client.sdk.uploadPhotos(photos, options)), ignored);
       } finally {
         await release();
       }
@@ -1285,7 +1287,8 @@ export function registerUploadTools(
       assertNoServerPaths(client, {}, options as unknown as Record<string, unknown>);
       await resolveFirstCommentMedia(options as unknown as Record<string, unknown>);
       const ignored = ignoredPlatformOptions(platformOptions);
-      return withIgnoredOptionsWarning(await client.sdk.uploadText(options), ignored);
+      const extraFields = restOnlyFields(platformOptions);
+      return withIgnoredOptionsWarning(await client.withFormFields(extraFields, () => client.sdk.uploadText(options)), ignored);
     })
   );
 
