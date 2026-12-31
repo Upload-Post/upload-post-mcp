@@ -1,7 +1,7 @@
 import type { UploadPostMcpClient } from "./client.js";
 import type { Arm } from "./experiments.js";
 import { fail, ok, type ToolResult } from "./schemas.js";
-import { isFreePlan, planErrorGuidance, planFields, withXPlanRefusal, type PaidNetwork } from "./plan.js";
+import { networksNeedingPlan, planErrorGuidance, planFields, withXPlanRefusal, type PaidNetwork } from "./plan.js";
 import { accountHint } from "./error_details.js";
 import { withFileSlot } from "./hosted_guard.js";
 import { withApprovalNote } from "./tools/approvals.js";
@@ -112,8 +112,8 @@ export function listUsersGuidance(
   // Nothing asked: only worth saying while nothing is connected (the user is
   // about to choose) or about a network that already is (they will try to publish to it).
   const connected = summarizeProfiles(listUsersResult).flatMap((s) => s.connected);
-  const networks = paidNetworks(requested).filter((n) => requested?.length || base || connected.includes(n));
-  const guidance = isFreePlan(listUsersResult) && networks.length ? withPlanNotice(base, networks) : base;
+  const networks = networksNeedingPlan(listUsersResult, paidNetworks(requested)).filter((n) => requested?.length || base || connected.includes(n));
+  const guidance = networks.length ? withPlanNotice(base, networks) : base;
   if (!guidance?.next_step || !base || !opts.connectView) return guidance;
   // Hosts that render MCP Apps views get the one-click cards first; the link
   // stays as the fallback for when the view cannot be shown.
@@ -278,8 +278,8 @@ export async function resolveConnectLink(
   let notice: Partial<ConnectLink> = {};
   let inTest = false;
   const link = await mintConnectLink(client, opts, (account) => {
-    const networks = paidNetworks(opts.platforms);
-    if (isFreePlan(account) && networks.length) notice = planFields(networks);
+    const networks = networksNeedingPlan(account, paidNetworks(opts.platforms));
+    if (networks.length) notice = planFields(networks);
     inTest = profilesOf(account).length <= 1;
   });
   const arm = inTest ? await opts.arm?.() : undefined;

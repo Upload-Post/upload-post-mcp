@@ -151,6 +151,17 @@ export const NOTICES_FOR_CHATGPT: ReadonlyArray<readonly [string, string]> = [
 /** Networks a Free-plan account cannot publish to. */
 export type PaidNetwork = "tiktok" | "x";
 
+/**
+ * The ones among `networks` that this account needs a paid plan for. Both
+ * list_users and get_account_info say it for X (`x_requires_upgrade`); an API
+ * that does not send the field is read as the Free plan's rule.
+ */
+export function networksNeedingPlan(answer: unknown, networks: PaidNetwork[]): PaidNetwork[] {
+  if (!isFreePlan(answer)) return [];
+  const xOpen = (answer as { x_requires_upgrade?: unknown }).x_requires_upgrade === false;
+  return networks.filter((network) => network !== "x" || !xOpen);
+}
+
 /** Fields that carry the notice about `networks`, for an answer about an account on the Free plan. */
 export function planFields(networks: PaidNetwork[]): { plan_notice: string; upgrade_url: string } {
   const plan_notice = !networks.includes("x")

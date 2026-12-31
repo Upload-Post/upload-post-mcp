@@ -38,12 +38,12 @@ const YOUTUBE =
   "Upload-Post API error: YouTube uploads on the Free plan are limited to 1 video every 30 days for now. YouTube gives Upload-Post a limited number of uploads a day. " +
   "Paid plans do not have this restriction: https://app.upload-post.com/pricing?plan=basic&interval=monthly&autostart=1 - Details: https://docs.upload-post.com/guides/youtube-upload-limit";
 
-function fakeAccount(uploadError, { plan = "default", profiles, answer } = {}) {
+function fakeAccount(uploadError, { plan = "default", profiles, answer, xNeedsPlan } = {}) {
   const calls = [];
   const sdk = {
     async listUsers() {
       calls.push(["listUsers"]);
-      return { success: true, plan, profiles: profiles ?? [{ username: "marca", social_accounts: { tiktok: { handle: "m" } } }] };
+      return { success: true, plan, ...(xNeedsPlan === undefined ? {} : { x_requires_upgrade: xNeedsPlan }), profiles: profiles ?? [{ username: "marca", social_accounts: { tiktok: { handle: "m" } } }] };
     },
     async createUser() {
       return { success: true };
@@ -423,6 +423,9 @@ for (const clientName of ["openai-mcp", "claude-ai"]) {
     ["account without profiles", { profiles: [] }, { platforms: ["TikTok", "x"] }, TIKTOK_AND_X_FREE_PLAN_NOTICE],
     ["other network asked for", { profiles: NONE }, { platforms: ["instagram"] }, false],
     ["plan as get_account_info writes it", { plan: "Default", profiles: NONE }, { platforms: ["tiktok"] }, TIKTOK_FREE_PLAN_NOTICE],
+    ["X needs a plan, says the API", { profiles: NONE, xNeedsPlan: true }, { platforms: ["x"] }, X_FREE_PLAN_NOTICE],
+    ["X open for this Free account, says the API", { profiles: WITH_X, xNeedsPlan: false }, { platforms: ["x"] }, false],
+    ["X open for this Free account, TikTok still closed", { profiles: NONE, xNeedsPlan: false }, { platforms: ["tiktok", "x"] }, TIKTOK_FREE_PLAN_NOTICE],
     ["paid plan", { plan: "basic", profiles: NONE }, { platforms: ["tiktok", "x"] }, false],
     ["plan unknown", { plan: null, profiles: NONE }, { platforms: ["tiktok", "x"] }, false],
   ]) {

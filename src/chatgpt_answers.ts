@@ -17,7 +17,8 @@ type Json = Record<string, unknown>;
 /** Cheap test on the serialized answer: most of them have nothing to take out. */
 const SUSPECT = /upgrade|payment_url|next_plan|upload-post\.com\/(?:pricing|billing)/i;
 
-const LINK_KEYS = new Set(["payment_url", "next_plan"]);
+/** The last one is for connect.ts, which turns it into the notice the model relays. */
+const DROPPED_KEYS = new Set(["payment_url", "next_plan", "x_requires_upgrade"]);
 
 /**
  * Fields the API writes itself. `message` is left out of a successful answer
@@ -51,7 +52,7 @@ function clean(node: unknown, isError: boolean): unknown {
   const unpaid = "payment_url" in node;
   const out: Json = {};
   for (const [key, value] of Object.entries(node)) {
-    if (LINK_KEYS.has(key) || (unpaid && key === "offer")) continue;
+    if (DROPPED_KEYS.has(key) || (unpaid && key === "offer")) continue;
     if (key === "upgrade_url") {
       if (value) out.plans_url = PLANS_PAGE_URL;
     } else if (typeof value !== "string") out[key] = clean(value, isError);
