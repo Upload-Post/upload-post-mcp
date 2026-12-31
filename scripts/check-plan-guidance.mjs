@@ -134,7 +134,7 @@ assert.equal(upgradeUrlFrom("no link here"), UPGRADE_URL, "falls back to the Bas
   const instructions = s.client.getInstructions();
   assert.match(instructions, /"Default" is the Free plan/);
   assert.match(instructions, /cannot publish to TikTok/);
-  assert.match(instructions, /publishing to X needs Basic or higher too \(connecting X and reading it do not\)/);
+  assert.match(instructions, /publishing to X needs Basic or higher too when list_users answers `x_requires_upgrade: true` \(connecting X and reading it do not\)/);
   assert.match(instructions, /wants TikTok or X, say so before/);
   assert.match(instructions, /publish to X all the same, send it: the API decides/);
   assert.match(instructions, /before connecting it or preparing the post/);
