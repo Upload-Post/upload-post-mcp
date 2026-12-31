@@ -87,12 +87,19 @@ export function decodeAnswer(data: unknown, contentType: unknown): unknown {
   return { success: true, file };
 }
 
+/**
+ * Extra form fields of the upload under way (withFormFields). One for the whole
+ * process, never one per client: over HTTP there is a client per request, and
+ * Node 22 keeps every AsyncLocalStorage that has run and goes through all of
+ * them on each async operation, so the server gets slower with every upload.
+ */
+const extraFormFields = new AsyncLocalStorage<Record<string, unknown>>();
+
 export class UploadPostMcpClient {
   readonly sdk: UploadPost;
   readonly http: AxiosInstance;
   readonly baseUrl: string;
   readonly allowLocalFiles: boolean;
-  private readonly extraFields = new AsyncLocalStorage<Record<string, unknown>>();
   /** Short hash of the API key: names this caller in in-memory state, never the key itself. */
   readonly keyId: string;
 
@@ -153,11 +160,11 @@ export class UploadPostMcpClient {
    * the same time do not mix.
    */
   withFormFields<T>(fields: Record<string, unknown>, run: () => Promise<T>): Promise<T> {
-    return this.extraFields.run(fields, run);
+    return extraFormFields.run(fields, run);
   }
 
   private appendExtraFields(form: FormData): void {
-    for (const [field, value] of Object.entries(this.extraFields.getStore() ?? {})) {
+    for (const [field, value] of Object.entries(extraFormFields.getStore() ?? {})) {
       if (field === "linkedin_poll_options" && Array.isArray(value)) {
         for (const option of value) form.append("linkedin_poll_options[]", String(option));
       } else {
