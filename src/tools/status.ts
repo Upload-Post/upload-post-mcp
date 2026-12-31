@@ -3,6 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import type { UploadPostMcpClient } from "../client.js";
 import { compact } from "../client.js";
 import { genericResultOutputSchema, numeric, safe } from "../schemas.js";
+import { withXPlanRefusal } from "../plan.js";
 import { withApprovalNote } from "./approvals.js";
 import { resolveProfileArg } from "../connect.js";
 import { isChatGpt, type SessionContext } from "../client_profile.js";
@@ -83,7 +84,7 @@ export function registerStatusTools(
       },
     },
     safe(async ({ requestId }) =>
-      withPollingNextStep(withApprovalNote(await client.sdk.getStatus(requestId as string)), "request_id")
+      withXPlanRefusal(withPollingNextStep(withApprovalNote(await client.sdk.getStatus(requestId as string)), "request_id"))
     )
   );
 
@@ -105,7 +106,7 @@ export function registerStatusTools(
       },
     },
     safe(async ({ jobId }) =>
-      withPollingNextStep(withApprovalNote(await client.sdk.getJobStatus(jobId as string)), "job_id")
+      withXPlanRefusal(withPollingNextStep(withApprovalNote(await client.sdk.getJobStatus(jobId as string)), "job_id"))
     )
   );
 

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { engagementCap, engagementCapResult, rateLimitedResult, rateLimitWait } from "./rate_limit.js";
 import { accountHint, accountHintStep } from "./error_details.js";
+import { isXPlanError, planErrorGuidance } from "./plan.js";
 
 /**
  * A number argument that also takes its text form ("1024", "-2.5"): some clients
@@ -160,6 +161,15 @@ export function fail(err: unknown): ToolResult {
   if (cap) return engagementCapResult(message, cap);
   const wait = rateLimitWait(err);
   if (wait !== undefined) return rateLimitedResult(message, wait);
+  // Replies, reposts and edits on X that the plan does not include.
+  const plan = isXPlanError(message) ? planErrorGuidance(message, {}) : undefined;
+  if (plan) {
+    return {
+      isError: true,
+      content: [{ type: "text", text: `${message}\n\n${plan.text}` }],
+      structuredContent: { result: plan.structured },
+    };
+  }
   // "Not linked / profile not found": the API names the account that answered
   // and a link to connect the platform there; hand both to the model.
   const hint = accountHint(err);

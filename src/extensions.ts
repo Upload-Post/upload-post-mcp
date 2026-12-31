@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
-import { X_ALLOWANCE_NOTE } from "./plan.js";
+import { X_ALLOWANCE_NOTE, X_PLAN_NOTE } from "./plan.js";
 import { AnalyticsPlatform, numeric } from "./schemas.js";
 import { sdkOptionKeys } from "./sdk-options.js";
 import { FACEBOOK_TARGETING, LINKEDIN_TARGETING } from "./targeting.js";
@@ -696,6 +696,9 @@ export function applySecondWaveParameters(server: McpServer): void {
 
 // ---- Daily X allowance per plan (2026-12-01) ---------------------------------------
 // Every tool that reads from or posts to X spends it.
+/** The ones that publish on X. */
+const X_WRITE_TOOLS = ["upload_video", "upload_photos", "upload_text", "create_comment"];
+
 const X_TOOLS = [
   "upload_video",
   "upload_photos",
@@ -716,7 +719,7 @@ function applyXAllowanceNotes(widen: Widen, tools: Record<string, RegisteredTool
   if (analytics?.description?.includes(stale)) {
     analytics.update({ description: analytics.description.replace(stale, "When one platform cannot answer, its entry") });
   }
-  for (const name of X_TOOLS) widen(name, () => undefined, X_ALLOWANCE_NOTE);
+  for (const name of X_TOOLS) widen(name, () => undefined, X_ALLOWANCE_NOTE + (X_WRITE_TOOLS.includes(name) ? X_PLAN_NOTE : ""));
 }
 
 // ---- Switched on in the API on 2026-11-25 -----------------------------------------

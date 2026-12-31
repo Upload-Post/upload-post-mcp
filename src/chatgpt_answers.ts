@@ -10,7 +10,7 @@
  * they are taken out here, at the one exit every tool answer goes through,
  * rather than in each tool. Other clients keep them.
  */
-import { PLANS_PAGE_URL, TIKTOK_FREE_PLAN_NOTICE, TIKTOK_FREE_PLAN_NOTICE_CHATGPT, planErrorForChatGpt, withoutOffers } from "./plan.js";
+import { NOTICES_FOR_CHATGPT, PLANS_PAGE_URL, planErrorForChatGpt, withoutOffers } from "./plan.js";
 
 type Json = Record<string, unknown>;
 
@@ -25,18 +25,27 @@ const LINK_KEYS = new Set(["payment_url", "next_plan"]);
  */
 const API_TEXT = /^(?:error|error_message|notice|plan_notice|next_step|warning|hint|detail|reason)$/;
 
+/**
+ * The API's own refusals, wherever they come: X's is also the `message` of an
+ * entry of `results` and a line of `warnings` in a post whose other networks went out.
+ */
+const PLAN_REFUSAL = /\b(?:TikTok|X|YouTube) uploads (?:on the Free plan are limited|are (?:not available|paused) on the Free plan)/;
+
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 
-function cleanText(text: string): string {
-  // The notice brings its own link, so it goes in after the cleaning.
-  const parts = text.split(TIKTOK_FREE_PLAN_NOTICE);
+function cleanText(text: string, notices = NOTICES_FOR_CHATGPT): string {
+  if (!notices.length) return withoutOffers(text);
+  // A notice brings its own link, so it goes in after the cleaning.
+  const [[notice, forChatGpt], ...rest] = notices;
+  const parts = text.split(notice);
   return parts
-    .map((part, i) => (i < parts.length - 1 && /\s$/.test(part) ? `${withoutOffers(part)} ` : withoutOffers(part)))
-    .join(TIKTOK_FREE_PLAN_NOTICE_CHATGPT);
+    .map((part, i) => (i < parts.length - 1 && /\s$/.test(part) ? `${cleanText(part, rest)} ` : cleanText(part, rest)))
+    .join(forChatGpt);
 }
 
 function clean(node: unknown, isError: boolean): unknown {
   if (Array.isArray(node)) return node.map((v) => clean(v, isError));
+  if (typeof node === "string") return PLAN_REFUSAL.test(node) ? cleanText(node) : node;
   if (!isObject(node)) return node;
   // An unpaid invoice: the API adds this block, with a link and a discount, to every answer.
   const unpaid = "payment_url" in node;
@@ -46,7 +55,7 @@ function clean(node: unknown, isError: boolean): unknown {
     if (key === "upgrade_url") {
       if (value) out.plans_url = PLANS_PAGE_URL;
     } else if (typeof value !== "string") out[key] = clean(value, isError);
-    else out[key] = API_TEXT.test(key) || (key === "message" && (isError || unpaid)) ? cleanText(value) : value;
+    else out[key] = API_TEXT.test(key) || (key === "message" && (isError || unpaid)) ? cleanText(value) : clean(value, isError);
   }
   return out;
 }

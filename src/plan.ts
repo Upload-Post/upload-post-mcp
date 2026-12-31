@@ -3,8 +3,10 @@
  *
  * The API refuses an upload when the monthly allowance is used up (429,
  * `error_code: monthly_limit_reached`) or when a Free-plan account publishes
- * to TikTok (403, `error_code: plan_required`) or passes its YouTube allowance
- * (403, `error_code: youtube_free_plan_limit`). The bodies carry an
+ * to TikTok or X (403, `error_code: plan_required`, with `platform`) or passes its
+ * YouTube allowance (403, `error_code: youtube_free_plan_limit`). TikTok refuses the
+ * whole request; X only when it goes alone, otherwise the other networks go out and
+ * X comes back as a failed entry of `results`. The bodies carry an
  * `upgrade_url`, and their message embeds it. The SDK only surfaces the
  * message, so this works from the message text and falls back to the error
  * codes when the raw body comes through.
@@ -46,7 +48,14 @@ export const X_ALLOWANCE_NOTE =
 export const X_ALLOWANCE_NOTE_CHATGPT =
   "X usage has a daily allowance per Upload-Post plan: past it, X reads return stored data (`from_snapshot`, `as_of`, `notice`; `quota_exceeded` or 429 `x_daily_read_budget` when nothing is stored) and X posting fails with `x_daily_budget_reached` until 00:00 UTC; tell the user.";
 
-/** Checkout for the Basic plan, the cheapest one that lifts both limits. */
+/**
+ * What the tools that write on X say about the plan. Clients other than ChatGPT
+ * only: ChatGPT reads it in the answers, as with TikTok.
+ */
+export const X_PLAN_NOTE =
+  " Publishing on X (posts, threads, articles, replies, quotes, reposts and edits) needs the Basic plan or higher; connecting X and reading it do not. The API decides: it answers `plan_required` when the plan does not include it.";
+
+/** Checkout for the Basic plan, the cheapest one that lifts these limits. */
 export const UPGRADE_URL = tagUpgradeUrl("https://app.upload-post.com/pricing?plan=basic&interval=monthly&autostart=1");
 
 /**
@@ -96,16 +105,76 @@ export const TIKTOK_FREE_PLAN_NOTICE_CHATGPT =
   "Do not say the video can be published to TikTok while the account is on the Free plan. TikTok can be connected in the meantime. " +
   PLAN_WHERE;
 
-/** Fields that carry the notice, for an answer about an account on the Free plan. */
-export function tiktokPlanFields(): { plan_notice: string; upgrade_url: string } {
-  return { plan_notice: TIKTOK_FREE_PLAN_NOTICE, upgrade_url: UPGRADE_URL };
+const X_STAYS_OPEN =
+  "X can be connected, and its posts and analytics read, on any plan. " +
+  "If the user asks to publish to X all the same, send the post: the API decides, and the answer says whether it was published.";
+
+/** The same for X. It never tells the model to hold a post back: the API is the one that refuses. */
+export const X_FREE_PLAN_NOTICE =
+  "This account is on the Free plan, and publishing to X needs the Basic plan or higher. " +
+  `If the user wants to publish to X, tell them so now, in their language, before they connect it or prepare the post, and give them this link to upgrade: ${UPGRADE_URL} ` +
+  X_STAYS_OPEN;
+
+export const X_FREE_PLAN_NOTICE_CHATGPT =
+  "This account is on the Free plan, and publishing to X is part of the Basic plan and higher ones. " +
+  "If the user wants to publish to X, tell them so now, in their language, before they connect it or prepare the post. " +
+  `${X_STAYS_OPEN} ${PLAN_WHERE}`;
+
+/** Both networks at once, for when the user wants both or has not said which. */
+export const TIKTOK_AND_X_FREE_PLAN_NOTICE =
+  "This account is on the Free plan, which cannot publish to TikTok, and publishing to X needs the Basic plan or higher too. " +
+  `If the user wants to publish to TikTok or X, tell them so now, in their language, before they connect it or prepare the post, and give them this link to upgrade: ${UPGRADE_URL} ` +
+  `Do not say the video can be published to TikTok until they have upgraded. TikTok can be connected before or after upgrading. ${X_STAYS_OPEN}`;
+
+export const TIKTOK_AND_X_FREE_PLAN_NOTICE_CHATGPT =
+  "This account is on the Free plan, which does not include publishing to TikTok; publishing to TikTok and to X is part of the Basic plan and higher ones. " +
+  "If the user wants to publish to TikTok or X, tell them so now, in their language, before they connect it or prepare the post. " +
+  `Do not say the video can be published to TikTok while the account is on the Free plan. TikTok can be connected in the meantime. ${X_STAYS_OPEN} ${PLAN_WHERE}`;
+
+/** For an answer where X was refused by the plan and the other networks went ahead. */
+export const X_NOT_PUBLISHED_NOTICE =
+  "Nothing was published to X: that needs the Basic plan or higher and this account is on the Free plan. The other platforms are not affected. " +
+  `Do not send it to X again as is. Tell the user this, in their language, and give them this link to upgrade: ${UPGRADE_URL}`;
+
+export const X_NOT_PUBLISHED_NOTICE_CHATGPT =
+  "Nothing was published to X: that is part of the Basic plan and higher ones and this account is on the Free plan. The other platforms are not affected. " +
+  `Do not send it to X again as is. Tell the user this, in their language. ${PLAN_WHERE}`;
+
+/** Each notice above with the text ChatGPT gets instead. */
+export const NOTICES_FOR_CHATGPT: ReadonlyArray<readonly [string, string]> = [
+  [TIKTOK_FREE_PLAN_NOTICE, TIKTOK_FREE_PLAN_NOTICE_CHATGPT],
+  [X_FREE_PLAN_NOTICE, X_FREE_PLAN_NOTICE_CHATGPT],
+  [TIKTOK_AND_X_FREE_PLAN_NOTICE, TIKTOK_AND_X_FREE_PLAN_NOTICE_CHATGPT],
+  [X_NOT_PUBLISHED_NOTICE, X_NOT_PUBLISHED_NOTICE_CHATGPT],
+];
+
+/** Networks a Free-plan account cannot publish to. */
+export type PaidNetwork = "tiktok" | "x";
+
+/** Fields that carry the notice about `networks`, for an answer about an account on the Free plan. */
+export function planFields(networks: PaidNetwork[]): { plan_notice: string; upgrade_url: string } {
+  const plan_notice = !networks.includes("x")
+    ? TIKTOK_FREE_PLAN_NOTICE
+    : networks.includes("tiktok")
+      ? TIKTOK_AND_X_FREE_PLAN_NOTICE
+      : X_FREE_PLAN_NOTICE;
+  return { plan_notice, upgrade_url: UPGRADE_URL };
 }
 
-export type PlanErrorKind = "monthly_limit" | "tiktok_plan" | "youtube_plan";
+export type PlanErrorKind = "monthly_limit" | "tiktok_plan" | "x_plan" | "youtube_plan";
+
+/** The refusal of X, from the API message or from a raw body. A `plan_required` without `platform` is TikTok's. */
+export function isXPlanError(message: string): boolean {
+  return (
+    /\bX uploads are not available on the Free plan/i.test(message) ||
+    (/"error_code"\s*:\s*"plan_required"/.test(message) && /"platform"\s*:\s*"x"/.test(message))
+  );
+}
 
 export function classifyPlanError(message: string): PlanErrorKind | undefined {
   if (/monthly_limit_reached|would exceed your monthly limit/i.test(message)) return "monthly_limit";
   if (/youtube_free_plan_limit|YouTube uploads (on the Free plan are limited|are paused on the Free plan)/i.test(message)) return "youtube_plan";
+  if (isXPlanError(message)) return "x_plan";
   if (/plan_required|TikTok uploads are not available on the Free plan/i.test(message)) return "tiktok_plan";
   return undefined;
 }
@@ -141,6 +210,35 @@ export function withoutOffers(text: string): string {
     .replace(/[ \t]+(?=\n|$)/g, "");
 }
 
+const X_STILL_WORKS = "Connecting X and reading its posts and analytics still work.";
+
+/** A post refused because of TikTok that also goes to X can be refused there next. */
+const xToo = (others: string[]): string =>
+  others.includes("x") || others.includes("twitter") ? " X needs the Basic plan or higher too, so check in the answer whether it was published there." : "";
+
+/**
+ * An answer where the plan refused X and the rest went ahead, with the sentence
+ * to relay before whatever `next_step` it had. The refusal is the entry of X in
+ * `results`, or only a line of `warnings` while the upload runs.
+ */
+export function withXPlanRefusal(result: unknown): unknown {
+  if (!result || typeof result !== "object" || Array.isArray(result) || !refusesX(result, undefined, 0)) return result;
+  const r = result as Record<string, unknown>;
+  return {
+    ...r,
+    next_step: typeof r.next_step === "string" && r.next_step ? `${X_NOT_PUBLISHED_NOTICE} ${r.next_step}` : X_NOT_PUBLISHED_NOTICE,
+    upgrade_url: UPGRADE_URL,
+  };
+}
+
+function refusesX(node: unknown, key: string | undefined, depth: number): boolean {
+  if (!node || typeof node !== "object" || depth > 4) return false;
+  const rec = node as Record<string, unknown>;
+  if (rec.error_code === "plan_required") return String(rec.platform ?? key).toLowerCase() === "x";
+  if (Array.isArray(rec.warnings) && rec.warnings.some((w) => typeof w === "string" && isXPlanError(w))) return true;
+  return Object.entries(rec).some(([k, v]) => refusesX(v, k, depth + 1));
+}
+
 export interface PlanGuidance {
   text: string;
   structured: Record<string, unknown>;
@@ -169,13 +267,17 @@ export function planErrorForChatGpt(message: string, args: { platforms?: unknown
       "The Free plan includes a small number of YouTube videos every 30 days and this account has used them, so the video was not published to YouTube. " +
       `Do not retry it as is. Tell the user this, in their language: the limit is only on the Free plan. ${PLAN_WHERE}` +
       (others.length ? ` Check in the answer whether ${others.join(", ")} went ahead before publishing there again.` : "");
+  } else if (fields.plan_required_for === "x") {
+    text =
+      "Publishing to X is part of the Basic plan and higher ones, and this account is on the Free plan, so nothing was published. " +
+      `Do not retry it as is. Tell the user this, in their language. ${PLAN_WHERE} ${X_STILL_WORKS}`;
   } else {
     const others = requested.filter((p) => p !== "tiktok");
     text =
       "Publishing to TikTok is part of the Basic plan and higher ones, and this account is on the Free plan, so the whole request was refused and nothing was published" +
       (others.length ? `, not even to ${others.join(", ")}` : "") +
       `. Do not retry it as is. Tell the user this, in their language. ${PLAN_WHERE}` +
-      (others.length ? ` Offer to publish now to ${others.join(", ")} without TikTok, and do so only if they agree.` : "");
+      (others.length ? ` Offer to publish now to ${others.join(", ")} without TikTok, and do so only if they agree.${xToo(others)}` : "");
   }
   return { text, structured: { ...fields, error: withoutOffers(message), next_step: text, plans_url: PLANS_PAGE_URL } };
 }
@@ -226,6 +328,17 @@ export function planErrorGuidance(message: string, args: { platforms?: unknown }
     };
   }
 
+  if (kind === "x_plan") {
+    const text =
+      `${showUpgradeLink(upgrade_url)} ` +
+      "Publishing to X needs a paid Upload-Post plan (Basic or higher) and this account is on the Free plan, so nothing was published. " +
+      `Do not retry it as is. Tell the user this, in their language. ${X_STILL_WORKS} Publish to X once they confirm they have upgraded.`;
+    return {
+      text,
+      structured: { error: message, error_code: "plan_required", next_step: text, upgrade_url, plan_required_for: "x" },
+    };
+  }
+
   const others = requested.filter((p) => p !== "tiktok");
   const text =
     `${showUpgradeLink(upgrade_url)} ` +
@@ -233,7 +346,7 @@ export function planErrorGuidance(message: string, args: { platforms?: unknown }
     (others.length ? `, not even to ${others.join(", ")}` : "") +
     ". Do not retry it as is. Tell the user this, in their language. " +
     (others.length
-      ? `Offer to publish now to ${others.join(", ")} without TikTok, and do so only if they agree; TikTok can follow once they have upgraded.`
+      ? `Offer to publish now to ${others.join(", ")} without TikTok, and do so only if they agree; TikTok can follow once they have upgraded.${xToo(others)}`
       : "Publish to TikTok once they confirm they have upgraded.");
   return {
     text,

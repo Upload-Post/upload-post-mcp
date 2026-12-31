@@ -27,6 +27,7 @@ import assert from "node:assert/strict";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { buildServer } from "../dist/server.js";
 import { UploadPostMcpClient } from "../dist/client.js";
+import { X_PLAN_NOTE } from "../dist/plan.js";
 
 // What a host that renders MCP Apps declares in `initialize` (ChatGPT does too).
 const MCP_APPS_CAPS = { extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } } };
@@ -191,8 +192,8 @@ for (const caps of [undefined, MCP_APPS_CAPS]) {
     if (!tool.description?.includes("confirm")) {
       // ChatGPT's X note drops the upgrade suggestion and the docs URL (held by OpenAI's scanner).
       const X_NOTE_TAIL = /, suggest upgrading the plan and point them to https:\/\/docs\.upload-post\.com\/guides\/x-usage-limits\./g;
-      // Nor does it hear about upgrade links: its answers carry none.
-      assert.equal(mine.description, tool.description?.replace(X_NOTE_TAIL, ".").replace(" with an `upgrade_url` to relay", ""), `ChatGPT's ${tool.name} has the same description (${label})`);
+      // Nor does it hear about upgrade links or the plan X needs: its answers say what they must.
+      assert.equal(mine.description, tool.description?.replace(X_NOTE_TAIL, ".").replace(X_PLAN_NOTE, "").replace(" with an `upgrade_url` to relay", ""), `ChatGPT's ${tool.name} has the same description (${label})`);
       assert.ok(!mine.description?.includes("suggest upgrading"), `ChatGPT's ${tool.name}: no upsell in the description`);
     }
   }

@@ -1,7 +1,7 @@
 import type { UploadPostMcpClient } from "./client.js";
 import type { Arm } from "./experiments.js";
 import { fail, ok, type ToolResult } from "./schemas.js";
-import { TIKTOK_FREE_PLAN_NOTICE, isFreePlan, planErrorGuidance, tiktokPlanFields } from "./plan.js";
+import { isFreePlan, planErrorGuidance, planFields, withXPlanRefusal, type PaidNetwork } from "./plan.js";
 import { accountHint } from "./error_details.js";
 import { withFileSlot } from "./hosted_guard.js";
 import { withApprovalNote } from "./tools/approvals.js";
@@ -37,7 +37,7 @@ export interface ConnectLink {
   /** True when this call created `profile`. */
   created_profile?: boolean;
   expires_in?: string;
-  /** Present when the link is for TikTok and the account is on the Free plan. */
+  /** Present when the link is for TikTok or X and the account is on the Free plan. */
   plan_notice?: string;
   upgrade_url?: string;
 }
@@ -110,11 +110,10 @@ export function listUsersGuidance(
 ): Record<string, unknown> | undefined {
   const base = baseListUsersGuidance(listUsersResult, requested, opts.link);
   // Nothing asked: only worth saying while nothing is connected (the user is
-  // about to choose) or when TikTok already is (they will try to publish to it).
-  const relevant =
-    wantsTiktok(requested) &&
-    (requested?.length || base || summarizeProfiles(listUsersResult).some((s) => s.connected.includes("tiktok")));
-  const guidance = isFreePlan(listUsersResult) && relevant ? withTiktokNotice(base) : base;
+  // about to choose) or about a network that already is (they will try to publish to it).
+  const connected = summarizeProfiles(listUsersResult).flatMap((s) => s.connected);
+  const networks = paidNetworks(requested).filter((n) => requested?.length || base || connected.includes(n));
+  const guidance = isFreePlan(listUsersResult) && networks.length ? withPlanNotice(base, networks) : base;
   if (!guidance?.next_step || !base || !opts.connectView) return guidance;
   // Hosts that render MCP Apps views get the one-click cards first; the link
   // stays as the fallback for when the view cannot be shown.
@@ -126,16 +125,18 @@ export function listUsersGuidance(
   };
 }
 
-/** Whether TikTok is among the platforms asked for, or could be because none was named. */
-function wantsTiktok(platforms?: string[]): boolean {
-  return !platforms?.length || platforms.some((p) => normalizePlatform(p) === "tiktok");
+/** Which of TikTok and X are among the platforms asked for, or could be because none was named. */
+function paidNetworks(platforms?: string[]): PaidNetwork[] {
+  const asked = platforms?.length ? platforms.map(normalizePlatform) : undefined;
+  return (["tiktok", "x"] as const).filter((n) => !asked || asked.includes(n));
 }
 
-function withTiktokNotice(guidance: Record<string, unknown> | undefined): Record<string, unknown> {
+function withPlanNotice(guidance: Record<string, unknown> | undefined, networks: PaidNetwork[]): Record<string, unknown> {
+  const fields = planFields(networks);
   return {
     ...guidance,
-    ...tiktokPlanFields(),
-    next_step: guidance ? `${TIKTOK_FREE_PLAN_NOTICE} ${guidance.next_step}` : TIKTOK_FREE_PLAN_NOTICE,
+    ...fields,
+    next_step: guidance ? `${fields.plan_notice} ${guidance.next_step}` : fields.plan_notice,
   };
 }
 
@@ -277,7 +278,8 @@ export async function resolveConnectLink(
   let notice: Partial<ConnectLink> = {};
   let inTest = false;
   const link = await mintConnectLink(client, opts, (account) => {
-    if (isFreePlan(account) && wantsTiktok(opts.platforms)) notice = tiktokPlanFields();
+    const networks = paidNetworks(opts.platforms);
+    if (isFreePlan(account) && networks.length) notice = planFields(networks);
     inTest = profilesOf(account).length <= 1;
   });
   const arm = inTest ? await opts.arm?.() : undefined;
@@ -537,11 +539,11 @@ export function safeUpload<TArgs>(
       const next_step =
         `${humanList(skipped)} ${skipped.length > 1 ? "were" : "was"} skipped because ${skipped.length > 1 ? "they are" : "it is"} not connected to this profile; the other platforms went ahead. ` +
         connectInstruction(link, skipped);
-      return ok({ ...(result as Record<string, unknown>), next_step, ...link });
+      return ok(withXPlanRefusal({ ...(result as Record<string, unknown>), next_step, ...link }));
     }
     // A team member's post that went to the approval queue is a 2xx with
     // nothing published yet: say so, so it does not read as a failure.
-    return ok(withBackgroundUploadNote(withApprovalNote(result)));
+    return ok(withXPlanRefusal(withBackgroundUploadNote(withApprovalNote(result))));
   };
 }
 
