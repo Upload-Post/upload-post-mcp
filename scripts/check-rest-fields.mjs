@@ -7,6 +7,7 @@
  * receives, in the stdio and in the hosted mode. Run after `npm run build`.
  */
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import http from "node:http";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { buildServer } from "../dist/server.js";
@@ -119,6 +120,10 @@ for (const allowLocalFiles of [true, false]) {
   const got = (await Promise.all(same.map((args) => call("upload_text", args)))).map(({ form }) => `${form.title[0]}:${form.external_id?.[0]}`);
   assert.deepEqual(got.sort(), ["same a:a", "same b:b", "same c:undefined"]);
 }
+
+// A client of its own per HTTP request: one AsyncLocalStorage each made the hosted server slower with every upload.
+const own = Object.values(new UploadPostMcpClient({ apiKey: "test", baseUrl }));
+assert.ok(!own.some((value) => value instanceof AsyncLocalStorage), "one AsyncLocalStorage per process, not per client");
 
 // The SDK's own name wins, and its list of tracks over the single-track fields.
 sdkOptionKeys();
