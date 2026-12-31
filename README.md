@@ -1,5 +1,7 @@
 # @upload-post/mcp
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-upload-post-upload-post-mcp-88c9dd03/badge.svg)](https://www.tensorblock.co/mcp/servers/github-upload-post-upload-post-mcp-88c9dd03)
+
 Official **Model Context Protocol (MCP)** server for [Upload-Post](https://www.upload-post.com).
 
 [![Glama](https://glama.ai/mcp/servers/Upload-Post/upload-post-mcp/badges/score.svg)](https://glama.ai/mcp/servers/Upload-Post/upload-post-mcp) [![npm](https://img.shields.io/npm/v/@upload-post/mcp)](https://www.npmjs.com/package/@upload-post/mcp)
