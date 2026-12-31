@@ -53,7 +53,7 @@ export const X_ALLOWANCE_NOTE_CHATGPT =
  * only: ChatGPT reads it in the answers, as with TikTok.
  */
 export const X_PLAN_NOTE =
-  " Publishing on X (posts, threads, articles, replies, quotes, reposts and edits) needs the Basic plan or higher; connecting X and reading it do not. The API decides: it answers `plan_required` when the plan does not include it.";
+  " Publishing on X (posts, threads, articles, replies, quotes, reposts and edits) needs the Basic plan or higher when list_users answers `x_requires_upgrade: true`; connecting X and reading it do not. The API decides: it answers `plan_required` when the plan does not include it.";
 
 /** Checkout for the Basic plan, the cheapest one that lifts these limits. */
 export const UPGRADE_URL = tagUpgradeUrl("https://app.upload-post.com/pricing?plan=basic&interval=monthly&autostart=1");
