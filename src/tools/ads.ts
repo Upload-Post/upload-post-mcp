@@ -64,7 +64,7 @@ const accountFields = {
   ad_account_id: z
     .string()
     .optional()
-    .describe("Connected ad account to use (`adacct_...`, from chatgpt_ads_read accounts). Without it and without profile_username: the default account."),
+    .describe("Connected ad account to use (`adacct_...`, from chatgpt_ads_read accounts). Without it and without profile_username: the default account, or 400 when several are connected and none is the default."),
   profile_username: z
     .string()
     .optional()
@@ -163,13 +163,15 @@ export function registerAdsTools(server: McpServer, client: UploadPostMcpClient)
       title: "Manage ChatGPT Ads",
       description:
         "Create and change ChatGPT Ads campaigns, ad groups and ads in the ad account the user connected to Upload-Post. This spends the user's money: spend runs on their own OpenAI billing, and an ad serves only when its campaign, ad group and ad are all active and OpenAI approved the ad. Objects are created paused unless params.status is active. Fields go in `params` with the API's names. " +
-        "promote: campaign + ad group + ad in one call (title 3-50 characters, body up to 100, target_url, image_url or file_id; budget = lifetime spend limit in the account currency, minimum 1, or budget_micros; max_bid per billing event or max_bid_micros; bidding_type impressions|clicks|conversions, billing_event_type impression|click, start_time, end_time, locations, targeting, context_hints, name, ad_group_name, ad_name, status); if a later step fails the error lists in details.created what was already created. " +
-        "create_campaign (name, budget or budget_micros, status, description, start_time, end_time, bidding_type, conversion_event_setting_ids, locations, custom_audience_ids, excluded_custom_audience_ids, targeting); " +
-        "create_ad_group (campaign_id, name, max_bid or max_bid_micros unless bidding_config, billing_event_type, status, description, context_hints, product_set); " +
+        "promote: campaign + ad group + ad in one call (title 3-50 characters, body up to 100, target_url, image_url or file_id; one budget: budget (lifetime) or daily_budget, in the account currency, minimum 1, or the same with _micros; the bid, see below; bidding_type impressions|clicks|conversions, billing_event_type impression|click, start_time, end_time, locations, targeting, context_hints, name, ad_group_name, ad_name, status); if a later step fails the error lists in details.created what was already created and in details.activated what is already active. " +
+        "Bid: strategy fixed_bid (default, with max_bid or max_bid_micros), target_cpc (clicks campaigns) or target_cpa (conversions campaigns) with target or target_micros = average cost per click or conversion, or maximize_clicks / maximize_conversions, which take no amount and need a daily budget. OpenAI deprecated the max bid: on some accounts it saves max_bid as an average target, and the answer then carries `warnings`; tell the user. Prefer strategy + target for clicks and conversions. " +
+        "create_campaign (name, one budget, status, description, start_time, end_time, bidding_type, conversion_event_setting_ids, locations, custom_audience_ids, excluded_custom_audience_ids, targeting); " +
+        "create_ad_group (campaign_id, name, the bid or a full bidding_config, billing_event_type, status, description, context_hints, product_set); " +
         "create_ad (ad_group_id, name, and title, body, target_url, file_id, price at the top level or a full creative object; type chat_card|product_ad_template; it serves after OpenAI's review); " +
         "upload_creative (image_url, OpenAI fetches it; returns the file_id an ad uses); " +
-        "update_campaign / update_ad_group / update_ad (the id plus only the fields to change; an edited ad goes back into review); " +
+        "update_campaign / update_ad_group / update_ad (the id plus only the fields to change; to change only the amount of a bid send max_bid or target; daily_budget on a campaign with a lifetime budget cannot be undone; an edited ad goes back into review); " +
         "activate_* starts spending, pause_* stops it, archive_* is irreversible (campaign_id, ad_group_id or ad_id). " +
+        "502 write_outcome_unknown: OpenAI did not confirm the change and it may already be applied, so look with chatgpt_ads_read before repeating it, or repeat a promote or create_* with the same params.idempotency_key (up to 128 letters, digits and _ . : -), which never creates it twice. " +
         "Connecting or disconnecting the ad account is done in the Upload-Post dashboard. Read results with chatgpt_ads_read.",
       inputSchema: z.object({
         action: actionEnum(WRITE_ROUTES),
@@ -211,9 +213,19 @@ export function describeAdsAction(a: Record<string, unknown>): string | undefine
       : " in the default ad account";
   const money = "Spend runs on the user's own OpenAI billing.";
   const active = isActive(p.status);
-  const budget =
-    p.budget !== undefined ? ` with a lifetime budget of ${String(p.budget)}` : p.budget_micros !== undefined ? ` with a lifetime budget of ${String(p.budget_micros)} micros` : "";
-  const bid = p.max_bid !== undefined ? `, max bid ${String(p.max_bid)}` : p.max_bid_micros !== undefined ? `, max bid ${String(p.max_bid_micros)} micros` : "";
+  /** The amount of a field, sent in the account currency or in micros. */
+  const amount = (field: string): string | undefined =>
+    p[field] !== undefined ? String(p[field]) : p[`${field}_micros`] !== undefined ? `${String(p[`${field}_micros`])} micros` : undefined;
+  const budgets = [["lifetime", amount("budget")], ["daily", amount("daily_budget")]].filter(([, value]) => value !== undefined);
+  const budget = budgets.length ? ` with a ${budgets.map(([kind, value]) => `${kind} budget of ${value}`).join(" and a ")}` : "";
+  const strategy = p.strategy !== undefined ? String(p.strategy) : undefined;
+  const bids = [
+    strategy ? `bid strategy ${strategy}${strategy.startsWith("maximize_") ? " (no limit per click or conversion, only the budget)" : ""}` : undefined,
+    amount("max_bid") !== undefined ? `max bid ${amount("max_bid")} (OpenAI may save it as an average, so one result can cost more)` : undefined,
+    amount("target") !== undefined ? `target average of ${amount("target")} per click or conversion (one result can cost more)` : undefined,
+    p.bidding_config !== undefined ? `bidding ${JSON.stringify(p.bidding_config)}` : undefined,
+  ].filter((text) => text !== undefined);
+  const bid = bids.length ? `, ${bids.join(", ")}` : "";
   if (action.startsWith("pause_") || action === "upload_creative") return undefined;
   if (action === "promote") {
     return active
@@ -229,7 +241,8 @@ export function describeAdsAction(a: Record<string, unknown>): string | undefine
   if (action.startsWith("activate_")) return `Activates ChatGPT Ads ${what}: it starts spending. ${money}`;
   if (action.startsWith("archive_")) return `Archives ChatGPT Ads ${what}. It stops serving and cannot be undone.`;
   if (action.startsWith("update_")) {
-    return `Changes ChatGPT Ads ${what}${budget}${bid}${p.status ? ` and sets it ${String(p.status)}` : ""}: ${JSON.stringify(p)}. ${money}`;
+    const final = action === "update_campaign" && amount("daily_budget") !== undefined ? " With a daily budget it cannot go back to a lifetime budget." : "";
+    return `Changes ChatGPT Ads ${what}${budget}${bid}${p.status ? ` and sets it ${String(p.status)}` : ""}: ${JSON.stringify(p)}.${final} ${money}`;
   }
   return undefined;
 }

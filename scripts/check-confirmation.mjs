@@ -397,6 +397,37 @@ function assertPreview(r, label) {
   await s.close();
 }
 
+// --- the confirmation of a ChatGPT ad says how much it can spend ------------------
+{
+  const s = await connect();
+  const ask = async (action, params) => {
+    const r = await s.call("manage_chatgpt_ads", { action, campaign_id: "c1", ad_group_id: "g1", params: { status: "active", ...params } });
+    assertPreview(r, `chatgpt ${action}`);
+    return JSON.stringify(r.result);
+  };
+  let text = await ask("promote", { title: "t", target_url: "https://a.b", daily_budget: 10, bidding_type: "clicks", strategy: "target_cpc", target: 1.5 });
+  assert.match(text, /daily budget of 10/);
+  assert.match(text, /target_cpc/);
+  assert.match(text, /average of 1\.5/);
+  assert.doesNotMatch(text, /lifetime/);
+  text = await ask("create_campaign", { name: "c", daily_budget_micros: 10000000 });
+  assert.match(text, /daily budget of 10000000 micros/);
+  text = await ask("create_ad_group", { name: "g", strategy: "target_cpa", target_micros: 2000000 });
+  assert.match(text, /average of 2000000 micros/);
+  text = await ask("create_ad_group", { name: "g", strategy: "maximize_clicks" });
+  assert.match(text, /maximize_clicks/);
+  assert.match(text, /no limit per click or conversion/);
+  text = await ask("create_ad_group", { name: "g", max_bid: 0.06 });
+  assert.match(text, /max bid 0\.06/);
+  assert.match(text, /may save it as an average/);
+  text = await ask("create_ad_group", { name: "g", bidding_config: { max_bid_micros: 77 } });
+  assert.match(text, /max_bid_micros/);
+  // A budget switched to daily cannot be undone.
+  text = await ask("update_campaign", { status: undefined, daily_budget: 10 });
+  assert.match(text, /cannot go back to a lifetime budget/);
+  await s.close();
+}
+
 // --- what was reviewed is what goes out: named arguments win over platformOptions --
 for (const [tool, method, media] of [
   ["upload_text", "uploadText", {}],

@@ -26,7 +26,8 @@ export function registerScheduleTools(server: McpServer, client: UploadPostMcpCl
     "cancel_scheduled",
     {
       title: "Cancel scheduled post",
-      description: "Cancel a scheduled post by its `job_id`.",
+      description:
+        "Cancel a scheduled post by its `job_id`. One that is being published or has already run answers 409 scheduled_post_in_progress and nothing changes: use unpublish_post for a post that is live.",
       inputSchema: z.object({
         jobId: z.string(),
       }),

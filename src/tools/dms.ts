@@ -618,7 +618,8 @@ function registerAutodmOperationTools(server: McpServer, client: UploadPostMcpCl
     "resume_autodm",
     {
       title: "Resume an AutoDM",
-      description: "Resume a paused AutoDM monitor, so it sends DMs to new matching comments again.",
+      description:
+        "Resume a paused or stopped AutoDM monitor, so it sends DMs to new matching comments again. A monitor runs for 15 days at most: 409 monitor_expired means it has to be created again with start_autodm, and 409 monitor_already_active that another monitor covers the post.",
       inputSchema: z.object({ monitor_id: monitorIdField }),
       outputSchema: genericResultOutputSchema,
       annotations: {
