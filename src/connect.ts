@@ -567,14 +567,15 @@ export function safeUpload<TArgs>(
 
 /**
  * An upload accepted in the background answers with a `request_id` and no
- * per-platform `results` yet: say how to follow it, and when to stop.
+ * per-platform `results` yet: say how to follow it, and when to stop. Its `job_id`
+ * is the worker's job: only a scheduled or queued post carries `scheduled_date`.
  */
 export function withBackgroundUploadNote(result: unknown): unknown {
   if (!result || typeof result !== "object" || Array.isArray(result)) return result;
   const r = result as Record<string, unknown>;
   if (typeof r.next_step === "string" && r.next_step) return result;
   if (typeof r.request_id !== "string" || !r.request_id) return result;
-  if (r.results !== undefined || r.job_id || r.scheduled_date || r.scheduledDate) return result;
+  if (r.results !== undefined || r.scheduled_date || r.scheduledDate) return result;
   return {
     ...r,
     next_step:

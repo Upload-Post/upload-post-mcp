@@ -62,7 +62,7 @@ export function registerFfmpegTools(server: McpServer, client: UploadPostMcpClie
     {
       title: "Poll FFmpeg job status",
       description:
-        "Poll the status of an FFmpeg job. When status is 'finished', call `download_ffmpeg_result` to obtain a publishable `media_url` (or the authenticated download URL).",
+        "Poll the status of an FFmpeg job: queued, started, finished, failed (`exc_info` says why), stopped or canceled. When status is 'finished', call `download_ffmpeg_result` to obtain a publishable `media_url` (or the authenticated download URL).",
       inputSchema: z.object({
         jobId: z.string(),
       }),
@@ -112,10 +112,10 @@ export function registerFfmpegTools(server: McpServer, client: UploadPostMcpClie
         // A job that failed is an error; one still queued or running is just
         // not ready yet, and saying so as an error sent ~1 in 5 calls of this
         // tool to the error column.
-        if (["failed", "canceled", "cancelled", "stopped"].includes(state)) {
+        if (["failed", "error", "canceled", "cancelled", "stopped"].includes(state)) {
           throw new Error(
             `FFmpeg job ${jobId as string} ${state}; there is no result to download. ` +
-              `Details: ${JSON.stringify(status.error ?? status.message ?? status.result ?? null)}`
+              `Details: ${JSON.stringify(status.exc_info ?? status.error ?? status.message ?? status.result ?? null)}`
           );
         }
         return {
