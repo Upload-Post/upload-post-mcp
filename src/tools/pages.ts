@@ -321,7 +321,7 @@ export function registerPagesTools(
     {
       title: "List Google Business reviews",
       description:
-        "List reviews for a Google Business Profile location. Pass the profile that owns the connected Google Business account; location_id defaults to the account's selected location.",
+        "List reviews for a Google Business Profile location. Pass the profile that owns the connected Google Business account; location_id defaults to the location pinned to the profile, or to the account's only one.",
       inputSchema: z.object({
         user: z.string().describe("Upload-Post profile name that owns the connected Google Business account."),
         location_id: z

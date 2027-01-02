@@ -36,10 +36,15 @@ const REST_ONLY_FIELDS = new Set([
   "linkedin_poll_options",
   "linkedin_poll_duration",
   "whop_experience_id",
+  "x_thumbnail_url",
+  "facebook_thumbnail_url",
 ]);
 
 /** REST names of the lists the SDK appends one by one, which restNames() cannot read. */
 const LIST_NAMES = { tags: "youtubeTags", poll_options: "xPollOptions", tagged_user_ids: "xTaggedUserIds" };
+
+/** Names of the X place. The API reads only geo_place_id, and the SDK sends xPlaceId as place_id. */
+const X_PLACE_KEYS = new Set(["xPlaceId", "place_id", "geo_place_id"]);
 
 let cached: Set<string> | null = null;
 let aliases = new Map<string, string>();
@@ -90,6 +95,7 @@ export function sdkOptionKeys(): Set<string> {
 
 /** 'gbp_cta_type' -> 'gbpCtaType' when the SDK only reads the second; any other key comes back as it is. */
 function sdkKey(key: string, known: Set<string>): string {
+  if (X_PLACE_KEYS.has(key) && known.has("xGeoPlaceId")) return "xGeoPlaceId";
   if (known.has(key)) return key;
   const camel = key.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase());
   if (known.has(camel)) return camel;

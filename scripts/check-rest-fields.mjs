@@ -90,6 +90,27 @@ for (const allowLocalFiles of [true, false]) {
   // Not asked for: nothing is labelled, on this post or by the one before.
   assert.equal(photo.form.is_ai_generated, undefined);
 
+  // The place of an X post, under every name it has had.
+  for (const key of ["xPlaceId", "place_id", "geo_place_id", "xGeoPlaceId"]) {
+    const placed = await call("upload_photos", {
+      photosPathsOrUrls: ["https://example.com/a.jpg"],
+      platforms: ["x"],
+      platformOptions: { [key]: "abc" },
+    });
+    assert.deepEqual(placed.form.geo_place_id, ["abc"], key);
+    assert.equal(placed.form.place_id, undefined, key);
+    assert.equal(placed.answer.ignored_platform_options, undefined, key);
+  }
+
+  // A cover only for one network.
+  const covers = await call("upload_video", {
+    videoPathOrUrl: "https://example.com/v.mp4",
+    platforms: ["x", "facebook"],
+    platformOptions: { xThumbnailUrl: "https://example.com/x.jpg", facebook_thumbnail_url: "" },
+  });
+  assert.deepEqual(covers.form.x_thumbnail_url, ["https://example.com/x.jpg"]);
+  assert.deepEqual(covers.form.facebook_thumbnail_url, [""], "empty means no cover there");
+
   // A Telegram rich message arrives whole, as an object or as JSON text.
   for (const [key, value] of [["telegramRichMessage", RICH], ["telegram_rich_message", RICH], ["telegramRichMessage", JSON.stringify(RICH)]]) {
     const text = await call("upload_text", { platforms: ["telegram"], platformOptions: { [key]: value } });
