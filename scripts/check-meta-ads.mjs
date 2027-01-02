@@ -180,6 +180,8 @@ const readText = s.tools.get("meta_ads_read").description;
 assert.match(readText, /nothing here changes or spends anything/);
 assert.match(readText, /fields that end in _amount/, "meta_ads_read says: which amounts are in whole units");
 assert.match(readText, /boost_post_id as post_id in manage_meta_ads boost/, "meta_ads_read says: which id a boost takes");
+assert.match(readText, /page_posts \(page_id; params platform facebook \(default\)\|instagram/, "meta_ads_read says: how to list the Instagram posts");
+assert.match(readText, /boost with the same platform and page_id/, "meta_ads_read says: how to go from an Instagram post to its boost");
 
 // --- Every action reaches its route, with the account in the header -----------------
 for (const [tool, actions] of [["meta_ads_read", READS], ["manage_meta_ads", WRITES]]) {
@@ -227,6 +229,9 @@ r = await s.call("meta_ads_read", { action: "ads", adset_id: "22", params: { eff
 assert.deepEqual(last(s).params, { adset_id: "22", effective_status: "ACTIVE,PAUSED" }, "lists go comma-separated");
 r = await s.call("meta_ads_read", { action: "page_posts", page_id: "55", params: { eligible_only: true } });
 assert.deepEqual(last(s).params, { eligible_only: true });
+r = await s.call("meta_ads_read", { action: "page_posts", page_id: "55", params: { platform: "instagram" } });
+assert.ok(!r.isError, JSON.stringify(r.content));
+assert.deepEqual(last(s).params, { platform: "instagram" }, "the posts of the Instagram account linked to the Page");
 s.calls.length = 0;
 for (const action of ["campaign", "adset", "ad", "page_posts", "grant_accounts"]) {
   r = await s.call("meta_ads_read", { action });
