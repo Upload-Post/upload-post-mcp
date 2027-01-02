@@ -58,9 +58,10 @@ const account = (cfg) => cfg.headers?.["X-Ads-Account-Id"];
 const text = (r) => r.content[0].text;
 
 // Every operation offered: the action that reaches it. Ids are the arguments below.
-const IDS = { grant_id: "grant_0001", page_id: "55", campaign_id: "11", adset_id: "22", ad_id: "33", creative_id: "44" };
+const IDS = { grant_id: "grant_0001", page_id: "55", campaign_id: "11", adset_id: "22", ad_id: "33", creative_id: "44", video_id: "66" };
 const READS = {
   accounts: "GET /accounts",
+  video: "GET /videos/66",
   account: "GET /account",
   grant_accounts: "GET /grants/grant_0001/adaccounts",
   pages: "GET /pages",
@@ -91,6 +92,7 @@ const WRITES = {
   resume_adset: "POST /adsets/22/resume",
   archive_adset: "POST /adsets/22/archive",
   delete_adset: "DELETE /adsets/22",
+  upload_video: "POST /videos",
   create_creative: "POST /creatives",
   create_ad: "POST /ads",
   update_ad: "PATCH /ads/33",
@@ -290,6 +292,17 @@ const linkAd = { page_id: "55", link: "https://example.com/", message: "Hello", 
 r = await s.call("manage_meta_ads", { action: "create_creative", params: { link_ad: linkAd } });
 assert.ok(!isPreview(r) && !r.isError, "a creative spends nothing");
 assert.deepEqual(s.calls.pop().data, { link_ad: linkAd });
+
+const upload = { video_url: "https://example.com/ad.mp4", title: "Test", idempotency_key: "upload" };
+r = await s.call("manage_meta_ads", { action: "upload_video", params: upload });
+assert.ok(!r.isError && !isPreview(r));
+assert.deepEqual(s.calls.pop().data, upload);
+const video_ad = { ...linkAd, video_id: "66" };
+r = await s.call("manage_meta_ads", { action: "create_creative", params: { video_ad } });
+assert.ok(!r.isError && !isPreview(r));
+assert.deepEqual(s.calls.pop().data, { video_ad });
+r = await s.call("manage_meta_ads", { action: "create_creative", params: { video_ad: { ...video_ad, typo: true } } });
+assert.ok(r.isError && /typo/.test(text(r)));
 
 // A wrong name inside an object would be dropped by the API: an ad without its end, or with another budget.
 for (const [params, name] of [

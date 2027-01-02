@@ -19,6 +19,7 @@ const META = "/uploadposts/ads/meta";
 
 const READ_ROUTES: Record<string, Route> = {
   accounts: { method: "GET", path: `${META}/accounts` },
+  video: { method: "GET", path: `${META}/videos/{video_id}` },
   account: { method: "GET", path: `${META}/account` },
   grant_accounts: { method: "GET", path: `${META}/grants/{grant_id}/adaccounts` },
   pages: { method: "GET", path: `${META}/pages` },
@@ -50,6 +51,7 @@ const WRITE_ROUTES: Record<string, Route> = {
   resume_adset: { method: "POST", path: `${META}/adsets/{adset_id}/resume` },
   archive_adset: { method: "POST", path: `${META}/adsets/{adset_id}/archive` },
   delete_adset: { method: "DELETE", path: `${META}/adsets/{adset_id}` },
+  upload_video: { method: "POST", path: `${META}/videos` },
   create_creative: { method: "POST", path: `${META}/creatives` },
   create_ad: { method: "POST", path: `${META}/ads` },
   update_ad: { method: "PATCH", path: `${META}/ads/{ad_id}` },
@@ -60,7 +62,7 @@ const WRITE_ROUTES: Record<string, Route> = {
 };
 
 /** Ids with their own argument. */
-const OBJECT_IDS = ["grant_id", "page_id", "campaign_id", "adset_id", "ad_id", "creative_id"];
+const OBJECT_IDS = ["grant_id", "page_id", "campaign_id", "adset_id", "ad_id", "creative_id", "video_id"];
 
 /** Ids an action reads as a filter (GET) or in the body (POST) instead of the path. */
 const FIELD_IDS: Record<string, string[]> = {
@@ -140,7 +142,8 @@ const KNOWN_PARAMS: Record<string, string[]> = {
     KEY,
   ],
   update_adset: ["name", "budget", "end_date", "end_time", ...DSA, KEY],
-  create_creative: ["name", "facebook_post_id", "instagram_media_id", "instagram_user_id", "link_url", "call_to_action", "link_ad", KEY],
+  upload_video: ["video_url", "title", KEY],
+  create_creative: ["name", "facebook_post_id", "instagram_media_id", "instagram_user_id", "link_url", "call_to_action", "link_ad", "video_ad", KEY],
   create_ad: ["name", "status", KEY],
   update_ad: ["name", KEY],
 };
@@ -153,6 +156,7 @@ const KNOWN_INSIDE: Record<string, string[]> = {
   budget: ["amount", "type", "currency"],
   schedule: ["start_date", "start_time", "end_date", "end_time"],
   targeting: ["countries", "age_min", "age_max", "gender", "interests", "advantage_audience", "publisher_platforms"],
+  video_ad: ["video_id", "page_id", "link", "message", "name", "description", "image_url", "image_hash", "call_to_action", "instagram_user_id"],
   link_ad: ["page_id", "link", "message", "name", "description", "image_url", "image_hash", "call_to_action", "instagram_user_id"],
 };
 
@@ -261,6 +265,7 @@ const READ_DESCRIPTION = [
   "insights: spend, impressions, reach, frequency, clicks, inline_link_clicks, ctr, cpc, cpm and actions of the whole ad account, or of one campaign, ad set or ad with params object_id. Params level account|campaign|adset|ad (one row each), date_preset (default last_30d; today, yesterday, last_7d, last_14d, last_90d, this_month, last_month, maximum...) or since and until, both YYYY-MM-DD, at most 37 months, never with date_preset; time_increment 1-90 (days per row), monthly or all_days; breakdown age|gender|age_gender|country|region|device|impression_device|platform|placement; ",
   "interests (params q, 2-100 characters): the ids for targeting.interests in manage_meta_ads. ",
   "Lists and insights take params limit (1-100; default 50, page_posts and insights 25) and after (next_cursor of the previous answer; null means there is no more). Lists are up to a minute old, insights up to 5. ",
+  "video (video_id from upload_video): poll video_status until ready. Stop on error. ",
   "404 means no Meta ad account is connected, the profile has none linked, or the object is not in this ad account; 400 about several ad accounts: say which with account_id; 401 reauth_required means it has to be connected again; 403 meta_page_permission_missing means that sign-in may not read the Page: connect again and select the Page in Meta's dialog; for page_posts with platform instagram, 400 instagram_not_linked means the Page has no Instagram professional account linked, and 403 meta_permission_denied that the connection has no Instagram permission: connect again and keep it; 429 meta_rate_limited: wait details.retry_after seconds.",
 ].join("");
 
@@ -278,7 +283,8 @@ const MANAGE_DESCRIPTION = [
   "schedule: start_date and end_date YYYY-MM-DD in the ad account's time zone (until the end of that day), or start_time and end_time in ISO 8601. A lifetime budget needs an end; a daily one runs at least 24 hours. ",
   "create_campaign (name and objective OUTCOME_AWARENESS|OUTCOME_TRAFFIC|OUTCOME_ENGAGEMENT|OUTCOME_LEADS|OUTCOME_SALES|OUTCOME_APP_PROMOTION, required; optional budget for the whole campaign, and then its ad sets take none; bid_strategy LOWEST_COST_WITHOUT_CAP (default)|LOWEST_COST_WITH_BID_CAP|COST_CAP|LOWEST_COST_WITH_MIN_ROAS, only with that budget or with adset_budget_sharing true, which lets ad sets share up to 20 % of theirs; spend_cap, special_ad_categories, special_ad_category_country). ",
   "create_adset (campaign_id, name, optimization_goal and targeting, required, and budget unless the campaign has one; optional schedule, billing_event IMPRESSIONS (default)|LINK_CLICKS|THRUPLAY|POST_ENGAGEMENT|PAGE_LIKES, bid_strategy, not with a campaign budget, bid_amount, needed by LOWEST_COST_WITH_BID_CAP and COST_CAP, destination_type such as WEBSITE, ON_POST, ON_VIDEO or MESSENGER, promoted_object {page_id, pixel_id, custom_event_type, application_id, object_store_url}). Goals: awareness REACH, IMPRESSIONS, AD_RECALL_LIFT, THRUPLAY (and always promoted_object {page_id}); traffic LINK_CLICKS, LANDING_PAGE_VIEWS, REACH, IMPRESSIONS; engagement POST_ENGAGEMENT, THRUPLAY, REACH, PAGE_LIKES, CONVERSATIONS, LINK_CLICKS; for the other objectives OFFSITE_CONVERSIONS, VALUE, LEAD_GENERATION, QUALITY_LEAD or APP_INSTALLS. ",
-  "create_creative: exactly one of facebook_post_id (from page_posts), instagram_media_id (from page_posts with platform instagram; with page_id and instagram_user_id, both in meta_ads_read pages; optional link_url and call_to_action) or link_ad, a new ad that is not on the Page {page_id, link, required; message, name (the headline), description, image_url or image_hash, call_to_action, instagram_user_id}; optional name. It spends nothing. call_to_action: LEARN_MORE, SHOP_NOW, SIGN_UP, BOOK_TRAVEL, CONTACT_US, DOWNLOAD, GET_OFFER, GET_QUOTE, SUBSCRIBE, WATCH_MORE, APPLY_NOW, ORDER_NOW, BUY_NOW or SEE_MORE. ",
+  "upload_video (params video_url, an HTTPS link to the MP4, optional title and idempotency_key) returns video_id. Wait for meta_ads_read video to report ready. It does not publish to the Page. ",
+  "create_creative: exactly one of facebook_post_id (from page_posts), instagram_media_id (from page_posts with platform instagram; with page_id and instagram_user_id, both in meta_ads_read pages; optional link_url and call_to_action), link_ad, a new ad that is not on the Page {page_id, link, required; message, name (the headline), description, image_url or image_hash, call_to_action, instagram_user_id}, or video_ad (same fields as link_ad plus video_id, with one thumbnail image_url or image_hash required). Optional name. It spends nothing. call_to_action: LEARN_MORE, SHOP_NOW, SIGN_UP, BOOK_TRAVEL, CONTACT_US, DOWNLOAD, GET_OFFER, GET_QUOTE, SUBSCRIBE, WATCH_MORE, APPLY_NOW, ORDER_NOW, BUY_NOW or SEE_MORE. ",
   "create_ad (adset_id, creative_id, params name, all required). ",
   "update_campaign (name, budget, spend_cap) / update_adset (name, budget, end_date or end_time at least 1 hour from now, dsa_beneficiary, dsa_payor) / update_ad (name): only the fields to change; the status changes with pause, resume and archive. A budget has to be of the type it already has, daily or lifetime, and changes at most 4 times an hour (429 budget_change_limit).",
 ].join("");
@@ -295,6 +301,7 @@ export function registerMetaAdsTools(server: McpServer, client: UploadPostMcpCli
         campaign_id: z.string().optional().describe("The campaign (campaign), or only the ad sets or ads of it (adsets, ads)."),
         adset_id: z.string().optional().describe("The ad set (adset), or only the ads of it (ads)."),
         ad_id: z.string().optional().describe("The ad (ad)."),
+        video_id: z.string().optional().describe("The uploaded video (video), from upload_video."),
         page_id: z.string().optional().describe("The Facebook Page (page_posts), from pages."),
         grant_id: z.string().optional().describe("The sign-in (grant_accounts), from the return of the connection."),
         params: paramsField("Paging, filters and report fields, as listed for each action. The report of one campaign, ad set or ad: insights {object_id}."),
