@@ -13,7 +13,9 @@ import { errorBody } from "./error_details.js";
  * Nor is `x_daily_budget_reached` in X Ads (a post with X's AI label, over the
  * plan's daily X allowance): it ends at 00:00 UTC, and the same tool has to be
  * able to pause an ad in the meantime. Nor is `linkedin_ads_rate_limited`: it
- * is a daily limit, or LinkedIn's own, and its message says which.
+ * is a daily limit, or LinkedIn's own, and its message says which. Nor are the
+ * two of Meta Ads that do not end in seconds: the daily requests, and the budget
+ * changes of one campaign or ad set per hour, which must not stop a pause.
  *
  * A 429 `daily_engagement_cap` (comments, replies or likes of one connected
  * account on one network, per UTC day) is told as "daily limit reached, do
@@ -31,9 +33,9 @@ const MAX_ENTRIES = 10_000;
 export const ENGAGEMENT_CAP_CODE = "daily_engagement_cap";
 /**
  * `details.code` of the ads routes that keep the API's own answer: the plan's daily X
- * allowance has no room for the post, or LinkedIn Ads has a limit that seconds do not end.
+ * allowance has no room for the post, or LinkedIn Ads or Meta Ads have a limit that seconds do not end.
  */
-const ADS_LIMIT_CODES = ["x_daily_budget_reached", "linkedin_ads_rate_limited"];
+const ADS_LIMIT_CODES = ["x_daily_budget_reached", "linkedin_ads_rate_limited", "daily_limit_reached", "budget_change_limit"];
 /** Longest a daily engagement cap is held locally (the API resets it at 00:00 UTC). */
 const MAX_CAP_BACKOFF_SECONDS = 24 * 3600;
 

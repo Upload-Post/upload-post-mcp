@@ -32,6 +32,7 @@ import { registerTiktokAdsTools } from "./tools/tiktok_ads.js";
 import { registerPinterestAdsTools } from "./tools/pinterest_ads.js";
 import { registerXAdsTools } from "./tools/x_ads.js";
 import { registerLinkedinAdsTools } from "./tools/linkedin_ads.js";
+import { registerMetaAdsTools } from "./tools/meta_ads.js";
 import { refuseUnknownArguments } from "./tools/resource.js";
 import { registerWebhookSubscriptionTools } from "./tools/webhook_subscriptions.js";
 import { registerApprovalTools } from "./tools/approvals.js";
@@ -230,6 +231,7 @@ function buildTemplate(profile: ClientProfile | undefined, allowLocalFiles: bool
   const pinterestAdsTools = registerPinterestAdsTools(server, proxyClient);
   const xAdsTools = registerXAdsTools(server, proxyClient);
   const linkedinAdsTools = registerLinkedinAdsTools(server, proxyClient);
+  const metaAdsTools = registerMetaAdsTools(server, proxyClient);
   const webhookSubscriptionTools = registerWebhookSubscriptionTools(server, proxyClient);
   const approvalTools = registerApprovalTools(server, proxyClient);
   const accountExtraTools = registerAccountExtraTools(server, proxyClient);
@@ -280,7 +282,7 @@ function buildTemplate(profile: ClientProfile | undefined, allowLocalFiles: bool
     phoneNumberTools.applyClientProfile(templateCtx);
     whatsappTools.applyClientProfile(templateCtx);
     if (!chatgpt) applyConfirmationGates(server);
-    refuseUnknownArguments(...xAdsTools, ...linkedinAdsTools);
+    refuseUnknownArguments(...xAdsTools, ...linkedinAdsTools, ...metaAdsTools);
     if (chatgpt) {
       const tools = (server as unknown as { _registeredTools: Record<string, { description?: string; update: (u: { description: string }) => void }> })._registeredTools;
       for (const tool of Object.values(tools)) {
