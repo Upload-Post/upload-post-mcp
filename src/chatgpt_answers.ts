@@ -10,6 +10,7 @@
  * they are taken out here, at the one exit every tool answer goes through,
  * rather than in each tool. Other clients keep them.
  */
+import { adsLimitForChatGpt, isAdsLimit } from "./ads_limits.js";
 import { NOTICES_FOR_CHATGPT, PLANS_PAGE_URL, planErrorForChatGpt, withoutOffers } from "./plan.js";
 
 type Json = Record<string, unknown>;
@@ -85,6 +86,10 @@ export function answerForChatGpt(result: unknown, args: unknown): unknown {
   if (!suspect) return result;
 
   const body = structured?.result;
+  if (isError && isAdsLimit(body)) {
+    const ads = adsLimitForChatGpt(body);
+    return { ...result, content: [{ type: "text", text: ads.text }], structuredContent: { ...structured, result: ads.structured } };
+  }
   if (isError && isObject(body) && typeof body.error === "string" && typeof body.upgrade_url === "string") {
     const plan = planErrorForChatGpt(body.error, isObject(args) ? args : {});
     if (plan) {

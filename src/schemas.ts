@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { engagementCap, engagementCapResult, rateLimitedResult, rateLimitWait } from "./rate_limit.js";
 import { accountHint, accountHintStep } from "./error_details.js";
+import { adsLimitGuidance } from "./ads_limits.js";
 import { isXPlanError, planErrorGuidance } from "./plan.js";
 
 /**
@@ -159,6 +160,14 @@ export function fail(err: unknown): ToolResult {
     err instanceof Error ? err.message : typeof err === "string" ? err : JSON.stringify(err);
   const cap = engagementCap(err);
   if (cap) return engagementCapResult(message, cap);
+  const ads = adsLimitGuidance(err);
+  if (ads) {
+    return {
+      isError: true,
+      content: [{ type: "text", text: `${String(ads.structured.error)}\n\n${ads.text}` }],
+      structuredContent: { result: ads.structured },
+    };
+  }
   const wait = rateLimitWait(err);
   if (wait !== undefined) return rateLimitedResult(message, wait);
   // Replies, reposts and edits on X that the plan does not include.

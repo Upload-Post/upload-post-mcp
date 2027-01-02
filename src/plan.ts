@@ -187,7 +187,7 @@ export function isXPlanError(message: string): boolean {
 }
 
 export function classifyPlanError(message: string): PlanErrorKind | undefined {
-  if (/monthly_limit_reached|would exceed your monthly limit/i.test(message)) return "monthly_limit";
+  if (/(?<!ads_)monthly_limit_reached|would exceed your monthly limit/i.test(message)) return "monthly_limit";
   if (/youtube_free_plan_limit|YouTube uploads (on the Free plan are limited|are paused on the Free plan)/i.test(message)) return "youtube_plan";
   if (isXPlanError(message)) return "x_plan";
   if (/plan_required|TikTok uploads are not available on the Free plan/i.test(message)) return "tiktok_plan";
